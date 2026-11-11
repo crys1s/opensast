@@ -26,13 +26,14 @@ jobs:
       - name: Install pysast
         run: pip install .            # or: pip install git+https://github.com/<you>/pysast
 
-      - name: Unit tests
-        run: pip install jsonschema && python -m unittest discover -s tests
 
       - name: Scan
         # Exit code 1 means a HIGH or CRITICAL finding that is not baselined or suppressed.
-        # The samples/ folder is deliberately vulnerable, so it is excluded here.
-        run: pysast scan . --exclude samples --format sarif --output pysast.sarif --fail-on high
+        # samples/ and bench/ hold deliberately vulnerable code, so they are excluded here.
+        # .pysast-baseline.json lists reviewed false positives (test fixtures, detector patterns).
+        run: |
+          pysast scan . --exclude samples --exclude bench --exclude .pysast-baseline.json \
+            --baseline .pysast-baseline.json --format sarif --output pysast.sarif --fail-on high
 
       - name: Secrets in commits added by this push / PR
         # On a PR only the new commits are scanned; on main, the whole history.

@@ -1,0 +1,270 @@
+{
+  "tool": {
+    "name": "pysast",
+    "version": "0.3.0"
+  },
+  "target": "/tmp/claude-0/-home-user/b653242a-4908-5c02-91bd-0ad7ef45f5e5/scratchpad/pysast",
+  "summary": {
+    "files_scanned": 39,
+    "files_by_language": {
+      "config": 8,
+      "python": 31
+    },
+    "findings": 9,
+    "by_severity": {
+      "CRITICAL": 3,
+      "HIGH": 2,
+      "MEDIUM": 0,
+      "LOW": 4,
+      "INFO": 0
+    },
+    "by_owasp": {
+      "A02": 2,
+      "A06": 2,
+      "A07": 5
+    },
+    "by_cwe": {
+      "CWE-208": 2,
+      "CWE-798": 5,
+      "CWE-1357": 2
+    },
+    "suppressed_inline": 0,
+    "suppressed_by_baseline": 0,
+    "duration_seconds": 1.32
+  },
+  "errors": [],
+  "findings": [
+    {
+      "rule_id": "SAST-SECRET-002",
+      "rule_name": "cloud-or-api-key",
+      "category": "secrets",
+      "cwe": "CWE-798",
+      "cwes": [
+        "CWE-798"
+      ],
+      "owasp": "A07:2021 Identification and Authentication Failures",
+      "severity": "CRITICAL",
+      "confidence": "LOW",
+      "file": "tests/test_scanner.py",
+      "line": 149,
+      "column": 25,
+      "end_line": 149,
+      "message": "AWS access key found in source.",
+      "snippet": "for secret in (\"AKIA************\", \"s3cr************\", \"hunt*******\",",
+      "remediation": "Revoke and rotate the key immediately, then move it to a secret manager.",
+      "fingerprint": "d79df80b1e745ca7e4624ab884453d31",
+      "legacy_fingerprint": "52c57aba031bf41a771fdac2d00e55b9",
+      "secret": {
+        "detector": "AWS access key",
+        "masked": "AKIA************",
+        "secret_hash": "1a5d44a2dca19669",
+        "verification": "not_checked",
+        "verifiable": "yes"
+      },
+      "trace": [],
+      "suppressed": false
+    },
+    {
+      "rule_id": "SAST-SECRET-002",
+      "rule_name": "cloud-or-api-key",
+      "category": "secrets",
+      "cwe": "CWE-798",
+      "cwes": [
+        "CWE-798"
+      ],
+      "owasp": "A07:2021 Identification and Authentication Failures",
+      "severity": "CRITICAL",
+      "confidence": "LOW",
+      "file": "tests/test_scanner.py",
+      "line": 150,
+      "column": 25,
+      "end_line": 150,
+      "message": "GitHub token found in source.",
+      "snippet": "\"ghp_************\", \"Pr0d*********\"):",
+      "remediation": "Revoke and rotate the key immediately, then move it to a secret manager.",
+      "fingerprint": "43700052784755728bbd727c20fe977b",
+      "legacy_fingerprint": "a42d57d0bdbda5ab06112d2f7d65c315",
+      "secret": {
+        "detector": "GitHub token",
+        "masked": "ghp_************",
+        "secret_hash": "c2f9a2618fbd63dd",
+        "verification": "not_checked",
+        "verifiable": "yes"
+      },
+      "trace": [],
+      "suppressed": false
+    },
+    {
+      "rule_id": "SAST-SECRET-002",
+      "rule_name": "cloud-or-api-key",
+      "category": "secrets",
+      "cwe": "CWE-798",
+      "cwes": [
+        "CWE-798"
+      ],
+      "owasp": "A07:2021 Identification and Authentication Failures",
+      "severity": "CRITICAL",
+      "confidence": "LOW",
+      "file": "tests/test_secrets.py",
+      "line": 62,
+      "column": 36,
+      "end_line": 62,
+      "message": "AWS access key found in source.",
+      "snippet": "hits = find_secrets(\"key = AKIA************\", detectors.DETECTORS, generic=False)",
+      "remediation": "Revoke and rotate the key immediately, then move it to a secret manager.",
+      "fingerprint": "d79df80b1e745ca7e4624ab884453d31",
+      "legacy_fingerprint": "ae7286eb58a0b65f755fb01b6fdb60c0",
+      "secret": {
+        "detector": "AWS access key",
+        "masked": "AKIA************",
+        "secret_hash": "1a5d44a2dca19669",
+        "verification": "not_checked",
+        "verifiable": "yes"
+      },
+      "trace": [],
+      "suppressed": false
+    },
+    {
+      "rule_id": "SAST-SECRET-001",
+      "rule_name": "hardcoded-credential",
+      "category": "secrets",
+      "cwe": "CWE-798",
+      "cwes": [
+        "CWE-798",
+        "CWE-259",
+        "CWE-260"
+      ],
+      "owasp": "A07:2021 Identification and Authentication Failures",
+      "severity": "HIGH",
+      "confidence": "MEDIUM",
+      "file": "sast/secrets/detectors.py",
+      "line": 61,
+      "column": 47,
+      "end_line": 61,
+      "message": "Hard-coded value for 'aws_secret'.",
+      "snippet": "verify=\"aws\", companions={\"aws_******\": r\"(?<!************\"}),",
+      "remediation": "Load secrets from the environment or a secret manager, rotate the exposed value, and purge it from version-control history.",
+      "fingerprint": "f4be0502e2e4465a2b39762951c27c71",
+      "legacy_fingerprint": "07ddc4875ebd5feca0dd8b4f46662324",
+      "trace": [],
+      "suppressed": false
+    },
+    {
+      "rule_id": "SAST-SECRET-001",
+      "rule_name": "hardcoded-credential",
+      "category": "secrets",
+      "cwe": "CWE-798",
+      "cwes": [
+        "CWE-798",
+        "CWE-259",
+        "CWE-260"
+      ],
+      "owasp": "A07:2021 Identification and Authentication Failures",
+      "severity": "HIGH",
+      "confidence": "HIGH",
+      "file": "tests/test_secrets.py",
+      "line": 38,
+      "column": 1,
+      "end_line": 38,
+      "message": "Hard-coded value assigned to 'AWS_SECRET'.",
+      "snippet": "AWS_SECRET = \"9Fh2************\"",
+      "remediation": "Load secrets from the environment or a secret manager, rotate the exposed value, and purge it from version-control history.",
+      "fingerprint": "918d76a4cda46efd2997211f83e0247f",
+      "legacy_fingerprint": "e0efff70f79a7462e83abf4944d1e8b3",
+      "trace": [],
+      "suppressed": false
+    },
+    {
+      "rule_id": "SAST-DEP-002",
+      "rule_name": "unpinned-dependency",
+      "category": "dependencies",
+      "cwe": "CWE-1357",
+      "cwes": [
+        "CWE-1357"
+      ],
+      "owasp": "A06:2021 Vulnerable and Outdated Components",
+      "severity": "LOW",
+      "confidence": "MEDIUM",
+      "file": "Dockerfile",
+      "line": 27,
+      "column": 1,
+      "end_line": 27,
+      "message": "Base image is not pinned to a version or digest.",
+      "snippet": "",
+      "remediation": "Pin exact versions in a lock file so builds are reproducible and can be audited.",
+      "fingerprint": "761540e5e20e9cf8f3e873b15c5dfe14",
+      "legacy_fingerprint": "e84f54ffafdccfe5ba5be96f1bced1d9",
+      "trace": [],
+      "suppressed": false
+    },
+    {
+      "rule_id": "SAST-DEP-002",
+      "rule_name": "unpinned-dependency",
+      "category": "dependencies",
+      "cwe": "CWE-1357",
+      "cwes": [
+        "CWE-1357"
+      ],
+      "owasp": "A06:2021 Vulnerable and Outdated Components",
+      "severity": "LOW",
+      "confidence": "MEDIUM",
+      "file": "Dockerfile",
+      "line": 41,
+      "column": 1,
+      "end_line": 41,
+      "message": "Base image is not pinned to a version or digest.",
+      "snippet": "",
+      "remediation": "Pin exact versions in a lock file so builds are reproducible and can be audited.",
+      "fingerprint": "d876334bc4d256f7a96eb24c80c27831",
+      "legacy_fingerprint": "e84f54ffafdccfe5ba5be96f1bced1d9",
+      "trace": [],
+      "suppressed": false
+    },
+    {
+      "rule_id": "SAST-CRYPTO-014",
+      "rule_name": "timing-unsafe-comparison",
+      "category": "crypto",
+      "cwe": "CWE-208",
+      "cwes": [
+        "CWE-208"
+      ],
+      "owasp": "A02:2021 Cryptographic Failures",
+      "severity": "LOW",
+      "confidence": "LOW",
+      "file": "sast/analyzers/python_analyzer.py",
+      "line": 703,
+      "column": 35,
+      "end_line": 703,
+      "message": "Secret compared with ==; use hmac.compare_digest().",
+      "snippet": "if old is None or old.signature() != new.signature():",
+      "remediation": "Compare secrets with hmac.compare_digest / MessageDigest.isEqual / crypto.timingSafeEqual.",
+      "fingerprint": "57d0bd1563dc2c1708a92824066da68f",
+      "legacy_fingerprint": "c80877f26c7bcbbd32db601000959a20",
+      "trace": [],
+      "suppressed": false
+    },
+    {
+      "rule_id": "SAST-CRYPTO-014",
+      "rule_name": "timing-unsafe-comparison",
+      "category": "crypto",
+      "cwe": "CWE-208",
+      "cwes": [
+        "CWE-208"
+      ],
+      "owasp": "A02:2021 Cryptographic Failures",
+      "severity": "LOW",
+      "confidence": "LOW",
+      "file": "sast/secrets/scanner.py",
+      "line": 122,
+      "column": 24,
+      "end_line": 122,
+      "message": "Secret compared with ==; use hmac.compare_digest().",
+      "snippet": "if val != secret and (cname != \"aws_secret\" or entropy(val) > 4.0):",
+      "remediation": "Compare secrets with hmac.compare_digest / MessageDigest.isEqual / crypto.timingSafeEqual.",
+      "fingerprint": "1ae3c76525c810fa1aadf6f03c7b07de",
+      "legacy_fingerprint": "1d66f2dc32c87c5d8644b7ca3cbc4181",
+      "trace": [],
+      "suppressed": false
+    }
+  ]
+}

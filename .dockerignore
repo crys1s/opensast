@@ -3,3 +3,5 @@
 bench/.cache
 bench/results
 *.sarif
+bench-cache
+bench-out
