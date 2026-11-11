@@ -18,6 +18,24 @@ def _location(file, line, column, message=None):
     return loc
 
 
+def _notification(e: dict) -> dict:
+    """One SARIF toolExecutionNotification per scan problem.
+
+    kind "error" = an analyzer failed (findings may be missing), "skipped" = a file could not
+    be read or parsed and was left out, anything else = a warning (e.g. a manifest or OSV problem).
+    """
+    kind = e.get("kind", "warning")
+    n = {
+        "level": "error" if kind == "error" else "warning",
+        "message": {"text": f"{e['file']}: {e['error']}"},
+        "descriptor": {"id": {"error": "pysast/analyzer-error", "skipped": "pysast/file-skipped"}
+                       .get(kind, "pysast/warning")},
+    }
+    if e.get("file") and not e["file"].startswith("<") and "://" not in e["file"]:
+        n["locations"] = [{"physicalLocation": {"artifactLocation": {"uri": e["file"], "uriBaseId": "%SRCROOT%"}}}]
+    return n
+
+
 def render(result, **_) -> str:
     used = sorted({f.rule.id for f in result.findings})
     rule_index = {rid: i for i, rid in enumerate(used)}
@@ -52,7 +70,8 @@ def render(result, **_) -> str:
             "level": f.severity.sarif_level(),
             "message": {"text": f.message},
             "locations": [_location(f.file, f.line, f.column)],
-            "partialFingerprints": {"primaryLocationLineHash": f.fingerprint()},
+            "partialFingerprints": {"primaryLocationLineHash": f.fingerprint(),
+                                    "pysastLegacy/v1": f.legacy_fingerprint()},
             "properties": {"severity": f.severity.name, "confidence": f.confidence.name,
                            "cwe": f.rule.cwe_id, **{k: v for k, v in f.extra.items() if k != "email"}},
         }
@@ -84,10 +103,9 @@ def render(result, **_) -> str:
                                                             else "file://" + result.root).rstrip("/") + "/"}},
             "results": results,
             "invocations": [{
-                "executionSuccessful": True,
-                "toolExecutionNotifications": [
-                    {"level": "warning", "message": {"text": f"{e['file']}: {e['error']}"}} for e in result.errors
-                ],
+                # an analyzer crash means some code was not analysed: say so instead of a clean run
+                "executionSuccessful": not any(e.get("kind") == "error" for e in result.errors),
+                "toolExecutionNotifications": [_notification(e) for e in result.errors],
             }],
         }],
     }

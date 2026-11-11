@@ -16,6 +16,7 @@ from .analyzers.generic_analyzer import GenericAnalyzer
 from .analyzers.languages import BY_EXTENSION
 from .analyzers.python_analyzer import PythonProject
 from . import rules
+from .scope import enclosing_scope
 from .models import Confidence, Finding, Severity
 
 DEFAULT_EXCLUDES = [
@@ -169,6 +170,20 @@ def read_text(path: str) -> Optional[str]:
     return data.decode("utf-8", errors="replace")
 
 
+def _unreadable_reason(path: str) -> Optional[str]:
+    """Why read_text() returned None, for files worth reporting (binaries are not)."""
+    try:
+        if os.path.getsize(path) > MAX_FILE_BYTES:
+            return f"skipped: larger than {MAX_FILE_BYTES // 1024} KiB"
+        with open(path, "rb") as fh:
+            head = fh.read(2)
+    except OSError as exc:
+        return f"skipped: could not read ({exc.strerror or exc})"
+    if head in (b"\xff\xfe", b"\xfe\xff"):
+        return "skipped: invalid UTF-16"
+    return None
+
+
 def _is_suppressed(f: Finding, lines: List[str]) -> bool:
     for n in (f.line, f.line - 1):
         if 0 < n <= len(lines):
@@ -190,7 +205,11 @@ def load_baseline(path: str) -> Set[str]:
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
     items = data.get("findings", data) if isinstance(data, dict) else data
-    return {i["fingerprint"] for i in items if isinstance(i, dict) and "fingerprint" in i}
+    out = set()
+    for i in items:
+        if isinstance(i, dict):
+            out.update(i[k] for k in ("fingerprint", "legacy_fingerprint") if k in i)
+    return out
 
 
 def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
@@ -207,10 +226,13 @@ def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
     project = PythonProject(local_sources=opts.local_sources)
     found_secrets: List[secrets.Located] = []
     for full in files:
+        rel = os.path.relpath(full, base).replace(os.sep, "/")
         text = read_text(full)
         if text is None:
+            reason = _unreadable_reason(full)
+            if reason:
+                errors.append({"file": rel, "error": reason, "kind": "skipped"})
             continue
-        rel = os.path.relpath(full, base).replace(os.sep, "/")
         lang = language_of(full) or "other"
         by_lang[lang] = by_lang.get(lang, 0) + 1
         sources[rel] = text.splitlines()
@@ -236,13 +258,22 @@ def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
                                                        generic=(lang != "python" or opts.secrets_only),
                                                        bare_values=(lang in ("config", "other", "backup"))))
         except Exception as exc:  # one bad file must not abort the scan
-            errors.append({"file": rel, "error": f"{type(exc).__name__}: {exc}"})
-    raw.extend(secrets.finalize(found_secrets, opts.verify_secrets))
+            errors.append({"file": rel, "error": f"{lang} analysis failed: {type(exc).__name__}: {exc}",
+                           "kind": "error"})
+    try:
+        raw.extend(secrets.finalize(found_secrets, opts.verify_secrets))
+    except Exception as exc:
+        errors.append({"file": "<secrets>", "error": f"secret finalisation failed: {type(exc).__name__}: {exc}",
+                       "kind": "error"})
     try:
         raw.extend(project.analyze())
     except RecursionError:
-        errors.append({"file": "<python>", "error": "recursion limit hit during Python analysis"})
-    errors.extend({"file": f, "error": e} for f, e in project.errors)
+        errors.append({"file": "<python>", "error": "recursion limit hit during Python analysis", "kind": "error"})
+    except Exception as exc:  # keep the findings of every other analyzer
+        errors.append({"file": "<python>", "error": f"Python project analysis failed: {type(exc).__name__}: {exc}",
+                       "kind": "error"})
+    errors.extend({"file": f, "error": e, "kind": "skipped"} for f, e in project.errors)
+    errors.extend({"file": f, "error": e, "kind": "error"} for f, e in project.crashes)
 
     return _finish(root, raw, sources, opts, len(files), by_lang, errors, start)
 
@@ -273,6 +304,7 @@ def scan_git_history(target: str, opts: Optional[ScanOptions] = None, branch: Op
 
 def _finish(root, raw, sources, opts, files_scanned, by_lang, errors, start) -> ScanResult:
     findings = _triage(raw, sources, opts)
+    _assign_identity(findings, sources)
     if opts.secret_results is not None:
         findings = [f for f in findings if f.rule.category != "secrets"
                     or f.extra.get("verification", "not_checked") in opts.secret_results]
@@ -280,12 +312,22 @@ def _finish(root, raw, sources, opts, files_scanned, by_lang, errors, start) -> 
     baselined = 0
     if opts.baseline:
         known = load_baseline(opts.baseline)
-        kept = [f for f in findings if f.fingerprint() not in known]
+        kept = [f for f in findings if f.fingerprint() not in known and f.legacy_fingerprint() not in known]
         baselined = len(findings) - len(kept)
         findings = kept
     if not opts.show_suppressed:
         findings = [f for f in findings if not f.suppressed]
     return ScanResult(root, findings, files_scanned, by_lang, errors, time.time() - start, suppressed, baselined)
+
+
+def _assign_identity(findings: List[Finding], sources: Dict[str, List[str]]):
+    """Set each finding's enclosing scope and occurrence number, the inputs of fingerprint()."""
+    seen: Dict[tuple, int] = {}
+    for f in sorted(findings, key=lambda f: (f.file, f.line, f.column, f.rule.id)):
+        f.scope = enclosing_scope(sources.get(f.file, []), f.line)
+        key = (f.rule.id, f.scope, " ".join(f.snippet.split()), f.extra.get("secret_hash", ""))
+        f.occurrence = seen.get(key, 0)
+        seen[key] = f.occurrence + 1
 
 
 def _triage(raw: List[Finding], sources: Dict[str, List[str]], opts: ScanOptions) -> List[Finding]:

@@ -70,5 +70,5 @@ def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
     if s.get("by_owasp"):
         out.append("OWASP Top 10: " + ", ".join(f"{k} {v}" for k, v in s["by_owasp"].items()))
     for e in result.errors:
-        out.append(f"warning: {e['file']}: {e['error']}")
+        out.append(f"{'error' if e.get('kind') == 'error' else 'warning'}: {e['file']}: {e['error']}")
     return "\n".join(out).lstrip("\n") + "\n"

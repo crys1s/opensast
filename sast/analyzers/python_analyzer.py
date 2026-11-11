@@ -611,7 +611,8 @@ class PythonProject:
         self.modules: List[ModuleInfo] = []
         self.functions: List[FunctionInfo] = []
         self.summaries: Dict[int, Summary] = {}
-        self.errors: List[Tuple[str, str]] = []
+        self.errors: List[Tuple[str, str]] = []    # files skipped (could not parse)
+        self.crashes: List[Tuple[str, str]] = []   # analysis failures, isolated per function/module
         self._exact = {s.name: [] for s in spec.SINKS}
         for s in spec.SINKS:
             self._exact[s.name].append(s)
@@ -691,7 +692,13 @@ class PythonProject:
         for _ in range(SUMMARY_ROUNDS):
             changed = False
             for info in self.functions:
-                new = self.summarise(info)
+                try:
+                    new = self.summarise(info)
+                except RecursionError:
+                    raise
+                except Exception as exc:  # isolate: one function must not stop the project
+                    self._crash(info.module.path, f"summary of {info.node.name}()", exc)
+                    new = Summary()
                 old = self.summaries.get(id(info.node))
                 if old is None or old.signature() != new.signature():
                     changed = True
@@ -745,7 +752,12 @@ class PythonProject:
                     findings[key] = f
 
         for m in self.modules:
-            collect(FunctionAnalysis(self, m, m.tree.body, {}, summary_mode=False).run())
+            try:
+                collect(FunctionAnalysis(self, m, m.tree.body, {}, summary_mode=False).run())
+            except RecursionError:
+                raise
+            except Exception as exc:
+                self._crash(m.path, "module body", exc)
         for info in self.functions:
             m, node = info.module, info.node
             env: Env = {}
@@ -756,12 +768,25 @@ class PythonProject:
                     label = f"route parameter '{p}'"
                     env[p] = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1,
                                                      f"source: {label}"),))
-            collect(FunctionAnalysis(self, m, node.body, env, summary_mode=False,
-                                     is_route=info.is_route, cls=info.cls).run())
+            try:
+                collect(FunctionAnalysis(self, m, node.body, env, summary_mode=False,
+                                         is_route=info.is_route, cls=info.cls).run())
+            except RecursionError:
+                raise
+            except Exception as exc:
+                self._crash(m.path, f"taint analysis of {node.name}()", exc)
         for m in self.modules:
-            for f in PatternChecker(m).run():
-                findings.setdefault((f.rule.id, f.file, f.line), f)
+            try:
+                for f in PatternChecker(m).run():
+                    findings.setdefault((f.rule.id, f.file, f.line), f)
+            except RecursionError:
+                raise
+            except Exception as exc:
+                self._crash(m.path, "pattern rules", exc)
         return list(findings.values())
+
+    def _crash(self, path: str, where: str, exc: Exception):
+        self.crashes.append((path, f"{where} failed: {type(exc).__name__}: {exc}"))
 
 
 # ----------------------------------------------------------------------------------------------

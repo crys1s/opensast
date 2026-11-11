@@ -85,9 +85,25 @@ class Finding:
     trace: List[TraceStep] = field(default_factory=list)
     suppressed: bool = False
     extra: Dict[str, str] = field(default_factory=dict)   # e.g. detector, verification, commit
+    scope: str = ""          # enclosing function or method, set by the engine
+    occurrence: int = 0      # n-th finding with the same rule, scope and code, set by the engine
 
     def fingerprint(self) -> str:
-        """Stable id that survives line shifts, used for baselines and SARIF.
+        """Stable id used for baselines and SARIF.
+
+        Built from the rule, the enclosing function, the whitespace-normalised code and an
+        occurrence counter, but not the file path or line number: moving code within a file,
+        moving a function to another file or renaming a file keeps the same id.
+        """
+        if self.extra.get("secret_hash"):
+            raw = f"v2|{self.rule.id}|{self.extra['secret_hash']}|{self.occurrence}"
+        else:
+            normalised = " ".join(self.snippet.split())
+            raw = f"v2|{self.rule.id}|{self.scope}|{normalised}|{self.occurrence}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+    def legacy_fingerprint(self) -> str:
+        """The 0.3.0 fingerprint (rule, file, normalised line); baselines written by 0.3.0 still match it.
 
         It is built from the rule, the file and the whitespace-normalised source line,
         so moving code up or down does not create a "new" finding.
@@ -118,6 +134,7 @@ class Finding:
             "snippet": self.snippet,
             "remediation": self.rule.remediation,
             "fingerprint": self.fingerprint(),
+            "legacy_fingerprint": self.legacy_fingerprint(),
             **({"secret": {k: v for k, v in self.extra.items() if not k.startswith("_")}} if self.extra else {}),
             "trace": [
                 {"file": s.file, "line": s.line, "column": s.column, "message": s.message}
