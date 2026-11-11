@@ -90,7 +90,9 @@ def main():
         print(f"{t['name']:16} recall={o['recall']} precision={o['precision']} ({secs}s)")
     json.dump(res, open(outdir / f"latest.{a.tool}.json", "w"), indent=1)
     if a.write_baseline:
-        json.dump(res, open(a.baseline, "w"), indent=1)
+        stable = {"tool": res["tool"], "targets": {k: {kk: vv for kk, vv in v.items() if kk != "seconds"}
+                                                   for k, v in res["targets"].items()}}
+        json.dump(stable, open(a.baseline, "w"), indent=1)
         print("baseline written")
     if a.gate:
         bad = gate(res, json.load(open(a.baseline)), a.tolerance)

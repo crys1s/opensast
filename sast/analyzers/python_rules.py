@@ -23,6 +23,11 @@ REQUEST_ATTRS = {
     "query", "match_info", "params", "text", "content",
 }
 REQUEST_OBJECT_NAMES = {"request", "req"}
+# aiohttp request coroutines (`await request.post()`); only on the name `request`, because a
+# requests.Session is often called `req` and req.post() is then an outbound call, not input.
+AIOHTTP_REQUEST_CALLS = {"post", "read", "multipart"}
+# http.server handlers: inside a do_GET/do_POST/... method these attributes of self are input.
+HTTP_SERVER_HANDLER_ATTRS = ("self.path", "self.headers", "self.rfile", "self.requestline")
 
 # Calls whose return value is untrusted input.
 SOURCE_CALLS = {

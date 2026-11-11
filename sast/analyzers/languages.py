@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 
 from ..models import Confidence as C, Severity as S
-from .generic_analyzer import LangSpec, PatternRule as P, Sanitizer, Sink
+from .generic_analyzer import LangSpec, PatternRule as P, Sanitizer, Sink, TypedSink
 from .lexer import LexConfig
 
 I, M = re.I, re.M
@@ -148,6 +148,7 @@ JAVA = LangSpec(
         Sink(rx(r"\bnew\s+(?:ObjectInputStream|XMLDecoder)\s*\(|\.fromXML\s*\("), "deser", "Java deserialisation"),
         Sink(rx(r"\b(?:ctx|context|dirContext|ldapContext|ldapTemplate)\.search\s*\("), "ldap", "LDAP search"),
         Sink(rx(r"\bxpath\.(?:evaluate|compile)\s*\("), "xpath", "XPath query"),
+        Sink(rx(r"\bXPathFactory\.newInstance\(\)\.newXPath\(\)\.(?:evaluate|compile)\s*\("), "xpath", "XPath query"),
     ],
     patterns=[
         P(rx(r"MessageDigest\.getInstance\(\s*\"(?:MD5|MD4|MD2|SHA-?1|SHA)\"", I), "SAST-CRYPTO-001", "MD5/SHA-1 hash."),
@@ -170,6 +171,13 @@ JAVA = LangSpec(
     assignments=[_JAVA_ASSIGN],
     dynamic=rx(r"\+|String\.format|\.formatted\(|\.concat\("),
     scope_reset=_JAVA_SCOPE,
+    # `new java.io.File(` -> `new File(`: lowercase package path before a class name
+    qualified_prefix=re.compile(r"(?<![\w.])(?:java|javax|jakarta|org|com|net|io)\.(?:[a-z_]\w*\.)*(?=[A-Z])"),
+    typed_sinks=[
+        TypedSink("XPath", "evaluate|compile|evaluateExpression", "xpath", "XPath query", ("xpath",)),
+        TypedSink("(?:Initial)?(?:Ldap|Dir)Context|LdapTemplate|DirContextOperations", "search|lookup|list|bind",
+                  "ldap", "LDAP query", ("ctx", "context", "dirContext", "ldapContext", "ldapTemplate")),
+    ],
 )
 
 # ----------------------------------------------------------------------------------------------

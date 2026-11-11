@@ -16,7 +16,7 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-73 | External Control of File Name or Path | ➕ | ➕ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | ✅ | ✅ | ✅ | ➕ | SAST-PATH-001 |
 | CWE-74 | Injection |  |  | ✅ |  |  |  |  |  |  |  |  |  | SAST-JNDI-001 |
 | CWE-78 | OS Command Injection | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-CMDI-001, SAST-CMDI-002 |
-| CWE-79 | Cross-site Scripting | ✅ |  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | SAST-XSS-001 |
+| CWE-79 | Cross-site Scripting | ✅ | ➕ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | SAST-XSS-001, SAST-XSS-002 |
 | CWE-89 | SQL Injection | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-SQLI-001, SAST-SQLI-002 |
 | CWE-90 | LDAP Injection | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-LDAP-001 |
 | CWE-94 | Code Injection | ✅ |  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  | ✅ | ✅ |  | SAST-CODE-001, SAST-CODE-002, SAST-EL-001 |

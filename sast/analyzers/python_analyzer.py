@@ -454,6 +454,8 @@ class FunctionAnalysis:
         parts = qualified.split(".")
         if len(parts) >= 2 and parts[-2] in spec.REQUEST_OBJECT_NAMES and parts[-1] in spec.REQUEST_ATTRS:
             return f"HTTP request data ({parts[-2]}.{parts[-1]})"
+        if len(parts) >= 2 and parts[-2] == "request" and parts[-1] in spec.AIOHTTP_REQUEST_CALLS:
+            return f"HTTP request data (request.{parts[-1]}())"
         return None
 
     def attribute(self, e: ast.Attribute) -> Optional[Taint]:
@@ -670,9 +672,14 @@ class PythonProject:
             if base in m.classes:                      # ClassName.method(...)
                 return m.classes[base].get(f.attr)
             if base in m.aliases:                      # module.func(...)
-                other = self.find_module(m.aliases[base])
-                if other is not None:
+                target = m.aliases[base]
+                other = self.find_module(target)
+                if other is not None and f.attr in other.funcs:
                     return other.funcs.get(f.attr)
+                mod, _, cls_name = target.rpartition(".")   # ImportedClass.method(...)
+                other = self.find_module(mod) if mod else None
+                if other is not None:
+                    return other.classes.get(cls_name, {}).get(f.attr)
         return None
 
     def sinks_for(self, q: str, c: ast.Call) -> List[spec.SinkSpec]:
@@ -761,6 +768,10 @@ class PythonProject:
         for info in self.functions:
             m, node = info.module, info.node
             env: Env = {}
+            if info.is_method and info.cls and node.name.startswith("do_") and node.name[3:].isupper():
+                for attr in spec.HTTP_SERVER_HANDLER_ATTRS:   # http.server.BaseHTTPRequestHandler
+                    label = f"HTTP request data ({attr})"
+                    env[attr] = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1, f"source: {label}"),))
             if info.is_route:
                 for p in info.params:
                     if p in ("self", "cls", "request", "req"):
@@ -793,6 +804,9 @@ class PythonProject:
 # Pattern rules (no data flow needed)
 # ----------------------------------------------------------------------------------------------
 
+WEAK_RANDOM_FUNCS = {"random", "randint", "choice", "choices", "randrange", "getrandbits", "sample", "uniform",
+                     "normalvariate", "gauss", "triangular", "betavariate", "expovariate", "gammavariate",
+                     "lognormvariate", "paretovariate", "vonmisesvariate", "weibullvariate", "randbytes"}
 WEAK_HASHES = {"md5", "sha1", "md4", "md2", "sha"}
 MEMCACHE_NAME = re.compile(r"(?:^|\.)(?:mc|memcache\w*|memcached|mc_client|\w*_mc|pymemcache\w*|cache)$", re.I)
 SOCKET_NAME = re.compile(r"(?:^|\.)(?:s|sock\w*|\w*_sock(?:et)?|socket|conn_sock)$", re.I)
@@ -839,11 +853,50 @@ class PatternChecker(ast.NodeVisitor):
             if (dotted(dec.func if isinstance(dec, ast.Call) else dec) or "").endswith("csrf_exempt"):
                 self.add("SAST-AUTHZ-001", dec, f"@csrf_exempt removes CSRF protection from {node.name}().",
                          Confidence.MEDIUM)
+        self._weak_random_into_session(node)
         self.func_stack.append(node.name)
         self.route_stack.append(is_route_handler(node, self.m.aliases))
         self.generic_visit(node)
         self.route_stack.pop()
         self.func_stack.pop()
+
+    def _weak_random_into_session(self, fn):
+        """random.* whose value reaches a cookie or session store in the same function (CWE-330).
+
+        Name-based detection misses `value = str(random.random())` stored as a remember-me
+        cookie; this follows the value to set_cookie() / session[...] = instead.
+        """
+        calls: Dict[str, ast.Call] = {}
+        for st in ast.walk(fn):
+            if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name):
+                for sub in ast.walk(st.value):
+                    if isinstance(sub, ast.Call) and self.qn(sub.func).startswith("random.") and \
+                            "SystemRandom" not in self.qn(sub.func) and \
+                            self.qn(sub.func).split(".")[-1] in WEAK_RANDOM_FUNCS:
+                        calls[st.targets[0].id] = sub
+                        break
+                else:
+                    if any(isinstance(n, ast.Name) and n.id in calls for n in ast.walk(st.value)):
+                        calls[st.targets[0].id] = calls[next(n.id for n in ast.walk(st.value)
+                                                             if isinstance(n, ast.Name) and n.id in calls)]
+        if not calls:
+            return
+
+        def uses(expr):
+            return [n.id for n in ast.walk(expr) if isinstance(n, ast.Name) and n.id in calls]
+
+        for st in ast.walk(fn):
+            hit = []
+            if isinstance(st, ast.Call) and isinstance(st.func, ast.Attribute) and st.func.attr == "set_cookie":
+                hit = [u for a in list(st.args) + [k.value for k in st.keywords] for u in uses(a)]
+            elif isinstance(st, ast.Assign):
+                for t in st.targets:
+                    if isinstance(t, ast.Subscript) and re.search(r"session", dotted(t.value) or "", re.I):
+                        hit = uses(st.value)
+            for name in hit:
+                c = calls[name]
+                self.add("SAST-CRYPTO-003", c, f"{self.qn(c.func)}() is predictable but its value is stored "
+                         "in a cookie or session; use the secrets module.", Confidence.MEDIUM)
 
     # -- exception handling (A04 error leaks, A09 swallowed exceptions) ---------------------
 
@@ -867,9 +920,22 @@ class PatternChecker(ast.NodeVisitor):
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
+    def _check_autoescape(self, c: ast.Call):
+        q = self.qn(c.func)
+        kw = {k.arg: k.value for k in c.keywords if k.arg}
+        auto = kw.get("autoescape")
+        if isinstance(auto, ast.Constant) and auto.value is False:
+            self.add("SAST-XSS-002", auto, f"{q or 'template engine'}(autoescape=False) renders values without "
+                     "HTML escaping.", Confidence.HIGH)
+        elif auto is None and q in ("jinja2.Environment", "jinja2.Template") and not \
+                any(k.arg is None for k in c.keywords):
+            self.add("SAST-XSS-002", c, f"{q}() escapes nothing by default; pass autoescape=select_autoescape().",
+                     Confidence.MEDIUM)
+
     # -- calls -------------------------------------------------------------------------------
 
     def visit_Call(self, c: ast.Call):
+        self._check_autoescape(c)
         q = self.qn(c.func)
         attr = c.func.attr if isinstance(c.func, ast.Attribute) else None
         first = c.args[0] if c.args else None

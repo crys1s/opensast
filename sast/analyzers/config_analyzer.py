@@ -87,6 +87,17 @@ HTML = [
     _c(r"<form\b[^>]*\baction\s*=\s*[\"']http://(?!localhost|127\.)", "SAST-NET-001", "Form posts over plain HTTP."),
 ]
 
+# Server-side templates: Jinja2 / Django / Nunjucks / Twig, EJS, Handlebars / Mustache
+TEMPLATE = [
+    _c(r"\{\{[^}]*\|\s*safe\s*\}\}", "SAST-XSS-002",
+       "Template output is marked |safe, so it is not HTML-escaped.", C.MEDIUM),
+    _c(r"\{%-?\s*autoescape\s+(?:false|off)\s*-?%\}", "SAST-XSS-002",
+       "{% autoescape false %} turns HTML escaping off for this block.", C.MEDIUM),
+    _c(r"\{\{\{\s*[\w.]+\s*\}\}\}", "SAST-XSS-002", "{{{ }}} writes the value without HTML escaping.", C.LOW),
+    _c(r"<%-\s*(?!\s*include\b)[\w.\[\]'\"]+\s*%>", "SAST-XSS-002", "<%- %> writes the value without HTML escaping.",
+       C.LOW),
+]
+
 WEB_CONFIG = [
     _c(r"<customErrors\b[^>]*\bmode\s*=\s*\"Off\"", "SAST-DESIGN-002", "customErrors is Off: stack traces are shown to users."),
     _c(r"<compilation\b[^>]*\bdebug\s*=\s*\"true\"", "SAST-CONF-001", "Debug compilation is enabled."),
@@ -173,6 +184,9 @@ def kind_of(path: str) -> Optional[str]:
         return "shell"
     if name.endswith((".html", ".htm", ".xhtml")):
         return "html"
+    if name.endswith((".jinja", ".jinja2", ".j2", ".njk", ".twig", ".ejs", ".hbs", ".handlebars", ".mustache",
+                      ".djhtml")):
+        return "template"
     if name == "web.config" or (name.endswith(".config") and name not in ("packages.config",)):
         return "webconfig"
     if name == "androidmanifest.xml" or name == "network_security_config.xml":
@@ -191,7 +205,8 @@ CHECKS = {
     "workflow": WORKFLOW + SHELL,
     "ci": SHELL,
     "shell": SHELL,
-    "html": HTML,
+    "html": HTML + TEMPLATE,
+    "template": HTML + TEMPLATE,
     "webconfig": WEB_CONFIG,
     "android": ANDROID,
     "phpini": PHP_INI,
@@ -202,7 +217,7 @@ CHECKS = {
 
 def _strip_comments(text: str, kind: str) -> str:
     """Blank out # comments (keeps offsets) so commented-out examples do not match."""
-    if kind in ("html", "webconfig", "android"):
+    if kind in ("html", "template", "webconfig", "android"):
         return re.sub(r"<!--[\s\S]*?-->", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
     if kind == "spring":
         return re.sub(r"(?m)^\s*[#!].*$", lambda m: " " * len(m.group(0)), text)

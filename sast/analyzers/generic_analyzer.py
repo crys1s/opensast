@@ -53,6 +53,20 @@ class PatternRule:
 
 
 @dataclass(frozen=True)
+class TypedSink:
+    """A sink on any variable declared with one of `types` (a local type-resolution step).
+
+    `methods` is a regex alternation of method names; `names` lists receiver names that are
+    always accepted (the old name-based heuristic), so resolution only ever adds matches.
+    """
+    types: str
+    methods: str
+    category: str
+    label: str
+    names: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Sanitizer:
     pattern: Pattern
     categories: frozenset             # empty = sanitises everything
@@ -77,6 +91,10 @@ class LangSpec:
     ident: str = r"[A-Za-z_$][\w$]*"
     # text before a pattern match that means "this is a declaration", e.g. `extern char *strtok(`
     decl_prefix: Optional[Pattern] = None
+    # package prefixes blanked before matching, so `new java.io.File(` is seen as `new File(`
+    qualified_prefix: Optional[Pattern] = None
+    # sinks found through declared receiver types: XPath xp = ...; xp.evaluate(...)
+    typed_sinks: List["TypedSink"] = field(default_factory=list)
 
 
 @dataclass
@@ -140,6 +158,18 @@ def _matching_bracket(text: str, open_pos: int) -> str:
     return ""
 
 
+def _typed_sinks(spec: LangSpec, masked: str) -> List[Sink]:
+    out = []
+    for ts in spec.typed_sinks:
+        names = set(ts.names)
+        decl = re.compile(r"\b(?:" + ts.types + r")(?:<[^>;]*>)?\s+(\w+)\s*[=;,)]")
+        names.update(m.group(1) for m in decl.finditer(masked))
+        if names:
+            alt = "|".join(sorted(re.escape(n) for n in names))
+            out.append(Sink(re.compile(r"\b(?:" + alt + r")\.(?:" + ts.methods + r")\s*\("), ts.category, ts.label))
+    return out
+
+
 class GenericAnalyzer:
     def __init__(self, spec: LangSpec, local_sources: bool = False):
         self.spec = spec
@@ -150,6 +180,10 @@ class GenericAnalyzer:
     def analyze(self, path: str, src: str) -> List[Finding]:
         spec = self.spec
         code, masked = prepare(src, spec.lex)
+        if spec.qualified_prefix is not None:
+            spans = [m.span() for m in spec.qualified_prefix.finditer(masked)]
+            if spans:
+                code, masked = _blank_ranges(code, spans), _blank_ranges(masked, spans)
         idx = LineIndex(src)
         findings: List[Finding] = []
 
@@ -157,7 +191,7 @@ class GenericAnalyzer:
         for rx in spec.assignments:
             for m in rx.finditer(masked):
                 events.append((m.start(), 1, "assign", m))
-        for sink in spec.sinks:
+        for sink in list(spec.sinks) + _typed_sinks(spec, masked):
             for m in sink.pattern.finditer(masked):
                 events.append((m.start(), 2, "sink", (sink, m)))
         for rx, label in spec.param_sources:

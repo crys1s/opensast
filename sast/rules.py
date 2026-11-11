@@ -52,6 +52,11 @@ _RULES = [
          "Untrusted data is written into an HTML response without escaping.", 79, S.HIGH,
          "injection", "Rely on template auto-escaping, or escape with html.escape / markupsafe.escape "
          "before writing to the response.", owasp=_A03),
+    Rule("SAST-XSS-002", "template-escaping-disabled",
+         "Template auto-escaping is turned off, or a template marks output as safe, so values are "
+         "written into HTML without escaping.", 79, S.MEDIUM, "injection",
+         "Keep auto-escaping on (autoescape=True or select_autoescape()) and drop |safe, {% autoescape false %}, "
+         "<%- and {{{ }}} for values that can contain user data.", owasp=_A03, cwes=(80, 116)),
     Rule("SAST-SSTI-001", "server-side-template-injection",
          "Untrusted data is used as a template.", 1336, S.CRITICAL, "injection",
          "Never build templates from user input; pass user data as template variables.", owasp=_A03),

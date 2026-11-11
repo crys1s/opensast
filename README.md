@@ -7,7 +7,7 @@ every finding to a **CWE**, an **OWASP Top 10 (2021)** category and a severity, 
 **dependencies** against known CVEs and **Dockerfiles, CI workflows and config files** for
 misconfiguration, and writes **text, JSON or SARIF 2.1.0**.
 
-It covers 12 languages and 104 rules, including every CWE on the
+It covers 12 languages and 105 rules, including every CWE on the
 [Mend SAST CWE list](https://docs.mend.io/platform/latest/sast-cwe-list) for each language
 Mend lists. [docs/CWE_COVERAGE.md](docs/CWE_COVERAGE.md) has the full matrix.
 
@@ -258,6 +258,9 @@ python -m unittest discover -s tests -v
 
 | Target | Result |
 |---|---|
+| OWASP Benchmark Java 1.2 (2,740 cases), `python -m bench.run` | recall 55%, precision 79%, Benchmark score 0.41 (0.25 in 0.3.0) |
+| OWASP Benchmark Python 0.1 (1,230 cases) | recall 69%, precision 67%, Benchmark score 0.30 (0.23 in 0.3.0) |
+| PyGoat, DVPWA, DSVW (hand-labelled, `bench/labels/`) | 15 of 16, 3 of 3 and 11 of 21 intended bugs found |
 | `samples/vulnerable` (8 languages, 14 files) | every planted bug found, including cross-file Python flows and C out-parameter flows |
 | `samples/safe` | 0 findings (2 intentionally suppressed) |
 | `samples/cwe/*` (12 languages) | every CWE the Mend list requires for that language is reported (`tests/test_cwe_owasp.py`) |
