@@ -1,0 +1,210 @@
+{
+ "scope": "line",
+ "tolerance": 1,
+ "files": [
+  "dsvw.py"
+ ],
+ "labels": [
+  {
+   "file": "dsvw.py",
+   "line": 22,
+   "category": "sqli",
+   "cwes": [
+    89
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 25,
+   "category": "xss",
+   "cwes": [
+    79
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 27,
+   "category": "deserialization",
+   "cwes": [
+    502
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 29,
+   "category": "pathtraver",
+   "cwes": [
+    22,
+    73
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 29,
+   "category": "ssrf",
+   "cwes": [
+    918
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 31,
+   "category": "cmdi",
+   "cwes": [
+    78
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 33,
+   "category": "xxe",
+   "cwes": [
+    611
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 35,
+   "category": "xpathi",
+   "cwes": [
+    643
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 38,
+   "category": "dos",
+   "cwes": [
+    400,
+    770,
+    789
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 42,
+   "category": "sqli",
+   "cwes": [
+    89
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 46,
+   "category": "xss",
+   "cwes": [
+    79
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 48,
+   "category": "fileinclusion",
+   "cwes": [
+    98,
+    22,
+    73,
+    829
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 49,
+   "category": "codeinj",
+   "cwes": [
+    94,
+    95
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 55,
+   "category": "ssti",
+   "cwes": [
+    1336,
+    94
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 59,
+   "category": "xss",
+   "cwes": [
+    79
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 61,
+   "category": "sqli",
+   "cwes": [
+    89
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 62,
+   "category": "weakrand",
+   "cwes": [
+    330,
+    338
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 67,
+   "category": "infoleak",
+   "cwes": [
+    209,
+    497
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 70,
+   "category": "redirect",
+   "cwes": [
+    601
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 74,
+   "category": "crlf",
+   "cwes": [
+    113,
+    93
+   ],
+   "real": true
+  },
+  {
+   "file": "dsvw.py",
+   "line": 8,
+   "category": "xss",
+   "cwes": [
+    79
+   ],
+   "real": true
+  }
+ ],
+ "note": "DSVW: every case in CASES labelled at its server-side sink line; line 8 is the DOM XSS in HTML_PREFIX. Clickjacking, frame injection, CSRF and HPP are omitted (no code sink)."
+}

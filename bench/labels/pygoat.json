@@ -1,0 +1,164 @@
+{
+ "scope": "line",
+ "tolerance": 3,
+ "files": [],
+ "note": "PyGoat dockerized labs: the intended bug of each lab at its sink. Recall only; other findings are not triaged, so precision is not measured.",
+ "labels": [
+  {
+   "file": "dockerized_labs/a9_uckv_lab/app.py",
+   "line": 62,
+   "category": "deserialization",
+   "cwes": [
+    502
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/command_injection_lab/app.py",
+   "line": 29,
+   "category": "cmdi",
+   "cwes": [
+    78
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/command_injection_lab/app.py",
+   "line": 49,
+   "category": "codeinj",
+   "cwes": [
+    94,
+    95
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/insec_des_lab/main.py",
+   "line": 40,
+   "category": "deserialization",
+   "cwes": [
+    502
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/software_integrity_lab/app.py",
+   "line": 44,
+   "category": "deserialization",
+   "cwes": [
+    502
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/sql_injection_lab/app.py",
+   "line": 57,
+   "category": "sqli",
+   "cwes": [
+    89
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/crypto_failure_lab/app.py",
+   "line": 25,
+   "category": "weak-hash",
+   "cwes": [
+    916,
+    328,
+    327
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/crypto_failure_lab/app.py",
+   "line": 38,
+   "category": "weak-hash",
+   "cwes": [
+    916,
+    328,
+    327
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/ssrf_lab/app.py",
+   "line": 37,
+   "category": "ssrf",
+   "cwes": [
+    918
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/ssrf_lab/app.py",
+   "line": 22,
+   "category": "pathtraver",
+   "cwes": [
+    22,
+    73
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/auth_failure_lab/app.py",
+   "line": 99,
+   "category": "weakrand",
+   "cwes": [
+    330,
+    338
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/xss_lab/templates/lab1.html",
+   "line": 30,
+   "category": "xss",
+   "cwes": [
+    79,
+    80
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/xss_lab/app.py",
+   "line": 55,
+   "category": "xss",
+   "cwes": [
+    79,
+    80
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/xxe_lab/app.py",
+   "line": 61,
+   "category": "xxe",
+   "cwes": [
+    611
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/broken_auth_lab/app.py",
+   "line": 103,
+   "category": "weak-hash",
+   "cwes": [
+    916,
+    328,
+    327
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/insecure_design_lab/templates/lab.html",
+   "line": 22,
+   "category": "xss",
+   "cwes": [
+    79,
+    80
+   ],
+   "real": true
+  }
+ ]
+}

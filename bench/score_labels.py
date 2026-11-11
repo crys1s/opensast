@@ -1,0 +1,60 @@
+"""Score a pysast or Semgrep JSON report against a hand-labelled set (bench/labels/*.json).
+
+scope=file : a label is hit when the tool reports one of its CWEs anywhere in that file.
+scope=line : a label is hit when the tool reports one of its CWEs within `tolerance` lines.
+For line scope, findings in the labelled files that match no label are counted as false positives.
+"""
+import json, re, sys, collections
+
+def findings(report):
+    d = json.load(open(report))
+    out = []
+    for f in d.get("findings", d.get("results", [])):
+        if "rule_id" in f:
+            vals, path, line = f.get("cwes") or [f["cwe"]], f["file"], f["line"]
+        else:
+            vals = f.get("extra", {}).get("metadata", {}).get("cwe", []) or []
+            vals = [vals] if isinstance(vals, str) else vals
+            path, line = f["path"], f["start"]["line"]
+        cw = {int(m.group(1)) for v in vals for m in [re.search(r"CWE-(\d+)", str(v))] if m}
+        out.append((path, line, cw))
+    return out
+
+def norm(p, root):
+    return p.split(root, 1)[1].lstrip("/") if root and root in p else p
+
+def score(labels_file, report, root=""):
+    spec = json.load(open(labels_file))
+    fs = [(norm(p, root), l, c) for p, l, c in findings(report)]
+    per = collections.defaultdict(collections.Counter)
+    used = set()
+    for lab in spec["labels"]:
+        want = set(lab["cwes"])
+        if spec["scope"] == "file":
+            hit = any(p.endswith(lab["file"]) and c & want for p, l, c in fs)
+        else:
+            tol = spec.get("tolerance", 0)
+            idx = [i for i, (p, l, c) in enumerate(fs) if p.endswith(lab["file"]) and abs(l - lab["line"]) <= tol and c & want]
+            used.update(idx)
+            hit = bool(idx)
+        per[lab["category"]][("TP" if hit else "FN") if lab["real"] else ("FP" if hit else "TN")] += 1
+    if spec["scope"] == "line":
+        for i, (p, l, c) in enumerate(fs):
+            if i not in used and any(p.endswith(f) for f in spec["files"]):
+                per["_unlabelled_findings"]["FP"] += 1
+    tot = collections.Counter()
+    res = {}
+    for k, c in sorted(per.items()):
+        tot.update(c)
+        res[k] = m(c)
+    res["_overall"] = m(tot)
+    return res
+
+def m(c):
+    tp, fp, fn, tn = c["TP"], c["FP"], c["FN"], c["TN"]
+    return {"TP": tp, "FP": fp, "FN": fn, "TN": tn,
+            "recall": round(tp / (tp + fn), 3) if tp + fn else None,
+            "precision": round(tp / (tp + fp), 3) if tp + fp else None}
+
+if __name__ == "__main__":
+    print(json.dumps(score(*sys.argv[1:]), indent=1))

@@ -1,0 +1,7 @@
+{"scope": "line", "tolerance": 3, "files": ["sqli/dao/student.py", "sqli/app.py", "sqli/dao/user.py"],
+ "note": "DVPWA's documented vulnerabilities: SQLi in Student.create, stored XSS via autoescape=False, unsalted MD5 password hashes.",
+ "labels": [
+  {"file": "sqli/dao/student.py", "line": 43, "category": "sqli", "cwes": [89], "real": true},
+  {"file": "sqli/app.py", "line": 35, "category": "xss", "cwes": [79, 80, 1336], "real": true},
+  {"file": "sqli/dao/user.py", "line": 41, "category": "weak-hash", "cwes": [916, 328, 327, 759], "real": true}
+ ]}

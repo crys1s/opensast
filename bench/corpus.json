@@ -1,0 +1,11 @@
+{
+ "note": "Pinned so scores only move when pysast changes. Bump a commit deliberately and re-baseline in the same change.",
+ "targets": [
+  {"name": "BenchmarkJava", "repo": "https://github.com/OWASP-Benchmark/BenchmarkJava", "commit": "db99977cbf6b30236089a691136d718aa7bb6935", "scan": "src", "scorer": "owasp", "expected": "expectedresults-1.2.csv"},
+  {"name": "BenchmarkPython", "repo": "https://github.com/OWASP-Benchmark/BenchmarkPython", "commit": "f1291485808b66e20ddb6b01b10dc71b3df8c8ba", "scan": "testcode", "scorer": "owasp", "expected": "expectedresults-0.1.csv"},
+  {"name": "DVWA", "repo": "https://github.com/digininja/DVWA", "commit": "a1978a2fed195acd093010af6395f86a281537ca", "scan": ".", "scorer": "labels", "labels": "labels/dvwa.json"},
+  {"name": "DSVW", "repo": "https://github.com/stamparm/DSVW", "commit": "9ca3c9acf3defa0a6148d40e5f5cebeb5dcbb908", "scan": ".", "scorer": "labels", "labels": "labels/dsvw.json"},
+  {"name": "DVPWA", "repo": "https://github.com/anxolerd/dvpwa", "commit": "4a8f4a43fafcc1b304f1b97d0f0a8dea755a7756", "scan": ".", "scorer": "labels", "labels": "labels/dvpwa.json"},
+  {"name": "PyGoat", "repo": "https://github.com/adeyosemanputra/pygoat", "commit": "2aa4cc14f251e4a780e94e200aed6b36a5b15c21", "scan": ".", "scorer": "labels", "labels": "labels/pygoat.json"}
+ ]
+}

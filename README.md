@@ -177,6 +177,41 @@ findings, and uploads SARIF to GitHub code scanning. Findings then appear as pul
 annotations with the step-by-step data flow, and in the Security tab. `.pre-commit-hooks.yaml`
 provides a pre-commit hook.
 
+## Docker
+
+```bash
+docker build -t pysast .                                   # non-root scanner image, about 190 MB
+docker run --rm -v "$PWD:/src:ro" pysast scan /src -f sarif -o /dev/stdout > pysast.sarif
+docker run --rm -v "$PWD:/src:ro" pysast secrets /src --git
+```
+
+Build arguments: `BASE` (another Python base image, e.g. `mirror.gcr.io/library/python:3.12-slim`
+to avoid Docker Hub rate limits), `WITH_GIT=0` (leave git out), and `--secret id=ca,src=ca.crt`
+for a TLS-intercepting proxy's CA.
+
+## Benchmark and regression gate
+
+`bench/` scores pysast on intentionally vulnerable code pinned to exact commits: OWASP
+Benchmark Java and Python (official answer keys) and DVWA, DSVW, DVPWA and PyGoat (hand labels
+in `bench/labels/`). Scores are recall and precision per category; `bench/baseline.json` holds
+the accepted scores.
+
+```bash
+python -m bench.run                    # fetch targets into bench/.cache, scan, score
+python -m bench.run --gate             # exit 1 if any category's recall or precision drops
+python -m bench.run --write-baseline   # accept new scores (commit the file with the change)
+python -m bench.run --tool semgrep --semgrep-config p/default   # reference run
+
+docker build --target bench -t pysast-bench .
+docker run --rm -v pysast-bench-cache:/cache pysast-bench --gate
+```
+
+Every change goes through four checks: the unit tests, the golden snapshots in
+`tests/snapshots/` (every finding on the sample trees; regenerate with
+`UPDATE_SNAPSHOTS=1 python -m unittest tests.test_snapshots` when a change is intended), the
+benchmark gate, and, for a new engine, a flag that keeps the old engine as the default until
+the new one wins on every benchmark category.
+
 ## Project layout
 
 ```

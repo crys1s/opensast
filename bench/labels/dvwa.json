@@ -1,0 +1,414 @@
+{
+ "scope": "file",
+ "labels": [
+  {
+   "file": "vulnerabilities/exec/source/low.php",
+   "category": "exec",
+   "cwes": [
+    78,
+    77
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/exec/source/medium.php",
+   "category": "exec",
+   "cwes": [
+    78,
+    77
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/exec/source/high.php",
+   "category": "exec",
+   "cwes": [
+    78,
+    77
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/exec/source/impossible.php",
+   "category": "exec",
+   "cwes": [
+    78,
+    77
+   ],
+   "real": false
+  },
+  {
+   "file": "vulnerabilities/fi/source/low.php",
+   "category": "fi",
+   "cwes": [
+    98,
+    22,
+    73,
+    829
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/fi/source/medium.php",
+   "category": "fi",
+   "cwes": [
+    98,
+    22,
+    73,
+    829
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/fi/source/high.php",
+   "category": "fi",
+   "cwes": [
+    98,
+    22,
+    73,
+    829
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/fi/source/impossible.php",
+   "category": "fi",
+   "cwes": [
+    98,
+    22,
+    73,
+    829
+   ],
+   "real": false
+  },
+  {
+   "file": "vulnerabilities/sqli/source/low.php",
+   "category": "sqli",
+   "cwes": [
+    89
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/sqli/source/medium.php",
+   "category": "sqli",
+   "cwes": [
+    89
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/sqli/source/high.php",
+   "category": "sqli",
+   "cwes": [
+    89
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/sqli/source/impossible.php",
+   "category": "sqli",
+   "cwes": [
+    89
+   ],
+   "real": false
+  },
+  {
+   "file": "vulnerabilities/sqli_blind/source/low.php",
+   "category": "sqli_blind",
+   "cwes": [
+    89
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/sqli_blind/source/medium.php",
+   "category": "sqli_blind",
+   "cwes": [
+    89
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/sqli_blind/source/high.php",
+   "category": "sqli_blind",
+   "cwes": [
+    89
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/sqli_blind/source/impossible.php",
+   "category": "sqli_blind",
+   "cwes": [
+    89
+   ],
+   "real": false
+  },
+  {
+   "file": "vulnerabilities/xss_r/source/low.php",
+   "category": "xss_r",
+   "cwes": [
+    79
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/xss_r/source/medium.php",
+   "category": "xss_r",
+   "cwes": [
+    79
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/xss_r/source/high.php",
+   "category": "xss_r",
+   "cwes": [
+    79
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/xss_r/source/impossible.php",
+   "category": "xss_r",
+   "cwes": [
+    79
+   ],
+   "real": false
+  },
+  {
+   "file": "vulnerabilities/xss_s/source/low.php",
+   "category": "xss_s",
+   "cwes": [
+    79
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/xss_s/source/medium.php",
+   "category": "xss_s",
+   "cwes": [
+    79
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/xss_s/source/high.php",
+   "category": "xss_s",
+   "cwes": [
+    79
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/xss_s/source/impossible.php",
+   "category": "xss_s",
+   "cwes": [
+    79
+   ],
+   "real": false
+  },
+  {
+   "file": "vulnerabilities/xss_d/source/low.php",
+   "category": "xss_d",
+   "cwes": [
+    79
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/xss_d/source/medium.php",
+   "category": "xss_d",
+   "cwes": [
+    79
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/xss_d/source/high.php",
+   "category": "xss_d",
+   "cwes": [
+    79
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/xss_d/source/impossible.php",
+   "category": "xss_d",
+   "cwes": [
+    79
+   ],
+   "real": false
+  },
+  {
+   "file": "vulnerabilities/upload/source/low.php",
+   "category": "upload",
+   "cwes": [
+    434
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/upload/source/medium.php",
+   "category": "upload",
+   "cwes": [
+    434
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/upload/source/high.php",
+   "category": "upload",
+   "cwes": [
+    434
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/upload/source/impossible.php",
+   "category": "upload",
+   "cwes": [
+    434
+   ],
+   "real": false
+  },
+  {
+   "file": "vulnerabilities/open_redirect/source/low.php",
+   "category": "open_redirect",
+   "cwes": [
+    601
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/open_redirect/source/medium.php",
+   "category": "open_redirect",
+   "cwes": [
+    601
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/open_redirect/source/high.php",
+   "category": "open_redirect",
+   "cwes": [
+    601
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/open_redirect/source/impossible.php",
+   "category": "open_redirect",
+   "cwes": [
+    601
+   ],
+   "real": false
+  },
+  {
+   "file": "vulnerabilities/csrf/source/low.php",
+   "category": "csrf",
+   "cwes": [
+    352
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/csrf/source/medium.php",
+   "category": "csrf",
+   "cwes": [
+    352
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/csrf/source/high.php",
+   "category": "csrf",
+   "cwes": [
+    352
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/csrf/source/impossible.php",
+   "category": "csrf",
+   "cwes": [
+    352
+   ],
+   "real": false
+  },
+  {
+   "file": "vulnerabilities/weak_id/source/low.php",
+   "category": "weak_id",
+   "cwes": [
+    330,
+    338,
+    340
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/weak_id/source/medium.php",
+   "category": "weak_id",
+   "cwes": [
+    330,
+    338,
+    340
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/weak_id/source/high.php",
+   "category": "weak_id",
+   "cwes": [
+    330,
+    338,
+    340
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/weak_id/source/impossible.php",
+   "category": "weak_id",
+   "cwes": [
+    330,
+    338,
+    340
+   ],
+   "real": false
+  },
+  {
+   "file": "vulnerabilities/brute/source/low.php",
+   "category": "brute",
+   "cwes": [
+    307
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/brute/source/medium.php",
+   "category": "brute",
+   "cwes": [
+    307
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/brute/source/high.php",
+   "category": "brute",
+   "cwes": [
+    307
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerabilities/brute/source/impossible.php",
+   "category": "brute",
+   "cwes": [
+    307
+   ],
+   "real": false
+  }
+ ],
+ "note": "DVWA: low/medium/high are vulnerable by design, impossible is the fixed version"
+}
