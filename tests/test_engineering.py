@@ -6,11 +6,11 @@ import tempfile
 import unittest
 from unittest import mock
 
-from sast.analyzers import python_analyzer
-from sast.analyzers.generic_analyzer import GenericAnalyzer
-from sast.engine import ScanOptions, scan
-from sast.reporters import render_sarif
-from sast.scope import enclosing_scope
+from opensast.analyzers import python_analyzer
+from opensast.analyzers.generic_analyzer import GenericAnalyzer
+from opensast.engine import ScanOptions, scan
+from opensast.reporters import render_sarif
+from opensast.scope import enclosing_scope
 
 APP = '''from flask import request
 import sqlite3
@@ -95,7 +95,7 @@ class ErrorIsolation(Base):
         run = json.loads(render_sarif(result))["runs"][0]["invocations"][0]
         self.assertFalse(run["executionSuccessful"])
         note = run["toolExecutionNotifications"][0]
-        self.assertEqual(("error", "pysast/analyzer-error"), (note["level"], note["descriptor"]["id"]))
+        self.assertEqual(("error", "opensast/analyzer-error"), (note["level"], note["descriptor"]["id"]))
         self.assertEqual("server.js", note["locations"][0]["physicalLocation"]["artifactLocation"]["uri"])
 
     def test_crash_in_python_pattern_rules_keeps_taint_findings(self):
@@ -112,7 +112,7 @@ class ErrorIsolation(Base):
         self.assertEqual([("broken.py", "skipped")], [(e["file"], e["kind"]) for e in result.errors])
         run = json.loads(render_sarif(result))["runs"][0]["invocations"][0]
         self.assertTrue(run["executionSuccessful"])
-        self.assertEqual("pysast/file-skipped", run["toolExecutionNotifications"][0]["descriptor"]["id"])
+        self.assertEqual("opensast/file-skipped", run["toolExecutionNotifications"][0]["descriptor"]["id"])
 
     def test_clean_scan_is_successful(self):
         self.write("app.py", APP)

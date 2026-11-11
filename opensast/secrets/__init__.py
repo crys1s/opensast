@@ -2,8 +2,8 @@
 
 Entry points:
 
-* :func:`scan_text` finds secrets in one file's text (used by every ``pysast scan``).
-* :func:`scan_git` finds secrets in every commit of a repository (``pysast secrets --git``).
+* :func:`scan_text` finds secrets in one file's text (used by every ``opensast scan``).
+* :func:`scan_git` finds secrets in every commit of a repository (``opensast secrets --git``).
 * :func:`finalize` verifies hits if requested and turns them into :class:`~sast.models.Finding`.
 """
 from __future__ import annotations

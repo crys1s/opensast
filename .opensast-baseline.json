@@ -1,9 +1,9 @@
 {
   "tool": {
-    "name": "pysast",
+    "name": "opensast",
     "version": "0.3.0"
   },
-  "target": "/tmp/claude-0/-home-user/b653242a-4908-5c02-91bd-0ad7ef45f5e5/scratchpad/pysast",
+  "target": "/tmp/claude-0/-home-user/b653242a-4908-5c02-91bd-0ad7ef45f5e5/scratchpad/opensast",
   "summary": {
     "files_scanned": 39,
     "files_by_language": {

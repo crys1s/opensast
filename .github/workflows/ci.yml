@@ -1,4 +1,4 @@
-# Build safety for pysast itself: unit tests, golden snapshots, the Docker images and the
+# Build safety for OpenSAST itself: unit tests, golden snapshots, the Docker images and the
 # benchmark regression gate. A pull request that drops recall or precision on any benchmark
 # category fails here; raising bench/baseline.json is a deliberate, reviewed change.
 name: CI
@@ -30,11 +30,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the scanner image
-        run: docker build -t pysast .
+        run: docker build -t opensast .
       - name: Smoke test the image
         run: |
-          docker run --rm pysast --version
-          docker run --rm -v "$PWD/samples/vulnerable:/src:ro" pysast scan /src -f json -o /dev/stdout \
+          docker run --rm opensast --version
+          docker run --rm -v "$PWD/samples/vulnerable:/src:ro" opensast scan /src -f json -o /dev/stdout \
             --fail-on NEVER > out.json
           python3 -c "import json; n = len(json.load(open('out.json'))['findings']); print(n, 'findings'); assert n > 50"
 
@@ -49,14 +49,14 @@ jobs:
           path: bench-cache
           key: bench-${{ hashFiles('bench/corpus.json') }}
       - name: Build the bench image
-        run: docker build --target bench -t pysast-bench .
+        run: docker build --target bench -t opensast-bench .
       - name: Benchmark gate
         run: |
           mkdir -p bench-cache bench-out && chmod 777 bench-cache bench-out
-          docker run --rm -v "$PWD/bench-cache:/cache" -v "$PWD/bench-out:/out" pysast-bench --out /out --gate
+          docker run --rm -v "$PWD/bench-cache:/cache" -v "$PWD/bench-out:/out" opensast-bench --out /out --gate
       - name: Upload scores
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: benchmark-scores
-          path: bench-out/latest.pysast.json
+          path: bench-out/latest.opensast.json

@@ -1,4 +1,4 @@
-"""Score a pysast JSON or Semgrep JSON report against an OWASP Benchmark expectedresults CSV.
+"""Score a opensast JSON or Semgrep JSON report against an OWASP Benchmark expectedresults CSV.
 
 A test case counts as flagged when the tool reports, in that test's file, a finding whose CWE
 is in the accepted set for the test's category (same rule as the official scorecards, with a
@@ -15,7 +15,7 @@ ACCEPT = {
 TEST = re.compile(r"(BenchmarkTest\d{5})")
 
 def cwes_of(f):
-    if "rule_id" in f:  # pysast
+    if "rule_id" in f:  # opensast
         vals = f.get("cwes") or [f.get("cwe")]
         path = f["file"]
     else:  # semgrep

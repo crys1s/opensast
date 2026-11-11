@@ -1,5 +1,5 @@
 {
- "tool": "pysast",
+ "tool": "opensast",
  "targets": {
   "BenchmarkJava": {
    "commit": "db99977cbf6b30236089a691136d718aa7bb6935",

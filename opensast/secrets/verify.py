@@ -29,7 +29,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from .scanner import SecretHit
 
 TIMEOUT = 10
-USER_AGENT = "pysast-secret-verifier/0.3.0"
+USER_AGENT = "opensast-secret-verifier/0.4.0"
 
 Response = Tuple[int, bytes]     # (status, body); status 0 = network error
 
@@ -193,7 +193,7 @@ def datadog(h):
 
 def mailchimp(h):
     dc = h.secret.rsplit("-", 1)[-1]
-    status, _ = transport("GET", f"https://{dc}.api.mailchimp.com/3.0/", {"Authorization": _basic("pysast", h.secret)})
+    status, _ = transport("GET", f"https://{dc}.api.mailchimp.com/3.0/", {"Authorization": _basic("opensast", h.secret)})
     return _by_status(status)
 
 

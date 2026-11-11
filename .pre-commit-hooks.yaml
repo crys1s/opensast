@@ -1,10 +1,10 @@
-- id: pysast
-  name: pysast security scan
-  entry: pysast scan --fail-on high --no-trace
+- id: opensast
+  name: OpenSAST security scan
+  entry: opensast scan --fail-on high --no-trace
   language: python
   pass_filenames: false
-- id: pysast-secrets
-  name: pysast secret scan
-  entry: pysast secrets --fail-on high
+- id: opensast-secrets
+  name: OpenSAST secret scan
+  entry: opensast secrets --fail-on high
   language: python
   pass_filenames: false

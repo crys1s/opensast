@@ -7,11 +7,11 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 
-from sast import coverage, rules
-from sast.analyzers import config_analyzer, deps
-from sast.cli import main
-from sast.engine import ScanOptions, scan
-from sast.reporters import render_sarif
+from opensast import coverage, rules
+from opensast.analyzers import config_analyzer, deps
+from opensast.cli import main
+from opensast.engine import ScanOptions, scan
+from opensast.reporters import render_sarif
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CWE_SAMPLES = os.path.join(ROOT, "samples", "cwe")

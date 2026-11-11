@@ -1,11 +1,11 @@
 """Command-line interface.
 
-    pysast scan PATH        SAST rules + secrets on a file or directory
-    pysast secrets TARGET   secrets only: a directory, or with --git a repository's full history
-    pysast rules            list SAST rules (with CWE and OWASP category)
-    pysast detectors        list secret detectors
-    pysast owasp            OWASP Top 10 (2021) categories and the rules in each
-    pysast cwe              CWE coverage per language against the Mend SAST CWE list
+    opensast scan PATH        SAST rules + secrets on a file or directory
+    opensast secrets TARGET   secrets only: a directory, or with --git a repository's full history
+    opensast rules            list SAST rules (with CWE and OWASP category)
+    opensast detectors        list secret detectors
+    opensast owasp            OWASP Top 10 (2021) categories and the rules in each
+    opensast cwe              CWE coverage per language against the Mend SAST CWE list
 """
 from __future__ import annotations
 
@@ -58,8 +58,8 @@ def _secret_options(s: argparse.ArgumentParser, flag: str = "--verify"):
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="pysast", description="Static application security testing scanner.")
-    p.add_argument("--version", action="version", version=f"pysast {__version__}")
+    p = argparse.ArgumentParser(prog="opensast", description="Static application security testing scanner.")
+    p.add_argument("--version", action="version", version=f"opensast {__version__}")
     sub = p.add_subparsers(dest="command")
 
     s = sub.add_parser("scan", help="scan a file or directory with SAST rules and secret detectors")
@@ -167,7 +167,7 @@ def _print_cwe(args) -> int:
     for name, col in rep["columns"].items():
         print(f"{name:<12} {len(col['covered']):>7} / {len(col['required']):<4}  "
               f"{', '.join(f'CWE-{x}' for x in col['missing']) or '-'}")
-    print(f"\n{len(rep['rows'])} CWEs on the Mend list. Details: pysast cwe --language java, or -f markdown.")
+    print(f"\n{len(rep['rows'])} CWEs on the Mend list. Details: opensast cwe --language java, or -f markdown.")
     return EXIT_OK
 
 

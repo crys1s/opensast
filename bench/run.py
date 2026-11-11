@@ -1,4 +1,4 @@
-"""Benchmark harness: fetch pinned targets, scan them with pysast (and optionally Semgrep), score, gate.
+"""Benchmark harness: fetch pinned targets, scan them with opensast (and optionally Semgrep), score, gate.
 
   python -m bench.run                       # scan + score, write bench/results/latest.json
   python -m bench.run --gate                # also compare with bench/baseline.json, exit 1 on regression
@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import score_owasp, score_labels  # noqa: E402
 
-CACHE = Path(os.environ.get("PYSAST_BENCH_CACHE", HERE / ".cache"))
+CACHE = Path(os.environ.get("OPENSAST_BENCH_CACHE", HERE / ".cache"))
 
 def fetch(t):
     dest = CACHE / t["name"]
@@ -33,8 +33,8 @@ def fetch(t):
 
 def scan(tool, target_dir, out, semgrep_config="p/default", extra=()):
     t0 = time.time()
-    if tool == "pysast":
-        cmd = [sys.executable, "-m", "sast", "scan", str(target_dir), "-f", "json", "-o", str(out), "--fail-on", "NEVER", *extra]
+    if tool == "opensast":
+        cmd = [sys.executable, "-m", "opensast", "scan", str(target_dir), "-f", "json", "-o", str(out), "--fail-on", "NEVER", *extra]
     else:
         cmd = ["semgrep", "scan", "--config", semgrep_config, "--json", "-o", str(out), "--metrics=off", "-q", str(target_dir)]
     subprocess.run(cmd, check=False, stdout=subprocess.DEVNULL)
@@ -65,13 +65,13 @@ def gate(cur, base, tol):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--tool", default="pysast", choices=["pysast", "semgrep"])
+    ap.add_argument("--tool", default="opensast", choices=["opensast", "semgrep"])
     ap.add_argument("--only")
     ap.add_argument("--semgrep-config", default="p/default", help="registry pack or local rules dir")
     ap.add_argument("--gate", action="store_true")
     ap.add_argument("--write-baseline", action="store_true")
     ap.add_argument("--baseline", default=str(HERE / "baseline.json"))
-    ap.add_argument("--pysast-args", default="", help="extra scan flags, e.g. for an experimental engine flag")
+    ap.add_argument("--opensast-args", default="", help="extra scan flags, e.g. for an experimental engine flag")
     ap.add_argument("--tolerance", type=float, default=0.0)
     ap.add_argument("--out", default=str(HERE / "results"))
     a = ap.parse_args()
@@ -83,7 +83,7 @@ def main():
     for t in corpus:
         src = fetch(t)
         report = outdir / f"{t['name']}.{a.tool}.json"
-        secs = scan(a.tool, src / t["scan"], report, a.semgrep_config, a.pysast_args.split())
+        secs = scan(a.tool, src / t["scan"], report, a.semgrep_config, a.opensast_args.split())
         s = score(t, src, report)
         res["targets"][t["name"]] = {"commit": t["commit"], "seconds": secs, "scores": s}
         o = s["_overall"]

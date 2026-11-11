@@ -13,11 +13,11 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
-from sast import secrets
-from sast.cli import main
-from sast.engine import ScanOptions, scan, scan_git_history
-from sast.secrets import detectors, verify
-from sast.secrets.scanner import find_secrets
+from opensast import secrets
+from opensast.cli import main
+from opensast.engine import ScanOptions, scan, scan_git_history
+from opensast.secrets import detectors, verify
+from opensast.secrets.scanner import find_secrets
 
 R = "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5bC7dE9fG1hJ3kL5mN7pQ9rS1tU3vW5xY7zA9bC1dE3fG5hJ7kL9mN1pQ3rS5tU7vW9"
 FAKE = {
@@ -58,7 +58,7 @@ class Detectors(unittest.TestCase):
         self.assertNotIn("GitHub token", names(hits))
 
     def test_placeholder_words_lower_confidence(self):
-        from sast.models import Confidence
+        from opensast.models import Confidence
         hits = find_secrets("key = AKIAIOSFODNN7EXAMPLE", detectors.DETECTORS, generic=False)
         self.assertEqual(hits[0].confidence, Confidence.LOW)
 

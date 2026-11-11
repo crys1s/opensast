@@ -340,7 +340,7 @@ OSV_URL = "https://api.osv.dev/v1/querybatch"
 
 def _urllib_post(url: str, body: bytes, timeout: float = 20.0) -> bytes:
     import urllib.request
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": "pysast"})
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": "opensast"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:   # nosec: fixed https URL
         return resp.read()
 

@@ -52,7 +52,7 @@ def is_remote(target: str) -> bool:
 
 def clone(url: str) -> str:
     """Bare-clone a remote repository into a temporary directory; the caller removes it."""
-    tmp = tempfile.mkdtemp(prefix="pysast-git-")
+    tmp = tempfile.mkdtemp(prefix="opensast-git-")
     subprocess.run(["git", "clone", "--quiet", "--bare", "--", url, tmp], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     return tmp

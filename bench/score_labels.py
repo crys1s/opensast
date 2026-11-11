@@ -1,4 +1,4 @@
-"""Score a pysast or Semgrep JSON report against a hand-labelled set (bench/labels/*.json).
+"""Score a opensast or Semgrep JSON report against a hand-labelled set (bench/labels/*.json).
 
 scope=file : a label is hit when the tool reports one of its CWEs anywhere in that file.
 scope=line : a label is hit when the tool reports one of its CWEs within `tolerance` lines.

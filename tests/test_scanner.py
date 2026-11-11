@@ -7,11 +7,11 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
-from sast.analyzers.lexer import LexConfig, prepare
-from sast.analyzers.secrets import is_credential_name
-from sast.cli import main
-from sast.engine import ScanOptions, scan
-from sast.reporters import render_sarif
+from opensast.analyzers.lexer import LexConfig, prepare
+from opensast.analyzers.secrets import is_credential_name
+from opensast.cli import main
+from opensast.engine import ScanOptions, scan
+from opensast.reporters import render_sarif
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VULN = os.path.join(ROOT, "samples", "vulnerable")

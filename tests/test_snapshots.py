@@ -1,4 +1,4 @@
-"""Golden snapshots: every finding pysast reports on the sample trees, one line each.
+"""Golden snapshots: every finding opensast reports on the sample trees, one line each.
 
 Any change that adds, drops or moves a finding fails here, so behaviour changes are always
 visible in review. When the change is intended, regenerate and commit the snapshots:
@@ -9,7 +9,7 @@ import difflib
 import os
 import unittest
 
-from sast.engine import ScanOptions, scan
+from opensast.engine import ScanOptions, scan
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SNAP_DIR = os.path.join(ROOT, "tests", "snapshots")

@@ -6,7 +6,7 @@ binary, produces a list of places where untrusted data can reach a dangerous ope
 where the code uses an API in a way known to be insecure.
 
 This guide walks through the stages in the order a scanner runs them. Each stage says what
-it is, why it matters, and how `pysast` (the scanner in this repository) handles it, so you
+it is, why it matters, and how `opensast` (the scanner in this repository) handles it, so you
 can read the code alongside it.
 
 ```
@@ -41,7 +41,7 @@ Before any analysis the tool decides **what to scan**:
 - Decide which non-code files still matter. Config, `.env`, YAML, Terraform and shell
   scripts often hold hard-coded credentials, so they get a secrets-only pass.
 
-In pysast this is `engine.discover()` with `DEFAULT_EXCLUDES`, and `--exclude GLOB` for
+In OpenSAST this is `engine.discover()` with `DEFAULT_EXCLUDES`, and `--exclude GLOB` for
 project-specific paths.
 
 ## 2. Parsing
@@ -58,7 +58,7 @@ named `eval_count`. So the first real step is parsing:
    spot.
 
 Production tools use a full parser per language (CodeQL extracts a database; Semgrep uses
-tree-sitter). pysast does this properly for Python using the standard `ast` module plus an
+tree-sitter). OpenSAST does this properly for Python using the standard `ast` module plus an
 import-alias table (`collect_aliases`, `resolve`). For the other languages it uses a
 **length-preserving lexer** (`analyzers/lexer.py`) that produces two views of the file with
 identical offsets: one without comments, and one where string contents are also blanked
@@ -89,7 +89,7 @@ needs to know which function a call goes to, and then it either:
   1 reaches a SQL sink") and applies it at every call site (scales well; this is the
   standard approach).
 
-pysast's Python engine (`FunctionAnalysis`) is a small abstract interpreter. It walks
+OpenSAST's Python engine (`FunctionAnalysis`) is a small abstract interpreter. It walks
 statements in order, analyses both branches of an `if` and merges them, walks loop bodies
 twice to approximate the fixpoint, and keeps an environment `variable → Taint`. It builds
 summaries for every project function (`PythonProject.summarise`), iterates them so that
@@ -153,12 +153,12 @@ Two choices shape the results:
 - **Sensitivity.** *Flow-sensitive* analysis respects statement order (reassigning a
   variable to a constant cleans it). *Path-sensitive* analysis also tracks which branch
   was taken (`if is_valid(x): sink(x)`). *Context-sensitive* analysis tells different call
-  sites of the same function apart. Each one improves precision and costs time. pysast is
+  sites of the same function apart. Each one improves precision and costs time. OpenSAST is
   flow-sensitive and summary-based for Python, but not path-sensitive.
 - **Threat model.** Deciding which inputs count as sources is a policy decision. For a web
   service, `sys.argv` is set by the operator, not an attacker, so treating it as a source
   floods a CLI-heavy codebase with "path traversal" reports for files the user asked to
-  open. pysast follows the CodeQL convention: remote sources are on by default, and local
+  open. OpenSAST follows the CodeQL convention: remote sources are on by default, and local
   sources need `--local-sources` (they are always on for C/C++, where argv and stdin are
   the main attack surface).
 
@@ -173,7 +173,7 @@ Hard-coded credentials (CWE-798) are found two ways:
   tokens, has high Shannon entropy.
 
 Dedicated secret scanners such as TruffleHog and Gitleaks add three things on top of this.
-pysast implements all three (`pysast secrets`):
+OpenSAST implements all three (`opensast secrets`):
 
 - **History, not just the working tree.** Deleting a committed key does not remove it: it
   stays in every clone and fork until history is rewritten. Scanners walk every commit
@@ -219,26 +219,26 @@ Each rule carries:
 
 Keeping severity and confidence separate lets a team gate CI on "high severity and high
 confidence" while still listing the rest for review. The full catalogue is in
-`sast/rules.py`, or run `pysast rules`.
+`opensast/rules.py`, or run `opensast rules`.
 
 ### CWE and OWASP Top 10: two different maps
 
 **CWE** (Common Weakness Enumeration) is a fine-grained catalogue of about 900 weakness
 types: CWE-89 is SQL injection, CWE-643 is XPath injection, CWE-916 is a password hash with
 too little work factor. A rule usually has one primary CWE and can have related ones. Path
-traversal is CWE-22, and a user-controlled file name is CWE-73; one pysast rule reports both.
+traversal is CWE-22, and a user-controlled file name is CWE-73; one OpenSAST rule reports both.
 
 **OWASP Top 10** is a short awareness list of risk *categories*. Each 2021 category is
 defined as a set of CWEs: A03 Injection contains CWE-89, CWE-78, CWE-79 and about 30 more.
 A finding's OWASP category is therefore derived from its CWE. Some weaknesses, such as
 memory-safety bugs in C (CWE-787, CWE-416) and resource exhaustion (CWE-400), are in no
-Top 10 category; pysast reports them with a CWE only.
+Top 10 category; OpenSAST reports them with a CWE only.
 
 Vendors publish which CWEs they detect per language, for example Mend's SAST CWE list.
 That list is a useful checklist, but "covers CWE-89" only says a rule exists. It says
-nothing about how many real SQL injections the rule finds. pysast keeps one sample per
+nothing about how many real SQL injections the rule finds. OpenSAST keeps one sample per
 language under `samples/cwe/` and a test that fails if any listed CWE stops being reported
-there (`pysast cwe` shows the matrix). Treat that as a floor, not as a measure of recall.
+there (`opensast cwe` shows the matrix). Treat that as a floor, not as a measure of recall.
 
 Some OWASP categories cannot be checked well by reading application code alone:
 - **A06 Vulnerable and Outdated Components** needs dependency analysis (SCA): parse the
@@ -248,7 +248,7 @@ Some OWASP categories cannot be checked well by reading application code alone:
 - **A05 Security Misconfiguration** lives in `web.config`, `application.properties`,
   Kubernetes manifests and `AndroidManifest.xml` as much as in code.
 
-So a SAST tool that claims OWASP coverage usually also reads those files; pysast's
+So a SAST tool that claims OWASP coverage usually also reads those files; OpenSAST's
 `config_analyzer.py` and `deps.py` do this.
 
 ## 6. Triage and false positives
@@ -271,7 +271,7 @@ not fit the context (escaping a value and then putting it in an unquoted SQL num
 tool that reports nothing has not proven the code safe.
 
 **What triage looks like in practice:**
-1. **De-duplicate.** One bug should be one finding. pysast keeps the most confident finding
+1. **De-duplicate.** One bug should be one finding. OpenSAST keeps the most confident finding
    per (rule, file, line) and drops the pattern finding when a taint finding explains the
    same line.
 2. **Rank** by severity, then confidence, then reachability.
@@ -296,7 +296,7 @@ tool that reports nothing has not proven the code safe.
   SonarQube and the VS Code SARIF viewer all read. A good SARIF file carries rule metadata
   (CWE tags, `security-severity` for GitHub's severity column), `codeFlows` (the taint trace,
   shown step by step in the UI), `partialFingerprints` (so the platform tracks an alert
-  across commits) and suppressions. pysast's SARIF is validated against the official schema
+  across commits) and suppressions. OpenSAST's SARIF is validated against the official schema
   in the test suite.
 
 **Where SAST runs:**
@@ -310,7 +310,7 @@ tool that reports nothing has not proven the code safe.
 **Rules of thumb for rollout:**
 - Start in report-only mode, tune the rules, then turn on the gate.
 - Gate on *new* findings (baseline or diff), never on the whole backlog.
-- Use exit codes: pysast exits `1` when a finding at or above `--fail-on` remains, `2` on
+- Use exit codes: OpenSAST exits `1` when a finding at or above `--fail-on` remains, `2` on
   errors, and `0` otherwise.
 - Keep scan time low enough for PRs. Cache, scan incrementally, or move deep analysis to
   nightly jobs.
@@ -323,9 +323,9 @@ annotations and in the repository's Security tab.
 
 ---
 
-## How pysast measures up (honest limits)
+## How OpenSAST measures up (honest limits)
 
-| Area | pysast | Production tools (CodeQL, Semgrep Pro, Checkmarx, ...) |
+| Area | OpenSAST | Production tools (CodeQL, Semgrep Pro, Checkmarx, ...) |
 |---|---|---|
 | Python | real AST, flow-sensitive, inter-procedural summaries | same idea, plus type inference, a full call graph, and framework models |
 | Other languages | regex rules over a string-aware lexer, flow through simple assignments, reset per function | full parsers, real data-flow graphs |

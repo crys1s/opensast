@@ -28,8 +28,8 @@ def _notification(e: dict) -> dict:
     n = {
         "level": "error" if kind == "error" else "warning",
         "message": {"text": f"{e['file']}: {e['error']}"},
-        "descriptor": {"id": {"error": "pysast/analyzer-error", "skipped": "pysast/file-skipped"}
-                       .get(kind, "pysast/warning")},
+        "descriptor": {"id": {"error": "opensast/analyzer-error", "skipped": "opensast/file-skipped"}
+                       .get(kind, "opensast/warning")},
     }
     if e.get("file") and not e["file"].startswith("<") and "://" not in e["file"]:
         n["locations"] = [{"physicalLocation": {"artifactLocation": {"uri": e["file"], "uriBaseId": "%SRCROOT%"}}}]
@@ -71,7 +71,7 @@ def render(result, **_) -> str:
             "message": {"text": f.message},
             "locations": [_location(f.file, f.line, f.column)],
             "partialFingerprints": {"primaryLocationLineHash": f.fingerprint(),
-                                    "pysastLegacy/v1": f.legacy_fingerprint()},
+                                    "opensastLegacy/v1": f.legacy_fingerprint()},
             "properties": {"severity": f.severity.name, "confidence": f.confidence.name,
                            "cwe": f.rule.cwe_id, **{k: v for k, v in f.extra.items() if k != "email"}},
         }
@@ -89,7 +89,7 @@ def render(result, **_) -> str:
         "version": "2.1.0",
         "runs": [{
             "tool": {"driver": {
-                "name": "pysast",
+                "name": "OpenSAST",
                 "version": __version__,
                 "informationUri": "https://cwe.mitre.org/",
                 "rules": sarif_rules,

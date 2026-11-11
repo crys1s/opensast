@@ -1,4 +1,4 @@
-# pysast
+# OpenSAST
 
 A small, dependency-free **static application security testing (SAST)** scanner written in
 Python. It finds injection bugs with **taint tracking** (source → sink, across functions and
@@ -15,17 +15,20 @@ New to SAST? Read **[docs/SAST_GUIDE.md](docs/SAST_GUIDE.md)**. It explains each
 SAST analysis (parsing, control and data flow, taint analysis, rules, triage and false
 positives, CI integration) and points to the code in this repository that implements it.
 
+> OpenSAST was called pysast up to 0.3.0. The `pysast` command still works as an alias, and
+> baselines written by pysast still match.
+
 ## Quick start
 
 ```bash
 pip install .                       # Python 3.9+, no runtime dependencies
-pysast scan path/to/repo            # or: python -m sast scan path/to/repo
-pysast scan . -f sarif -o results.sarif
-pysast rules                        # list every rule with its CWE, OWASP category and severity
-pysast owasp                        # rules and CWEs per OWASP Top 10 category
-pysast cwe --language go            # Mend CWEs covered for one language
-pysast scan . --owasp A03,A07       # only injection and authentication findings
-pysast scan . --cwe 89,79           # only SQL injection and XSS
+opensast scan path/to/repo            # or: python -m opensast scan path/to/repo
+opensast scan . -f sarif -o results.sarif
+opensast rules                        # list every rule with its CWE, OWASP category and severity
+opensast owasp                        # rules and CWEs per OWASP Top 10 category
+opensast cwe --language go            # Mend CWEs covered for one language
+opensast scan . --owasp A03,A07       # only injection and authentication findings
+opensast scan . --cwe 89,79           # only SQL injection and XSS
 ```
 
 Example finding. The SQL injection is three hops away from the request, in another file:
@@ -47,7 +50,7 @@ db_helpers.py
 ## What it detects
 
 Every rule maps to a primary CWE (plus related ones, so CWE-73 and CWE-22 both point to the
-path traversal rule) and to an OWASP Top 10 2021 category. `pysast rules` lists them all.
+path traversal rule) and to an OWASP Top 10 2021 category. `opensast rules` lists them all.
 
 | OWASP 2021 | Examples | Rules |
 |---|---|---|
@@ -87,26 +90,26 @@ servlets, ASP.NET (`[FromQuery]` etc.), Laravel, Rails, net/http, gin/echo/mux, 
 
 Manifests and lock files are parsed and matched against a built-in list of well-known
 advisories (log4shell, Spring4Shell, lodash, pyyaml, ...), so this works offline. For a full
-lookup, `pysast scan . --osv` sends each pinned package name and version, and nothing else,
+lookup, `opensast scan . --osv` sends each pinned package name and version, and nothing else,
 to the [OSV.dev](https://osv.dev) batch API. It is off by default.
 
 ## Secret scanning (TruffleHog-style)
 
-`pysast secrets` is a secrets-only scanner modelled on
+`opensast secrets` is a secrets-only scanner modelled on
 [TruffleHog](https://github.com/trufflesecurity/trufflehog). The same detectors also run
-inside `pysast scan`.
+inside `opensast scan`.
 
 ```bash
-pysast secrets .                              # every text file in the directory
-pysast secrets . --git                        # every commit on every branch, including deleted files
-pysast secrets https://github.com/org/repo --git    # clones (bare) to a temp dir, scans, deletes
-pysast secrets . --git --since-commit a1b2c3 --branch main   # only what a PR adds
-pysast secrets . --git --verify               # ask each provider whether the credential is live
-pysast secrets . --git --only-verified        # report live credentials only
-pysast detectors                              # list detectors and which ones can be verified
+opensast secrets .                              # every text file in the directory
+opensast secrets . --git                        # every commit on every branch, including deleted files
+opensast secrets https://github.com/org/repo --git    # clones (bare) to a temp dir, scans, deletes
+opensast secrets . --git --since-commit a1b2c3 --branch main   # only what a PR adds
+opensast secrets . --git --verify               # ask each provider whether the credential is live
+opensast secrets . --git --only-verified        # report live credentials only
+opensast detectors                              # list detectors and which ones can be verified
 ```
 
-| TruffleHog feature | pysast |
+| TruffleHog feature | OpenSAST |
 |---|---|
 | Provider detectors with keyword prefiltering | 79 detectors: AWS, GCP, Azure, GitHub, GitLab, Slack, Discord, Telegram, Stripe, Square, Shopify, SendGrid, Mailgun, Twilio, OpenAI, Anthropic, Hugging Face, npm, PyPI, Docker Hub, DigitalOcean, Vault, Terraform Cloud, Datadog, Sentry, private keys, JWTs, credentials in URLs, a generic keyword/entropy detector, and more |
 | Git history | every added line of every commit on every branch; reports the commit that introduced the secret, its author and date, and how many commits contain it |
@@ -120,7 +123,7 @@ pysast detectors                              # list detectors and which ones ca
 
 **False-positive handling.** A value that contains a placeholder word (`EXAMPLE`, `dummy`,
 `xxxx`, `12345`, ...), and a generic `password = "..."` hit in docs, tests or examples, is
-kept but marked low confidence. `pysast secrets` hides low-confidence results by default;
+kept but marked low confidence. `opensast secrets` hides low-confidence results by default;
 pass `--min-confidence low` to see them.
 
 **About `--verify`.** It sends each credential to the provider it belongs to, and nowhere
@@ -133,7 +136,7 @@ reflects the proxy's credentials, not the scanned token.
 ## CLI options
 
 ```
-pysast scan PATH
+opensast scan PATH
   -f, --format {text,json,sarif}   output format (default text)
   -o, --output FILE                write the report to FILE
   --fail-on SEVERITY|never         exit 1 if a finding at/above SEVERITY remains (default high)
@@ -149,9 +152,9 @@ pysast scan PATH
   --show-suppressed                include findings silenced inline
   --no-secrets, --no-trace, --color {auto,always,never}
 
-pysast rules [--owasp CODES] [--cwe IDS]
-pysast owasp [-f json]                       OWASP Top 10 coverage
-pysast cwe [-f text|json|markdown] [--language X]   coverage of the Mend CWE list
+opensast rules [--owasp CODES] [--cwe IDS]
+opensast owasp [-f json]                       OWASP Top 10 coverage
+opensast cwe [-f text|json|markdown] [--language X]   coverage of the Mend CWE list
 ```
 
 Exit codes: `0` clean, `1` findings at or above `--fail-on`, `2` error.
@@ -166,8 +169,8 @@ subprocess.run(cmd, shell=True)  # nosec  (silences every rule on this line)
 **Adopting on an existing codebase.** Gate CI on new findings only:
 
 ```bash
-pysast scan . --write-baseline .pysast-baseline.json   # commit this file
-pysast scan . --baseline .pysast-baseline.json         # in CI: fails only on new issues
+opensast scan . --write-baseline .opensast-baseline.json   # commit this file
+opensast scan . --baseline .opensast-baseline.json         # in CI: fails only on new issues
 ```
 
 ## CI integration
@@ -180,9 +183,9 @@ provides a pre-commit hook.
 ## Docker
 
 ```bash
-docker build -t pysast .                                   # non-root scanner image, about 190 MB
-docker run --rm -v "$PWD:/src:ro" pysast scan /src -f sarif -o /dev/stdout > pysast.sarif
-docker run --rm -v "$PWD:/src:ro" pysast secrets /src --git
+docker build -t opensast .                                   # non-root scanner image, about 190 MB
+docker run --rm -v "$PWD:/src:ro" opensast scan /src -f sarif -o /dev/stdout > opensast.sarif
+docker run --rm -v "$PWD:/src:ro" opensast secrets /src --git
 ```
 
 Build arguments: `BASE` (another Python base image, e.g. `mirror.gcr.io/library/python:3.12-slim`
@@ -191,7 +194,7 @@ for a TLS-intercepting proxy's CA.
 
 ## Benchmark and regression gate
 
-`bench/` scores pysast on intentionally vulnerable code pinned to exact commits: OWASP
+`bench/` scores OpenSAST on intentionally vulnerable code pinned to exact commits: OWASP
 Benchmark Java and Python (official answer keys) and DVWA, DSVW, DVPWA and PyGoat (hand labels
 in `bench/labels/`). Scores are recall and precision per category; `bench/baseline.json` holds
 the accepted scores.
@@ -202,8 +205,8 @@ python -m bench.run --gate             # exit 1 if any category's recall or prec
 python -m bench.run --write-baseline   # accept new scores (commit the file with the change)
 python -m bench.run --tool semgrep --semgrep-config p/default   # reference run
 
-docker build --target bench -t pysast-bench .
-docker run --rm -v pysast-bench-cache:/cache pysast-bench --gate
+docker build --target bench -t opensast-bench .
+docker run --rm -v opensast-bench-cache:/cache opensast-bench --gate
 ```
 
 Every change goes through four checks: the unit tests, the golden snapshots in
@@ -215,7 +218,7 @@ the new one wins on every benchmark category.
 ## Project layout
 
 ```
-sast/
+opensast/
   cli.py                  argument parsing, exit codes
   engine.py               discovery, analyzer dispatch, de-duplication, suppression, baselines
   models.py               Finding, Rule, Severity, Confidence, fingerprints
@@ -229,7 +232,7 @@ sast/
     languages.py          rule packs for JS/TS, Java, C#, ASPX, VB.NET, PHP, Go, Ruby, C/C++, Rust
     config_analyzer.py    Dockerfile, CI workflow, Kubernetes, HTML, web.config, Spring, php.ini, Android checks
     deps.py               manifest parsers, built-in advisories, optional OSV.dev lookup
-    secrets.py            compatibility shim for sast.secrets
+    secrets.py            compatibility shim for opensast.secrets
   secrets/
     detectors.py          79 TruffleHog-style detectors (keywords, regex, entropy, companions)
     scanner.py            keyword prefilter, matching, false-positive filters, base64/unicode decoding
@@ -241,10 +244,10 @@ samples/cwe/<language>/   one sample per language that triggers every Mend CWE f
 samples/safe/             the same features written safely (false-positive fixtures)
 tests/                    unittest suite, including SARIF schema validation
 docs/SAST_GUIDE.md        what a SAST analysis involves
-docs/CWE_COVERAGE.md      CWE x language matrix (generated by `pysast cwe -f markdown`)
+docs/CWE_COVERAGE.md      CWE x language matrix (generated by `opensast cwe -f markdown`)
 ```
 
-**Adding a rule.** Add the `Rule` to `sast/rules.py`. Then either add a `SinkSpec`,
+**Adding a rule.** Add the `Rule` to `opensast/rules.py`. Then either add a `SinkSpec`,
 sanitiser or pattern check to `python_rules.py`/`python_analyzer.py`, or add a `Sink`,
 `Sanitizer` or `PatternRule` to the language pack in `languages.py`. Finally, add a
 vulnerable line and a safe line to `samples/` and an assertion to `tests/test_scanner.py`.
@@ -267,12 +270,12 @@ python -m unittest discover -s tests -v
 | Go `net/http` sources (stdlib, 200+ files) | 80 findings, mostly test handlers that echo the request; no crashes |
 | DVWA PHP sources (36 files) | finds command injection, SQLi, open redirect and upload bugs at the low/medium/high levels. Known misses: XSS and file inclusion, whose sink is in a different file, and sessions as a source. Known false positives: allow-list validation in `exec/impossible.php` and `upload/impossible.php` |
 | express, lodash, ejs (1,063 JS files) | 6 low-confidence `exec(variable + ...)` findings, all in a build script |
-| Flask's full git history (5,607 commits) with `pysast secrets --git` | 0 findings at the default confidence in 8 s; 11 low-confidence sample values (`SECRET_KEY = 'dev'`) in docs, tests and examples |
+| Flask's full git history (5,607 commits) with `opensast secrets --git` | 0 findings at the default confidence in 8 s; 11 low-confidence sample values (`SECRET_KEY = 'dev'`) in docs, tests and examples |
 | CPython 3.13 standard library (535 files, about 30 s) | no taint findings with the default threat model; the remaining findings are real pattern hits such as `eval`, `pickle`, `shell=True` and `md5` |
 
 ## Limitations
 
-pysast is meant to be readable and hackable, not to replace CodeQL or Semgrep. It does not
+OpenSAST is meant to be readable and hackable, not to replace CodeQL or Semgrep. It does not
 see validation done in `if` conditions (it is not path-sensitive). Outside Python it tracks
 only simple assignments. It models a limited set of framework APIs, and it treats a container
 as tainted as soon as any element is tainted. Treat findings as leads to review, and an empty

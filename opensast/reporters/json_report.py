@@ -5,7 +5,7 @@ from .. import __version__
 
 def render(result, **_) -> str:
     return json.dumps({
-        "tool": {"name": "pysast", "version": __version__},
+        "tool": {"name": "OpenSAST", "version": __version__},
         "target": result.root,
         "summary": result.summary(),
         "errors": result.errors,

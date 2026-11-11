@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pysast"
+name = "opensast"
 version = "0.4.0"
 description = "A small multi-language SAST scanner with taint tracking, OWASP Top 10 / CWE mapping, dependency and config checks, and TruffleHog-style secret scanning"
 readme = "README.md"
@@ -15,7 +15,8 @@ dependencies = []
 test = ["jsonschema>=4"]
 
 [project.scripts]
-pysast = "sast.cli:main"
+opensast = "opensast.cli:main"
+pysast = "opensast.cli:main"     # old name, kept so existing scripts and hooks keep working
 
 [tool.setuptools.packages.find]
-include = ["sast*"]
+include = ["opensast*"]

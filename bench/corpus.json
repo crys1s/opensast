@@ -1,5 +1,5 @@
 {
- "note": "Pinned so scores only move when pysast changes. Bump a commit deliberately and re-baseline in the same change.",
+ "note": "Pinned so scores only move when opensast changes. Bump a commit deliberately and re-baseline in the same change.",
  "targets": [
   {"name": "BenchmarkJava", "repo": "https://github.com/OWASP-Benchmark/BenchmarkJava", "commit": "db99977cbf6b30236089a691136d718aa7bb6935", "scan": "src", "scorer": "owasp", "expected": "expectedresults-1.2.csv"},
   {"name": "BenchmarkPython", "repo": "https://github.com/OWASP-Benchmark/BenchmarkPython", "commit": "f1291485808b66e20ddb6b01b10dc71b3df8c8ba", "scan": "testcode", "scorer": "owasp", "expected": "expectedresults-0.1.csv"},

@@ -4,7 +4,7 @@ import shutil
 import tempfile
 import unittest
 
-from sast.engine import ScanOptions, scan
+from opensast.engine import ScanOptions, scan
 
 
 class QuickWins(unittest.TestCase):
