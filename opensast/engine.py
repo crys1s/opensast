@@ -14,7 +14,7 @@ from .secrets.detectors import Detector
 from .analyzers import config_analyzer, deps
 from .analyzers.generic_analyzer import GenericAnalyzer
 from .analyzers.languages import BY_EXTENSION
-from .analyzers.python_analyzer import PythonProject
+from .analyzers.python_analyzer import PYTHON_ENGINES, PythonProject
 from . import rules
 from .scope import enclosing_scope
 from .models import Confidence, Finding, Severity
@@ -68,6 +68,7 @@ class ScanOptions:
     osv: bool = False             # query OSV.dev for dependency vulnerabilities (network)
     owasp: Optional[Set[str]] = None   # keep only these OWASP Top 10 codes, e.g. {"A01", "A03"}
     cwes: Optional[Set[int]] = None    # keep only findings mapped to these CWEs
+    engines: Dict[str, str] = field(default_factory=dict)   # language -> engine version, e.g. {"python": "v2"}
 
 
 @dataclass
@@ -105,6 +106,41 @@ class ScanResult:
             "suppressed_by_baseline": self.baselined,
             "duration_seconds": round(self.duration, 2),
         }
+
+
+ENGINES = {"python": PYTHON_ENGINES}    # languages with more than one engine; the first is the default
+
+
+def parse_engines(specs: Iterable[str]) -> Dict[str, str]:
+    """``["python=v2"]`` -> ``{"python": "v2"}``; raises ValueError on an unknown language or engine."""
+    out: Dict[str, str] = {}
+    for spec in specs:
+        for part in spec.split(","):
+            lang, sep, version = part.strip().partition("=")
+            if not sep or lang not in ENGINES or version not in ENGINES[lang]:
+                known = "; ".join(f"{k}={'|'.join(v)}" for k, v in ENGINES.items())
+                raise ValueError(f"bad --engine value '{part.strip()}' (expected {known})")
+            out[lang] = version
+    return out
+
+
+def compare_engines(root: str, opts: ScanOptions, engines: Dict[str, str]) -> dict:
+    """Scan twice, with the default engines and with ``engines``, and diff the findings.
+
+    Findings are matched on (rule, file, line), the same identity the golden snapshots use.
+    """
+    from dataclasses import replace
+    base = scan(root, replace(opts, engines={}))
+    new = scan(root, replace(opts, engines=dict(engines)))
+    key = lambda f: (f.rule.id, f.file, f.line)
+    a, b = {key(f): f for f in base.findings}, {key(f): f for f in new.findings}
+    return {
+        "engines": engines,
+        "default": base, "selected": new,
+        "only_default": [a[k] for k in sorted(set(a) - set(b))],
+        "only_selected": [b[k] for k in sorted(set(b) - set(a))],
+        "common": len(set(a) & set(b)),
+    }
 
 
 def language_of(path: str) -> Optional[str]:
@@ -223,7 +259,7 @@ def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
     raw: List[Finding] = []
     sources: Dict[str, List[str]] = {}
 
-    project = PythonProject(local_sources=opts.local_sources)
+    project = PythonProject(local_sources=opts.local_sources, engine=opts.engines.get("python", "v1"))
     found_secrets: List[secrets.Located] = []
     for full in files:
         rel = os.path.relpath(full, base).replace(os.sep, "/")

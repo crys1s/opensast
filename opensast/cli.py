@@ -6,6 +6,7 @@
     opensast detectors        list secret detectors
     opensast owasp            OWASP Top 10 (2021) categories and the rules in each
     opensast cwe              CWE coverage per language against the Mend SAST CWE list
+    opensast il FILE.py       print the intermediate language and control-flow graph of a Python file
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import os
 import sys
 
 from . import __version__, rules
-from .engine import ScanOptions, scan, scan_git_history
+from .engine import ScanOptions, compare_engines, parse_engines, scan, scan_git_history
 from .models import Confidence, Severity
 from .reporters import RENDERERS
 from .secrets import VERIFICATION_STATES, detectors as secret_detectors
@@ -75,6 +76,12 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--osv", action="store_true",
                    help="also look up every pinned dependency in the OSV.dev vulnerability database (sends package "
                         "names and versions to api.osv.dev)")
+    s.add_argument("--engine", action="append", default=[], metavar="LANG=VERSION",
+                   help="use another analysis engine for a language, e.g. python=v2 (the IL and "
+                        "control-flow-graph taint solver); the default is v1")
+    s.add_argument("--compare", action="store_true",
+                   help="with --engine: scan with the default and the selected engine and print only the "
+                        "findings that differ; exits 1 if there are any")
     _secret_options(s, "--verify-secrets")
 
     g = sub.add_parser("secrets", help="find secrets in a directory or in a git repository's history")
@@ -94,6 +101,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("detectors", help="list secret detectors")
     o = sub.add_parser("owasp", help="OWASP Top 10 (2021) coverage")
     o.add_argument("-f", "--format", choices=["text", "json"], default="text")
+    i = sub.add_parser("il", help="print the IL and control-flow graph of a Python file (what engine v2 analyses)")
+    i.add_argument("file")
+    i.add_argument("--function", metavar="NAME", help="only this function (use Class.method for methods)")
     c = sub.add_parser("cwe", help="CWE coverage per language against the Mend SAST CWE list")
     c.add_argument("-f", "--format", choices=["text", "json", "markdown"], default="text")
     c.add_argument("--language", help="show one language's covered and missing CWEs")
@@ -171,6 +181,42 @@ def _print_cwe(args) -> int:
     return EXIT_OK
 
 
+def _print_il(args) -> int:
+    import ast
+    from .ir.lower_python import lower_module
+    try:
+        with open(args.file, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read(), filename=args.file)
+    except (OSError, SyntaxError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    functions = lower_module(tree)
+    if args.function:
+        functions = [f for f in functions if f.name == args.function or f.name.endswith("." + args.function)]
+        if not functions:
+            print(f"error: no function named {args.function} in {args.file}", file=sys.stderr)
+            return EXIT_ERROR
+    print("\n\n".join(f.dump() for f in functions))
+    return EXIT_OK
+
+
+def _print_compare(diff: dict) -> int:
+    label = ", ".join(f"{k}={v}" for k, v in diff["engines"].items())
+    for title, items in ((f"only with the default engine (lost by {label})", diff["only_default"]),
+                         (f"only with {label} (new)", diff["only_selected"])):
+        print(f"{title}: {len(items)}")
+        for f in items:
+            print(f"  {f.file}:{f.line}  {f.rule.id} {f.rule.name} ({f.rule.cwe_id}, {f.confidence.name.lower()})")
+            if f.snippet:
+                print(f"      > {f.snippet}")
+    print(f"same in both: {diff['common']}")
+    for name, res in (("default", diff["default"]), (label, diff["selected"])):
+        errs = [e for e in res.errors if e.get("kind") == "error"]
+        if errs:
+            print(f"{name}: {len(errs)} analysis error(s), first: {errs[0]['file']}: {errs[0]['error']}")
+    return EXIT_FINDINGS if diff["only_default"] or diff["only_selected"] else EXIT_OK
+
+
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "rules":
@@ -204,6 +250,8 @@ def main(argv=None) -> int:
             print(f"{row['name']:<34} {row['rule']:<16} verify: {row['verifiable']:<4} keywords: {row['keywords']}")
         print(f"\n{len(cat)} detectors, {sum(r['verifiable'] == 'yes' for r in cat)} with live verification")
         return EXIT_OK
+    if args.command == "il":
+        return _print_il(args)
     if args.command not in ("scan", "secrets"):
         _parser().print_help()
         return EXIT_ERROR
@@ -234,6 +282,11 @@ def main(argv=None) -> int:
             opts.scan_secrets = not args.no_secrets
             opts.local_sources = args.local_sources
             opts.osv = args.osv
+            opts.engines = parse_engines(args.engine)
+            if args.compare:
+                if not opts.engines:
+                    raise ValueError("--compare needs --engine, e.g. --engine python=v2")
+                return _print_compare(compare_engines(target, opts, opts.engines))
             result = scan(target, opts)
         elif git_mode:
             result = scan_git_history(target, opts, args.branch, args.since_commit, args.max_depth)

@@ -147,6 +147,8 @@ opensast scan PATH
   --cwe 89,79                      only findings mapped to these CWEs
   --osv                            also look up dependencies on OSV.dev (network)
   --local-sources                  treat argv, stdin and input() as untrusted (always on for C/C++)
+  --engine python=v2               use the new Python engine (IL + control-flow graph); v1 is the default
+  --compare                        with --engine: run both engines, print only the findings that differ
   --baseline FILE                  ignore findings present in an earlier JSON report
   --write-baseline FILE            record current findings as the baseline
   --show-suppressed                include findings silenced inline
@@ -209,6 +211,33 @@ docker build --target bench -t opensast-bench .
 docker run --rm -v opensast-bench-cache:/cache opensast-bench --gate
 ```
 
+### Python engine v2 (opt-in)
+
+`--engine python=v2` analyses Python with the engine that will replace the tree walker. It
+lowers each function to an intermediate language (flat three-address instructions) with a
+control-flow graph, then solves taint over the graph with a worklist until nothing changes.
+Sources, sinks, sanitisers and cross-file function summaries are the same as v1.
+
+```bash
+opensast il app.py --function view           # print the IL and control-flow graph v2 analyses
+opensast scan . --engine python=v2           # scan with v2
+opensast scan . --engine python=v2 --compare # findings only one engine reports; exit 1 if any
+python -m bench.run --gate --opensast-args "--engine python=v2"
+```
+
+v2 reports the same findings, messages and traces as v1 on the sample trees and on the four
+Python benchmark targets (BenchmarkPython, PyGoat, DSVW, DVPWA), which the tests and CI
+check. It differs from v1 only where the graph makes it more precise:
+
+- code after `return`, `raise`, `break` or `continue` is unreachable and is not reported;
+- a value tainted only on a path that returned no longer leaks into the code below it;
+- loops run to a fixpoint (v1 walks a loop body twice), so taint carried over three or more
+  iterations is found;
+- `except` handlers see the state at every point of the `try` body, and no later.
+
+v1 stays the default until v2 adds the call graph and wins on the benchmark. v2 is about
+1.5 times slower than v1 on the Python standard library (23 s against 15 s for 579 files).
+
 Every change goes through four checks: the unit tests, the golden snapshots in
 `tests/snapshots/` (every finding on the sample trees; regenerate with
 `UPDATE_SNAPSHOTS=1 python -m unittest tests.test_snapshots` when a change is intended), the
@@ -224,8 +253,12 @@ opensast/
   models.py               Finding, Rule, Severity, Confidence, fingerprints
   rules.py                rule catalogue: CWEs, severity, OWASP category, remediation
   coverage.py             the Mend SAST CWE list and per-language coverage
+  ir/
+    il.py                 intermediate language: three-address instructions, basic blocks, CFG
+    lower_python.py       Python ast -> IL and control-flow graph
   analyzers/
-    python_analyzer.py    AST taint engine + function summaries + Python pattern rules
+    python_analyzer.py    AST taint engine (v1) + function summaries + Python pattern rules
+    python_taint_v2.py    taint solver over the IL control-flow graph (--engine python=v2)
     python_rules.py       Python sources, sinks, sanitisers
     lexer.py              length-preserving comment/string masking for other languages
     generic_analyzer.py   regex-driven taint + pattern engine

@@ -27,6 +27,9 @@ from . import python_rules as spec
 
 MAX_TRACE = 14
 SUMMARY_ROUNDS = 3
+# v1: walks the syntax tree statement by statement. v2: lowers each function to the IL and
+# solves taint over its control-flow graph (opensast/ir, python_taint_v2.py).
+PYTHON_ENGINES = ("v1", "v2")
 
 
 # ----------------------------------------------------------------------------------------------
@@ -476,7 +479,12 @@ class FunctionAnalysis:
             self.expr(c.func)
         arg_t = [self.expr(a) for a in c.args]
         kw_t = {kw.arg: self.expr(kw.value) for kw in c.keywords}
+        return self.call_effect(c, q, receiver, arg_t, kw_t)
 
+    def call_effect(self, c: ast.Call, q: str, receiver: Optional[Taint], arg_t: List[Optional[Taint]],
+                    kw_t: Dict[Optional[str], Optional[Taint]]) -> Optional[Taint]:
+        """What a call does once its operands are known: sources, sinks, summaries, sanitisers
+        and propagation. Shared by the v1 tree walker and the v2 IL solver."""
         # Sources
         if not self.summary_mode:
             if self.p.local_sources:
@@ -606,10 +614,15 @@ class FunctionAnalysis:
 # ----------------------------------------------------------------------------------------------
 
 class PythonProject:
-    def __init__(self, local_sources: bool = False):
+    def __init__(self, local_sources: bool = False, engine: str = "v1"):
         # local sources (argv, stdin, input()) only matter if the threat model includes
         # the local user, e.g. setuid tools or services that shell out to CLI scripts.
         self.local_sources = local_sources
+        if engine not in PYTHON_ENGINES:
+            raise ValueError(f"unknown Python engine '{engine}' (choose from {', '.join(PYTHON_ENGINES)})")
+        self.engine = engine
+        self._il_cache: Dict[int, object] = {}     # v2: id(body) -> lowered FunctionIL
+        self._sink_cache: Dict[tuple, List[spec.SinkSpec]] = {}
         self.modules: List[ModuleInfo] = []
         self.functions: List[FunctionInfo] = []
         self.summaries: Dict[int, Summary] = {}
@@ -647,6 +660,14 @@ class PythonProject:
             elif isinstance(node, (ast.If, ast.Try, ast.With)):
                 self._index(m, [n for n in ast.iter_child_nodes(node) if isinstance(n, ast.stmt)], cls, nested)
 
+    def function_analysis(self, module: ModuleInfo, body, env: Env, summary_mode: bool,
+                          is_route: bool = False, cls: Optional[str] = None, name: str = "<module>"):
+        """The per-function taint analysis of the selected engine."""
+        if self.engine == "v2":
+            from .python_taint_v2 import FunctionAnalysisV2
+            return FunctionAnalysisV2(self, module, body, env, summary_mode, is_route, cls, name=name)
+        return FunctionAnalysis(self, module, body, env, summary_mode, is_route, cls)
+
     def find_module(self, dotted_name: str) -> Optional[ModuleInfo]:
         for m in self.modules:
             if m.name == dotted_name or m.name.endswith("." + dotted_name) or dotted_name.endswith("." + m.name):
@@ -683,13 +704,18 @@ class PythonProject:
         return None
 
     def sinks_for(self, q: str, c: ast.Call) -> List[spec.SinkSpec]:
-        found = []
-        if isinstance(c.func, ast.Attribute):
-            found += self._exact.get("method:" + c.func.attr, [])
-        if q:
-            for name, specs in self._exact.items():
-                if not name.startswith("method:") and (q == name or q.endswith("." + name) and "." in name):
-                    found += specs
+        attr = c.func.attr if isinstance(c.func, ast.Attribute) else None
+        key = (q, attr)
+        found = self._sink_cache.get(key)
+        if found is None:
+            found = []
+            if attr is not None:
+                found += self._exact.get("method:" + attr, [])
+            if q:
+                for name, specs in self._exact.items():
+                    if not name.startswith("method:") and (q == name or q.endswith("." + name) and "." in name):
+                        found += specs
+            self._sink_cache[key] = found
         return found
 
     # -- summaries ---------------------------------------------------------------------------
@@ -719,8 +745,8 @@ class PythonProject:
             if info.is_method and i == 0:
                 continue
             seed = Taint(f"param:{i}", (), confidence=Confidence.HIGH)
-            fa = FunctionAnalysis(self, info.module, info.node.body, {p: seed}, summary_mode=True,
-                                  cls=info.cls).run()
+            fa = self.function_analysis(info.module, info.node.body, {p: seed}, summary_mode=True,
+                                        cls=info.cls, name=info.node.name).run()
             if fa.return_taint is not None and fa.return_taint.origin == f"param:{i}":
                 s.returns[i] = fa.return_taint.sanitized
             hits = []
@@ -743,7 +769,7 @@ class PythonProject:
         self.compute_summaries()
         findings: Dict[tuple, Finding] = {}
 
-        def collect(fa: FunctionAnalysis):
+        def collect(fa):
             for t, hit in fa.hits:
                 if t.origin.startswith("param:"):
                     continue
@@ -760,7 +786,7 @@ class PythonProject:
 
         for m in self.modules:
             try:
-                collect(FunctionAnalysis(self, m, m.tree.body, {}, summary_mode=False).run())
+                collect(self.function_analysis(m, m.tree.body, {}, summary_mode=False).run())
             except RecursionError:
                 raise
             except Exception as exc:
@@ -780,8 +806,8 @@ class PythonProject:
                     env[p] = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1,
                                                      f"source: {label}"),))
             try:
-                collect(FunctionAnalysis(self, m, node.body, env, summary_mode=False,
-                                         is_route=info.is_route, cls=info.cls).run())
+                collect(self.function_analysis(m, node.body, env, summary_mode=False,
+                                               is_route=info.is_route, cls=info.cls, name=node.name).run())
             except RecursionError:
                 raise
             except Exception as exc:

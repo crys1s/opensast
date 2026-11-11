@@ -99,6 +99,27 @@ alone; on the Python standard library that produced dozens of false paths, becau
 `open()` or `main()` looked like every other one. Getting call resolution right is one of
 the hardest parts of a real SAST engine.
 
+**The same analysis on a real CFG (engine v2).** Walking the syntax tree only approximates
+control flow: a `return` inside an `if` still gets merged into the code after it, and a loop
+is walked a fixed number of times. `--engine python=v2` does it the textbook way, in three
+steps you can read in the code:
+
+1. *Lowering* (`opensast/ir/lower_python.py`). Each function becomes an **intermediate
+   language**: nested expressions are split into single steps that store into temporaries
+   (`run(a + b.c)` becomes `%1 = b.c`, `%2 = a + %1`, `%3 = call run(%2)`), grouped into
+   **basic blocks** joined by an edge for every possible jump. `opensast il FILE.py` prints
+   the result.
+2. *Solving* (`python_taint_v2.py`). Every block has an in-state `variable → Taint`. A
+   **worklist** takes a block, applies its instructions to the in-state (the **transfer
+   function**), and **joins** the result into each successor: tainted if tainted on either
+   path, sanitised only if sanitised on both. A successor whose state changed goes back on
+   the worklist. When the worklist is empty, the states hold for every path.
+3. *Reporting*. One last pass from the final states reports each sink hit once.
+
+Unreachable code drops out of the graph, a loop simply iterates until its state stops
+changing, and an `except` handler is joined from every point of its `try` body. Because the
+IL is the same for any language, the Java frontend planned next can reuse the solver.
+
 ## 4. Analysis techniques
 
 ### 4a. Pattern (syntactic) rules
