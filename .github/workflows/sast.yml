@@ -1,0 +1,54 @@
+# Runs pysast on every push and pull request and uploads the results to GitHub code scanning,
+# where findings appear as PR annotations and in the repository's Security tab.
+name: SAST
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write   # needed to upload SARIF
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0              # full history, so the secrets job can see every commit
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pysast
+        run: pip install .            # or: pip install git+https://github.com/<you>/pysast
+
+      - name: Unit tests
+        run: pip install jsonschema && python -m unittest discover -s tests
+
+      - name: Scan
+        # Exit code 1 means a HIGH or CRITICAL finding that is not baselined or suppressed.
+        # The samples/ folder is deliberately vulnerable, so it is excluded here.
+        run: pysast scan . --exclude samples --format sarif --output pysast.sarif --fail-on high
+
+      - name: Secrets in commits added by this push / PR
+        # On a PR only the new commits are scanned; on main, the whole history.
+        # --verify is left off so CI never sends credentials anywhere; add it if you want
+        # live credentials to fail the build with CRITICAL severity.
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            pysast secrets . --git --since-commit "${{ github.event.pull_request.base.sha }}" \
+              --branch "${{ github.event.pull_request.head.sha }}" --exclude samples --exclude tests --fail-on high
+          else
+            pysast secrets . --git --exclude samples --exclude tests --fail-on high
+          fi
+
+      - name: Upload SARIF to code scanning
+        if: always()                  # upload even when the scan step failed the build
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: pysast.sarif
+          category: pysast

@@ -1,0 +1,94 @@
+"""SARIF 2.1.0 output, accepted by GitHub code scanning, Azure DevOps, GitLab and most IDEs."""
+from __future__ import annotations
+
+import json
+
+from .. import __version__, rules
+
+SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
+
+
+def _location(file, line, column, message=None):
+    loc = {"physicalLocation": {
+        "artifactLocation": {"uri": file, "uriBaseId": "%SRCROOT%"},
+        "region": {"startLine": max(1, line), "startColumn": max(1, column)},
+    }}
+    if message:
+        loc["message"] = {"text": message}
+    return loc
+
+
+def render(result, **_) -> str:
+    used = sorted({f.rule.id for f in result.findings})
+    rule_index = {rid: i for i, rid in enumerate(used)}
+    sarif_rules = []
+    for rid in used:
+        r = rules.get(rid)
+        sarif_rules.append({
+            "id": r.id,
+            "name": r.name,
+            "shortDescription": {"text": r.description},
+            "fullDescription": {"text": f"{r.description} ({r.cwe_id})"},
+            "help": {"text": r.remediation, "markdown": f"**{r.cwe_id}**: {r.description}\n\n**Fix:** {r.remediation}"},
+            "helpUri": f"https://cwe.mitre.org/data/definitions/{r.cwe}.html",
+            "defaultConfiguration": {"level": r.severity.sarif_level()},
+            "properties": {
+                "tags": ["security", r.category] + [f"external/cwe/cwe-{c}" for c in r.all_cwes]
+                        + ([f"external/owasp/owasp-{rules.owasp_code(r).lower()}", r.owasp] if r.owasp else []),
+                "security-severity": r.severity.security_score(),
+                "precision": "high" if r.id.endswith("-001") else "medium",
+            },
+            "relationships": [{
+                "target": {"id": f"CWE-{c}", "toolComponent": {"name": "CWE"}},
+                "kinds": ["superset"],
+            } for c in r.all_cwes],
+        })
+
+    results = []
+    for f in result.findings:
+        res = {
+            "ruleId": f.rule.id,
+            "ruleIndex": rule_index[f.rule.id],
+            "level": f.severity.sarif_level(),
+            "message": {"text": f.message},
+            "locations": [_location(f.file, f.line, f.column)],
+            "partialFingerprints": {"primaryLocationLineHash": f.fingerprint()},
+            "properties": {"severity": f.severity.name, "confidence": f.confidence.name,
+                           "cwe": f.rule.cwe_id, **{k: v for k, v in f.extra.items() if k != "email"}},
+        }
+        if f.suppressed:
+            res["suppressions"] = [{"kind": "inSource"}]
+        if len(f.trace) > 1:
+            res["codeFlows"] = [{"threadFlows": [{"locations": [
+                {"location": _location(s.file, s.line, s.column, s.message)} for s in f.trace
+            ]}]}]
+        results.append(res)
+
+    cwes = sorted({c for r in used for c in rules.get(r).all_cwes})
+    doc = {
+        "$schema": SCHEMA,
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {
+                "name": "pysast",
+                "version": __version__,
+                "informationUri": "https://cwe.mitre.org/",
+                "rules": sarif_rules,
+            }},
+            "taxonomies": [{
+                "name": "CWE",
+                "organization": "MITRE",
+                "taxa": [{"id": f"CWE-{c}"} for c in cwes],
+            }],
+            "originalUriBaseIds": {"%SRCROOT%": {"uri": (result.root if "://" in result.root
+                                                            else "file://" + result.root).rstrip("/") + "/"}},
+            "results": results,
+            "invocations": [{
+                "executionSuccessful": True,
+                "toolExecutionNotifications": [
+                    {"level": "warning", "message": {"text": f"{e['file']}: {e['error']}"}} for e in result.errors
+                ],
+            }],
+        }],
+    }
+    return json.dumps(doc, indent=2)

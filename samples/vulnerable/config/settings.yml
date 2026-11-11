@@ -1,0 +1,6 @@
+slack:
+  webhook: https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX
+database:
+  password: "Pr0d-DB-p@ss!"
+  user: admin
+  password_placeholder: "<your-password>"

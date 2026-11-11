@@ -1,0 +1,1180 @@
+"""Python analyzer: AST pattern rules plus inter-procedural taint tracking.
+
+How it works
+------------
+1. Every Python file is parsed into an AST with the standard ``ast`` module.
+2. Import aliases are resolved so calls can be matched by their real dotted name.
+3. **Function summaries** are computed for every function in the project: for each
+   parameter we record whether it flows to the return value and which sinks it reaches.
+   Summaries are iterated a few times so calls between helpers are followed.
+4. Each function (and the module body) is then walked statement by statement, keeping an
+   environment ``variable -> Taint``. Branches are analysed separately and merged, loops are
+   walked twice to approximate a fixpoint. When tainted data reaches a sink a finding is
+   emitted with the full source-to-sink trace.
+5. Independently of taint, a plain AST walk applies pattern rules (weak crypto, pickle,
+   shell=True, verify=False, hard-coded passwords, ...).
+"""
+from __future__ import annotations
+
+import ast
+import re
+from dataclasses import dataclass, field, replace
+from typing import Dict, Iterable, List, Optional, Set, Tuple
+
+from .. import rules
+from ..models import Confidence, Finding, Severity, TraceStep
+from . import python_rules as spec
+
+MAX_TRACE = 14
+SUMMARY_ROUNDS = 3
+
+
+# ----------------------------------------------------------------------------------------------
+# Taint values
+# ----------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Taint:
+    origin: str                        # human description, or "param:<i>" in summary mode
+    steps: Tuple[TraceStep, ...]
+    sanitized: frozenset = frozenset()  # sink categories this value is already safe for
+    confidence: Confidence = Confidence.HIGH
+
+    def step(self, ts: TraceStep) -> "Taint":
+        last = self.steps[-1] if self.steps else None
+        if last and (last.file, last.line) == (ts.file, ts.line) and \
+                (last.message == ts.message or ts.message.startswith(("through", "assigned"))):
+            return self  # keep one step per line unless it says something new (a call hop)
+        steps = self.steps + (ts,)
+        if len(steps) > MAX_TRACE:
+            steps = steps[:3] + steps[-(MAX_TRACE - 3):]
+        return replace(self, steps=steps)
+
+    def sanitize(self, cats: Iterable[str]) -> "Taint":
+        return replace(self, sanitized=self.sanitized | frozenset(cats))
+
+    def weaken(self) -> "Taint":
+        if self.confidence == Confidence.HIGH:
+            return replace(self, confidence=Confidence.MEDIUM)
+        return self
+
+
+def merge(*taints: Optional[Taint]) -> Optional[Taint]:
+    """Join of two abstract values: tainted if either is, safe only where both are safe."""
+    live = [t for t in taints if t is not None]
+    if not live:
+        return None
+    best = min(live, key=lambda t: (len(t.sanitized), -int(t.confidence)))
+    common = frozenset.intersection(*[t.sanitized for t in live])
+    return replace(best, sanitized=common) if common != best.sanitized else best
+
+
+Env = Dict[str, Optional[Taint]]
+
+
+def merge_env(a: Env, b: Env) -> Env:
+    out = dict(a)
+    for k, v in b.items():
+        out[k] = merge(out.get(k), v)
+    return out
+
+
+# ----------------------------------------------------------------------------------------------
+# Function summaries
+# ----------------------------------------------------------------------------------------------
+
+@dataclass
+class SinkHit:
+    category: str
+    sink: str
+    file: str
+    line: int
+    column: int
+    snippet: str
+    steps: Tuple[TraceStep, ...]
+    confidence: Confidence
+
+
+@dataclass
+class Summary:
+    returns: Dict[int, frozenset] = field(default_factory=dict)  # param -> sanitized cats
+    sinks: Dict[int, List[SinkHit]] = field(default_factory=dict)
+
+    def signature(self):
+        return (tuple(sorted((k, tuple(sorted(v))) for k, v in self.returns.items())),
+                tuple(sorted((k, len(v)) for k, v in self.sinks.items())))
+
+
+@dataclass
+class FunctionInfo:
+    node: ast.AST
+    module: "ModuleInfo"
+    params: List[str]
+    is_method: bool
+    is_route: bool
+    cls: Optional[str] = None
+
+
+@dataclass
+class ModuleInfo:
+    path: str
+    tree: ast.Module
+    lines: List[str]
+    aliases: Dict[str, str]
+    name: str = ""
+    funcs: Dict[str, FunctionInfo] = field(default_factory=dict)              # top-level defs
+    classes: Dict[str, Dict[str, FunctionInfo]] = field(default_factory=dict)  # class -> methods
+
+
+def module_name(path: str) -> str:
+    name = path[:-3] if path.endswith(".py") else path
+    name = name.replace("/", ".").replace("\\", ".")
+    return name[: -len(".__init__")] if name.endswith(".__init__") else name
+
+
+# ----------------------------------------------------------------------------------------------
+# Helpers
+# ----------------------------------------------------------------------------------------------
+
+def dotted(node: ast.AST) -> Optional[str]:
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+        return ".".join(reversed(parts))
+    if isinstance(node, ast.Call):
+        inner = dotted(node.func)
+        if inner:
+            parts.append(inner + "()")
+            return ".".join(reversed(parts))
+    return None
+
+
+def collect_aliases(tree: ast.Module) -> Dict[str, str]:
+    aliases: Dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                aliases[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for a in node.names:
+                aliases[a.asname or a.name] = f"{node.module}.{a.name}"
+    return aliases
+
+
+def resolve(name: Optional[str], aliases: Dict[str, str]) -> Optional[str]:
+    if not name:
+        return None
+    head, _, rest = name.partition(".")
+    if head in aliases:
+        return aliases[head] + ("." + rest if rest else "")
+    return name
+
+
+def matches(qualified: str, target: str) -> bool:
+    """``flask.request.args`` should match ``flask.request.args`` and ``request.args``."""
+    return qualified == target or qualified.endswith("." + target)
+
+
+def kwarg(call: ast.Call, name: str) -> Optional[ast.expr]:
+    for kw in call.keywords:
+        if kw.arg == name:
+            return kw.value
+    return None
+
+
+def is_true(node: Optional[ast.expr]) -> bool:
+    return isinstance(node, ast.Constant) and node.value is True
+
+
+def is_false(node: Optional[ast.expr]) -> bool:
+    return isinstance(node, ast.Constant) and node.value is False
+
+
+def is_string_building(node: ast.expr) -> bool:
+    if isinstance(node, ast.JoinedStr):
+        return any(isinstance(v, ast.FormattedValue) for v in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        return not (isinstance(node.left, ast.Constant) and isinstance(node.right, ast.Constant))
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        return node.func.attr in ("format", "format_map") and isinstance(node.func.value, ast.Constant)
+    return False
+
+
+def function_params(fn) -> List[str]:
+    a = fn.args
+    return [p.arg for p in (a.posonlyargs + a.args + a.kwonlyargs)] + \
+        ([a.vararg.arg] if a.vararg else []) + ([a.kwarg.arg] if a.kwarg else [])
+
+
+def is_route_handler(fn, aliases) -> bool:
+    for dec in fn.decorator_list:
+        target = dec.func if isinstance(dec, ast.Call) else dec
+        name = resolve(dotted(target), aliases) or ""
+        last = name.rsplit(".", 1)[-1]
+        if "." in name and last in spec.ROUTE_DECORATOR_SUFFIXES:
+            return True
+        if last == "api_view":
+            return True
+    return False
+
+
+SECRET_NAME = re.compile(
+    r"(?:(?:^|[_.\-])(?i:pass(?:word|wd)?|pwd|secret|token|api_?key|apikey|access_?key|private_?key|"
+    r"auth_?key|client_?secret|credentials?)(?i:_?(?:key|value|str|hash))?"
+    r"|[a-z](?:Pass(?:word|wd)?|Pwd|Secret|Token|ApiKey|AccessKey|PrivateKey|ClientSecret)(?:Key|Value)?)$")
+SECURITY_NAME = re.compile(r"(token|password|passwd|secret|nonce|salt|otp|session|key|csrf)", re.I)
+PLACEHOLDER = re.compile(r"^(|x+|\*+|\.+|<.*>|\$\{.*\}|\{\{.*\}\}|%\(.*\)s|none|null|"
+                         r"changeme|change_me|your[_-].*|example|test|dummy|placeholder|todo)$", re.I)
+
+# ----------------------------------------------------------------------------------------------
+# Taint engine (one function at a time)
+# ----------------------------------------------------------------------------------------------
+
+
+class FunctionAnalysis:
+    """Abstract interpretation of a single function body (or module body)."""
+
+    def __init__(self, project: "PythonProject", module: ModuleInfo, body: List[ast.stmt],
+                 env: Env, summary_mode: bool, is_route: bool = False, cls: Optional[str] = None):
+        self.p = project
+        self.m = module
+        self.cls = cls
+        self.body = body
+        self.env: Env = dict(env)
+        self.summary_mode = summary_mode
+        self.is_route = is_route
+        self.return_taint: Optional[Taint] = None
+        self.hits: List[Tuple[Taint, SinkHit]] = []
+
+    # -- utilities ---------------------------------------------------------------------------
+
+    def ts(self, node: ast.AST, msg: str) -> TraceStep:
+        return TraceStep(self.m.path, getattr(node, "lineno", 0), getattr(node, "col_offset", 0) + 1, msg)
+
+    def line(self, node: ast.AST) -> str:
+        n = getattr(node, "lineno", 0)
+        return self.m.lines[n - 1].strip() if 0 < n <= len(self.m.lines) else ""
+
+    def qn(self, node: ast.AST) -> Optional[str]:
+        return resolve(dotted(node), self.m.aliases)
+
+    # -- statements --------------------------------------------------------------------------
+
+    def run(self):
+        self.block(self.body)
+        return self
+
+    def block(self, stmts: List[ast.stmt]):
+        for s in stmts:
+            self.stmt(s)
+
+    def stmt(self, s: ast.stmt):
+        if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return  # analysed separately
+        if isinstance(s, ast.Assign):
+            t = self.expr(s.value)
+            for target in s.targets:
+                self.assign(target, t, s)
+        elif isinstance(s, ast.AnnAssign):
+            if s.value is not None:
+                self.assign(s.target, self.expr(s.value), s)
+        elif isinstance(s, ast.AugAssign):
+            t = self.expr(s.value)
+            name = dotted(s.target)
+            if name:
+                self.assign(s.target, merge(self.env.get(name), t), s)
+        elif isinstance(s, (ast.For, ast.AsyncFor)):
+            t = self.expr(s.iter)
+            before = dict(self.env)
+            for _ in range(2):
+                self.assign(s.target, t, s)
+                self.block(s.body)
+            self.env = merge_env(before, self.env)
+            self.block(s.orelse)
+        elif isinstance(s, ast.While):
+            self.expr(s.test)
+            before = dict(self.env)
+            for _ in range(2):
+                self.block(s.body)
+            self.env = merge_env(before, self.env)
+            self.block(s.orelse)
+        elif isinstance(s, ast.If):
+            self.expr(s.test)
+            start = dict(self.env)
+            self.block(s.body)
+            after_body = self.env
+            self.env = dict(start)
+            self.block(s.orelse)
+            self.env = merge_env(after_body, self.env)
+        elif isinstance(s, (ast.With, ast.AsyncWith)):
+            for item in s.items:
+                t = self.expr(item.context_expr)
+                if item.optional_vars is not None:
+                    # A file opened from a tainted path is not itself attacker data.
+                    is_open = isinstance(item.context_expr, ast.Call) and \
+                        (self.qn(item.context_expr.func) or "").endswith("open")
+                    self.assign(item.optional_vars, None if is_open else t, s)
+            self.block(s.body)
+        elif isinstance(s, ast.Try) or (hasattr(ast, "TryStar") and isinstance(s, ast.TryStar)):
+            start = dict(self.env)
+            self.block(s.body)
+            merged = merge_env(start, self.env)
+            for h in s.handlers:
+                self.env = dict(merged)
+                self.block(h.body)
+                merged = merge_env(merged, self.env)
+            self.env = merged
+            self.block(s.orelse)
+            self.block(s.finalbody)
+        elif isinstance(s, ast.Return):
+            if s.value is not None:
+                t = self.expr(s.value)
+                self.return_taint = merge(self.return_taint, t)
+                if self.is_route and t is not None and "xss" not in t.sanitized and is_string_building(s.value):
+                    self.sink_reached(t, "xss", "HTTP response body (route return value)", s)
+        elif isinstance(s, ast.Expr):
+            self.expr(s.value)
+        elif hasattr(ast, "Match") and isinstance(s, ast.Match):
+            t = self.expr(s.subject)
+            start = dict(self.env)
+            merged = dict(start)
+            for case in s.cases:
+                self.env = dict(start)
+                for n in ast.walk(case.pattern):
+                    if isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name:
+                        self.env[n.name] = t
+                self.block(case.body)
+                merged = merge_env(merged, self.env)
+            self.env = merged
+        else:
+            for child in ast.iter_child_nodes(s):
+                if isinstance(child, ast.expr):
+                    self.expr(child)
+
+    def assign(self, target: ast.expr, t: Optional[Taint], at: ast.AST):
+        if isinstance(target, (ast.Tuple, ast.List)):
+            for elt in target.elts:
+                self.assign(elt, t, at)
+            return
+        if isinstance(target, ast.Starred):
+            return self.assign(target.value, t, at)
+        if isinstance(target, ast.Subscript):
+            # d["k"] = tainted  ->  the container is now tainted too
+            name = dotted(target.value)
+            if name and t is not None and (name == "headers" or name.endswith(".headers")) and "header" not in t.sanitized:
+                self.sink_reached(t, "header", f"{name}[...] (HTTP response header)", at)
+            if name and t is not None:
+                self.env[name] = merge(self.env.get(name), t.step(self.ts(at, f"stored into {name}[...]")))
+            return
+        name = dotted(target)
+        if not name:
+            return
+        if t is not None:
+            t = t.step(self.ts(at, f"assigned to '{name}'"))
+        self.env[name] = t
+        # Re-assigning `x` invalidates facts about `x.attr`.
+        for k in [k for k in self.env if k.startswith(name + ".")]:
+            del self.env[k]
+
+    # -- expressions -------------------------------------------------------------------------
+
+    def expr(self, e: Optional[ast.expr]) -> Optional[Taint]:
+        if e is None or isinstance(e, ast.Constant):
+            return None
+        if isinstance(e, ast.Name):
+            return self.env.get(e.id)
+        if isinstance(e, ast.Attribute):
+            return self.attribute(e)
+        if isinstance(e, ast.Subscript):
+            base = self.expr(e.value)
+            self.expr(e.slice)
+            return base
+        if isinstance(e, ast.Call):
+            return self.call(e)
+        if isinstance(e, ast.JoinedStr):
+            return merge(*[self.expr(v) for v in e.values])
+        if isinstance(e, ast.FormattedValue):
+            return self.expr(e.value)
+        if isinstance(e, ast.BinOp):
+            return merge(self.expr(e.left), self.expr(e.right))
+        if isinstance(e, ast.BoolOp):
+            return merge(*[self.expr(v) for v in e.values])
+        if isinstance(e, ast.Compare):
+            self.expr(e.left)
+            for c in e.comparators:
+                self.expr(c)
+            return None  # a boolean is not attacker-controlled text
+        if isinstance(e, ast.UnaryOp):
+            t = self.expr(e.operand)
+            return None if isinstance(e.op, ast.Not) else t
+        if isinstance(e, ast.IfExp):
+            self.expr(e.test)
+            return merge(self.expr(e.body), self.expr(e.orelse))
+        if isinstance(e, (ast.List, ast.Tuple, ast.Set)):
+            return merge(*[self.expr(x) for x in e.elts])
+        if isinstance(e, ast.Dict):
+            return merge(*[self.expr(x) for x in list(e.keys) + list(e.values) if x is not None])
+        if isinstance(e, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+            saved = dict(self.env)
+            for g in e.generators:
+                self.assign(g.target, self.expr(g.iter), e)
+                for cond in g.ifs:
+                    self.expr(cond)
+            if isinstance(e, ast.DictComp):
+                t = merge(self.expr(e.key), self.expr(e.value))
+            else:
+                t = self.expr(e.elt)
+            self.env = saved
+            return t
+        if isinstance(e, ast.NamedExpr):
+            t = self.expr(e.value)
+            self.assign(e.target, t, e)
+            return t
+        if isinstance(e, (ast.Await, ast.Starred, ast.YieldFrom)):
+            return self.expr(e.value)
+        if isinstance(e, ast.Yield):
+            return self.expr(e.value) if e.value else None
+        if isinstance(e, ast.Lambda):
+            return None
+        for child in ast.iter_child_nodes(e):
+            if isinstance(child, ast.expr):
+                self.expr(child)
+        return None
+
+    def source_for_name(self, qualified: str) -> Optional[str]:
+        if self.summary_mode:
+            return None
+        if self.p.local_sources:
+            for name, label in spec.SOURCE_ATTRS.items():
+                if matches(qualified, name):
+                    return label
+        parts = qualified.split(".")
+        if len(parts) >= 2 and parts[-2] in spec.REQUEST_OBJECT_NAMES and parts[-1] in spec.REQUEST_ATTRS:
+            return f"HTTP request data ({parts[-2]}.{parts[-1]})"
+        return None
+
+    def attribute(self, e: ast.Attribute) -> Optional[Taint]:
+        q = self.qn(e)
+        if q:
+            label = self.source_for_name(q)
+            if label:
+                return Taint(label, (self.ts(e, f"source: {label}"),))
+        raw = dotted(e)
+        if raw and raw in self.env:
+            return self.env[raw]
+        return self.expr(e.value)
+
+    def call(self, c: ast.Call) -> Optional[Taint]:
+        q = self.qn(c.func) or ""
+        receiver = self.expr(c.func.value) if isinstance(c.func, ast.Attribute) else None
+        if not isinstance(c.func, (ast.Attribute, ast.Name)):
+            self.expr(c.func)
+        arg_t = [self.expr(a) for a in c.args]
+        kw_t = {kw.arg: self.expr(kw.value) for kw in c.keywords}
+
+        # Sources
+        if not self.summary_mode:
+            if self.p.local_sources:
+                for name, label in spec.SOURCE_CALLS.items():
+                    if q == name or matches(q, name):
+                        return Taint(label, (self.ts(c, f"source: {label}"),))
+            label = self.source_for_name(q)
+            if label:
+                return Taint(label, (self.ts(c, f"source: {label}"),))
+
+        # Sinks
+        for s in self.p.sinks_for(q, c):
+            self.check_sink(s, c, receiver, arg_t, kw_t)
+
+        # User-defined functions with summaries
+        callee = self.p.resolve_callee(self.m, c, self.cls)
+        if callee is not None and id(callee.node) in self.p.summaries:
+            return self.apply_summary(c, callee, self.p.summaries[id(callee.node)], arg_t, kw_t)
+
+        everything = merge(receiver, *arg_t, *kw_t.values())
+        if everything is None:
+            return None
+
+        # Sanitisers
+        if any(matches(q, n) or q == n for n in spec.SANITIZE_ALL):
+            if q in spec.NUMERIC_RESULT:
+                # int(user) cannot inject text, but is still an attacker-chosen size/count
+                return everything.sanitize(set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"})
+            return None
+        for name, cats in spec.SANITIZERS.items():
+            if q == name or matches(q, name) or q == name.rsplit(".", 1)[-1]:
+                return everything.sanitize(cats)
+
+        # Propagation
+        method = c.func.attr if isinstance(c.func, ast.Attribute) else None
+        known = q in spec.KNOWN_PROPAGATORS or (method in spec.KNOWN_PROPAGATOR_METHODS)
+        result = everything if known else everything.weaken()
+        return result.step(self.ts(c, f"through {q or method or 'call'}()"))
+
+    def apply_summary(self, c, callee: FunctionInfo, summary: Summary, arg_t, kw_t) -> Optional[Taint]:
+        params = callee.params
+        fname = callee.node.name
+        offset = 1 if callee.is_method else 0
+        bound: Dict[int, Optional[Taint]] = {}
+        for i, t in enumerate(arg_t):
+            bound[i + offset] = t
+        for k, t in kw_t.items():
+            if k in params:
+                bound[params.index(k)] = t
+        result = None
+        for idx, t in bound.items():
+            if t is None:
+                continue
+            pname = params[idx] if idx < len(params) else f"arg{idx}"
+            entered = t.step(self.ts(c, f"passed as '{pname}' to {fname}()"))
+            for hit in summary.sinks.get(idx, []):
+                if hit.category in t.sanitized:
+                    continue
+                combined = replace(entered, steps=entered.steps + hit.steps,
+                                   confidence=min(t.confidence, hit.confidence))
+                self.report(combined, hit)
+            if idx in summary.returns:
+                r = entered.sanitize(summary.returns[idx])
+                result = merge(result, r.step(self.ts(c, f"returned from {fname}()")))
+        return result
+
+    def check_sink(self, s: spec.SinkSpec, c: ast.Call, receiver, arg_t, kw_t):
+        if s.condition == "logger" and not (isinstance(c.func, ast.Attribute) and
+                                            LOGGER_NAME.search(dotted(c.func.value) or "")):
+            return
+        recv_name = dotted(c.func.value) if isinstance(c.func, ast.Attribute) else ""
+        recv_name = recv_name or ""
+        if s.condition == "memcache" and not MEMCACHE_NAME.search(recv_name):
+            return
+        if s.condition == "socket" and not SOCKET_NAME.search(recv_name):
+            return
+        if s.condition == "mongo":
+            if not MONGO_NAME.search(recv_name):
+                return
+            first = c.args[0] if c.args else kwarg(c, "filter")
+            # {"name": value} is an equality match; only a whole query from the client, or $where, is injectable
+            if isinstance(first, ast.Dict) and not any(
+                    isinstance(k, ast.Constant) and str(k.value).startswith("$") for k in first.keys if k is not None):
+                return
+        if s.condition == "yaml_unsafe":
+            loader = kwarg(c, "Loader") or (c.args[1] if len(c.args) > 1 else None)
+            if loader is not None and "Safe" in (dotted(loader) or ""):
+                return
+        candidates: List[Tuple[Optional[Taint], ast.AST]] = []
+        if s.condition == "receiver":
+            candidates.append((receiver, c.func))
+        if s.condition == "subprocess" and not is_true(kwarg(c, "shell")):
+            # Without a shell only the program itself is dangerous.
+            if c.args:
+                first = c.args[0]
+                if isinstance(first, (ast.List, ast.Tuple)) and first.elts:
+                    candidates.append((self.expr(first.elts[0]), first))
+                else:
+                    candidates.append((arg_t[0], first))
+        else:
+            for i in s.args:
+                if i < len(arg_t):
+                    candidates.append((arg_t[i], c.args[i]))
+            for k in s.kwargs:
+                if k in kw_t:
+                    candidates.append((kw_t[k], kwarg(c, k)))
+        if s.condition == "numeric":
+            candidates = [(t, n) for t, n in candidates if t is not None and "numeric" in t.sanitized]
+        for t, node in candidates:
+            if t is not None and s.category not in t.sanitized:
+                self.sink_reached(t, s.category, s.describe(), c)
+                return
+
+    def sink_reached(self, t: Taint, category: str, sink: str, node: ast.AST):
+        step = self.ts(node, f"sink: {sink}")
+        hit = SinkHit(category, sink, self.m.path, step.line, step.column, self.line(node),
+                      (step,), t.confidence)
+        full = replace(t, steps=t.steps + (step,))
+        self.report(full, hit)
+
+    def report(self, t: Taint, hit: SinkHit):
+        self.hits.append((t, hit))
+
+
+# ----------------------------------------------------------------------------------------------
+# Project-level driver
+# ----------------------------------------------------------------------------------------------
+
+class PythonProject:
+    def __init__(self, local_sources: bool = False):
+        # local sources (argv, stdin, input()) only matter if the threat model includes
+        # the local user, e.g. setuid tools or services that shell out to CLI scripts.
+        self.local_sources = local_sources
+        self.modules: List[ModuleInfo] = []
+        self.functions: List[FunctionInfo] = []
+        self.summaries: Dict[int, Summary] = {}
+        self.errors: List[Tuple[str, str]] = []
+        self._exact = {s.name: [] for s in spec.SINKS}
+        for s in spec.SINKS:
+            self._exact[s.name].append(s)
+
+    def add_file(self, path: str, source: str):
+        try:
+            tree = ast.parse(source, filename=path)
+        except (SyntaxError, ValueError) as exc:
+            self.errors.append((path, f"could not parse: {exc}"))
+            return
+        m = ModuleInfo(path, tree, source.splitlines(), collect_aliases(tree), module_name(path))
+        self.modules.append(m)
+        self._index(m, tree.body, None)
+
+    def _index(self, m: ModuleInfo, body, cls: Optional[str], nested: bool = False):
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                params = function_params(node)
+                is_method = cls is not None and bool(params) and params[0] in ("self", "cls") and \
+                    not any((dotted(d) or "").endswith("staticmethod") for d in node.decorator_list)
+                info = FunctionInfo(node, m, params, is_method, is_route_handler(node, m.aliases), cls)
+                self.functions.append(info)
+                if cls is not None:
+                    m.classes.setdefault(cls, {})[node.name] = info
+                elif not nested:
+                    m.funcs[node.name] = info
+                self._index(m, node.body, None, nested=True)
+            elif isinstance(node, ast.ClassDef):
+                self._index(m, node.body, node.name, nested)
+            elif isinstance(node, (ast.If, ast.Try, ast.With)):
+                self._index(m, [n for n in ast.iter_child_nodes(node) if isinstance(n, ast.stmt)], cls, nested)
+
+    def find_module(self, dotted_name: str) -> Optional[ModuleInfo]:
+        for m in self.modules:
+            if m.name == dotted_name or m.name.endswith("." + dotted_name) or dotted_name.endswith("." + m.name):
+                return m
+        return None
+
+    def resolve_callee(self, m: ModuleInfo, c: ast.Call, cls: Optional[str]) -> Optional[FunctionInfo]:
+        """Resolve a call to a project function using scoping and imports, never bare names."""
+        f = c.func
+        if isinstance(f, ast.Name):
+            if f.id in m.funcs:
+                return m.funcs[f.id]
+            target = m.aliases.get(f.id)
+            if target and "." in target:
+                mod, _, name = target.rpartition(".")
+                other = self.find_module(mod)
+                return other.funcs.get(name) if other else None
+            return None
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
+            base = f.value.id
+            if base in ("self", "cls") and cls is not None:
+                return m.classes.get(cls, {}).get(f.attr)
+            if base in m.classes:                      # ClassName.method(...)
+                return m.classes[base].get(f.attr)
+            if base in m.aliases:                      # module.func(...)
+                other = self.find_module(m.aliases[base])
+                if other is not None:
+                    return other.funcs.get(f.attr)
+        return None
+
+    def sinks_for(self, q: str, c: ast.Call) -> List[spec.SinkSpec]:
+        found = []
+        if isinstance(c.func, ast.Attribute):
+            found += self._exact.get("method:" + c.func.attr, [])
+        if q:
+            for name, specs in self._exact.items():
+                if not name.startswith("method:") and (q == name or q.endswith("." + name) and "." in name):
+                    found += specs
+        return found
+
+    # -- summaries ---------------------------------------------------------------------------
+
+    def compute_summaries(self):
+        # Iterate so that helper -> helper -> sink chains are discovered (bounded depth).
+        for _ in range(SUMMARY_ROUNDS):
+            changed = False
+            for info in self.functions:
+                new = self.summarise(info)
+                old = self.summaries.get(id(info.node))
+                if old is None or old.signature() != new.signature():
+                    changed = True
+                self.summaries[id(info.node)] = new
+            if not changed:
+                break
+
+    def summarise(self, info: FunctionInfo) -> Summary:
+        s = Summary()
+        for i, p in enumerate(info.params):
+            if info.is_method and i == 0:
+                continue
+            seed = Taint(f"param:{i}", (), confidence=Confidence.HIGH)
+            fa = FunctionAnalysis(self, info.module, info.node.body, {p: seed}, summary_mode=True,
+                                  cls=info.cls).run()
+            if fa.return_taint is not None and fa.return_taint.origin == f"param:{i}":
+                s.returns[i] = fa.return_taint.sanitized
+            hits = []
+            seen = set()
+            for t, hit in fa.hits:
+                if t.origin != f"param:{i}":
+                    continue
+                key = (hit.category, hit.file, hit.line)
+                if key in seen:
+                    continue
+                seen.add(key)
+                hits.append(replace(hit, steps=t.steps, confidence=t.confidence))
+            if hits:
+                s.sinks[i] = hits
+        return s
+
+    # -- main analysis -----------------------------------------------------------------------
+
+    def analyze(self) -> List[Finding]:
+        self.compute_summaries()
+        findings: Dict[tuple, Finding] = {}
+
+        def collect(fa: FunctionAnalysis):
+            for t, hit in fa.hits:
+                if t.origin.startswith("param:"):
+                    continue
+                rule = rules.get(rules.TAINT_RULE_FOR[hit.category])
+                src = t.steps[0] if t.steps else None
+                where = f" (line {src.line})" if src and src.file == hit.file else \
+                    (f" ({src.file}:{src.line})" if src else "")
+                msg = f"{t.origin}{where} flows into {hit.sink} without sanitisation."
+                f = Finding(rule, hit.file, hit.line, hit.column, msg, hit.snippet, rule.severity,
+                            t.confidence, trace=list(t.steps))
+                key = (rule.id, hit.file, hit.line)
+                if key not in findings or findings[key].confidence < f.confidence:
+                    findings[key] = f
+
+        for m in self.modules:
+            collect(FunctionAnalysis(self, m, m.tree.body, {}, summary_mode=False).run())
+        for info in self.functions:
+            m, node = info.module, info.node
+            env: Env = {}
+            if info.is_route:
+                for p in info.params:
+                    if p in ("self", "cls", "request", "req"):
+                        continue
+                    label = f"route parameter '{p}'"
+                    env[p] = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1,
+                                                     f"source: {label}"),))
+            collect(FunctionAnalysis(self, m, node.body, env, summary_mode=False,
+                                     is_route=info.is_route, cls=info.cls).run())
+        for m in self.modules:
+            for f in PatternChecker(m).run():
+                findings.setdefault((f.rule.id, f.file, f.line), f)
+        return list(findings.values())
+
+
+# ----------------------------------------------------------------------------------------------
+# Pattern rules (no data flow needed)
+# ----------------------------------------------------------------------------------------------
+
+WEAK_HASHES = {"md5", "sha1", "md4", "md2", "sha"}
+MEMCACHE_NAME = re.compile(r"(?:^|\.)(?:mc|memcache\w*|memcached|mc_client|\w*_mc|pymemcache\w*|cache)$", re.I)
+SOCKET_NAME = re.compile(r"(?:^|\.)(?:s|sock\w*|\w*_sock(?:et)?|socket|conn_sock)$", re.I)
+MONGO_NAME = re.compile(r"(?:^|\.)(?:db|mongo\w*|collection|coll|\w+_collection|\w+_coll)$|(?:^|\.)db\.\w+$|\bdb\b", re.I)
+NESTED_QUANTIFIER = re.compile(r"\((?:\?:)?(?:\\[wdsSW.]|\.|\[[^\]]+\]|\w)[+*]\)(?:[+*]|\{\d+,\d*\})")
+SECRET_QUERY = re.compile(r"[?&](?:password|passwd|pwd|token|secret|api_?key|apikey|access_token)=", re.I)
+PASSWORD_NAME = re.compile(r"\b\w*(?:password|passwd|pwd)\w*\b", re.I)
+TIMING_NAME = re.compile(r"(?:secret|signature|hmac|api_?key|csrf|(?:auth|access|reset|api)_?token)", re.I)
+SENSITIVE_PARAM = re.compile(r"(?:price|amount|total|discount|role|is_?admin|admin|user_?id|balance|credit)", re.I)
+LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
+LOGGER_NAME = re.compile(r"(?:^|\.)(?:_?log(?:ger)?|LOG(?:GER)?|logging|app\.logger|current_app\.logger)$")
+
+
+def _is_request_data(name: str) -> bool:
+    parts = name.replace("()", "").split(".")
+    return len(parts) >= 2 and parts[-2] in spec.REQUEST_OBJECT_NAMES and parts[-1] in spec.REQUEST_ATTRS
+WEAK_CIPHERS = {"DES", "DES3", "ARC4", "ARC2", "Blowfish", "TripleDES", "IDEA", "CAST5", "XOR", "SEED"}
+
+
+class PatternChecker(ast.NodeVisitor):
+    def __init__(self, module: ModuleInfo):
+        self.m = module
+        self.out: List[Finding] = []
+        self.func_stack: List[str] = []
+        self.route_stack: List[bool] = []
+        self.except_names: List[Optional[str]] = []   # exception variables of enclosing handlers
+
+    def run(self) -> List[Finding]:
+        self.visit(self.m.tree)
+        return self.out
+
+    def add(self, rule_id: str, node: ast.AST, msg: str, conf=Confidence.HIGH, sev: Severity = None):
+        r = rules.get(rule_id)
+        n = getattr(node, "lineno", 1)
+        snippet = self.m.lines[n - 1].strip() if 0 < n <= len(self.m.lines) else ""
+        self.out.append(Finding(r, self.m.path, n, getattr(node, "col_offset", 0) + 1, msg, snippet,
+                                sev or r.severity, conf, end_line=getattr(node, "end_lineno", n)))
+
+    def qn(self, node) -> str:
+        return resolve(dotted(node), self.m.aliases) or ""
+
+    def visit_FunctionDef(self, node):
+        for dec in node.decorator_list:
+            if (dotted(dec.func if isinstance(dec, ast.Call) else dec) or "").endswith("csrf_exempt"):
+                self.add("SAST-AUTHZ-001", dec, f"@csrf_exempt removes CSRF protection from {node.name}().",
+                         Confidence.MEDIUM)
+        self.func_stack.append(node.name)
+        self.route_stack.append(is_route_handler(node, self.m.aliases))
+        self.generic_visit(node)
+        self.route_stack.pop()
+        self.func_stack.pop()
+
+    # -- exception handling (A04 error leaks, A09 swallowed exceptions) ---------------------
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler):
+        body = [b for b in node.body if not (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant))]
+        broad = node.type is None or (dotted(node.type) or "") in ("Exception", "BaseException")
+        if broad and all(isinstance(b, (ast.Pass, ast.Continue)) for b in body):
+            self.add("SAST-LOG-003", node, "A broad exception handler silently discards the error.",
+                     Confidence.MEDIUM)
+        self.except_names.append(node.name)
+        self.generic_visit(node)
+        self.except_names.pop()
+
+    def visit_Return(self, node: ast.Return):
+        if self.route_stack and self.route_stack[-1] and node.value is not None and self.except_names:
+            names = {n.id for n in ast.walk(node.value) if isinstance(n, ast.Name)}
+            calls = {self.qn(n.func) for n in ast.walk(node.value) if isinstance(n, ast.Call)}
+            if (names & {e for e in self.except_names if e}) or calls & {"traceback.format_exc", "traceback.format_exception"}:
+                self.add("SAST-DESIGN-002", node, "The exception or its traceback is returned to the client.")
+        self.generic_visit(node)
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    # -- calls -------------------------------------------------------------------------------
+
+    def visit_Call(self, c: ast.Call):
+        q = self.qn(c.func)
+        attr = c.func.attr if isinstance(c.func, ast.Attribute) else None
+        first = c.args[0] if c.args else None
+
+        # Weak hashes
+        if q.startswith("hashlib.") and q.split(".")[-1] in WEAK_HASHES and \
+                not is_false(kwarg(c, "usedforsecurity")):
+            self.add("SAST-CRYPTO-001", c, f"{q}() uses a broken hash algorithm.")
+        elif q == "hashlib.new" and isinstance(first, ast.Constant) and \
+                str(first.value).lower() in WEAK_HASHES and not is_false(kwarg(c, "usedforsecurity")):
+            self.add("SAST-CRYPTO-001", c, f"hashlib.new('{first.value}') uses a broken hash algorithm.")
+        elif re.search(r"(Crypto|Cryptodome)\.Hash\.(MD5|SHA1|MD4)\.new$", q):
+            self.add("SAST-CRYPTO-001", c, f"{q}() uses a broken hash algorithm.")
+
+        # Weak ciphers / modes
+        m = re.search(r"(?:Crypto|Cryptodome)\.Cipher\.(\w+)\.new$", q)
+        if m and m.group(1) in WEAK_CIPHERS:
+            self.add("SAST-CRYPTO-002", c, f"{m.group(1)} is a broken or weak cipher.")
+        if re.search(r"algorithms\.(\w+)$", q) and q.rsplit(".", 1)[-1] in WEAK_CIPHERS:
+            self.add("SAST-CRYPTO-002", c, f"{q.rsplit('.', 1)[-1]} is a broken or weak cipher.")
+        if q.endswith("modes.ECB"):
+            self.add("SAST-CRYPTO-002", c, "ECB mode leaks plaintext patterns.")
+        for a in c.args:
+            if (dotted(a) or "").endswith("MODE_ECB"):
+                self.add("SAST-CRYPTO-002", c, "ECB mode leaks plaintext patterns.")
+
+        # Key size
+        size = kwarg(c, "key_size")
+        if q.endswith(("rsa.generate_private_key", "dsa.generate_private_key")) and \
+                isinstance(size, ast.Constant) and isinstance(size.value, int) and size.value < 2048:
+            self.add("SAST-CRYPTO-005", c, f"{size.value}-bit key is too short.")
+        if re.search(r"(RSA|DSA)\.generate$", q) and isinstance(first, ast.Constant) and \
+                isinstance(first.value, int) and first.value < 2048:
+            self.add("SAST-CRYPTO-005", c, f"{first.value}-bit key is too short.")
+
+        # TLS verification
+        if is_false(kwarg(c, "verify")) and (q.startswith(("requests", "httpx")) or attr in
+                                             ("get", "post", "put", "patch", "delete", "request", "head")):
+            self.add("SAST-CRYPTO-004", c, "verify=False disables TLS certificate validation.")
+        if q in ("ssl._create_unverified_context",):
+            self.add("SAST-CRYPTO-004", c, "An unverified SSL context disables certificate checks.")
+
+        # Deserialisation
+        if any(q == n or q.endswith("." + n) for n in (
+                "pickle.loads", "pickle.load", "cPickle.loads", "cPickle.load", "dill.loads",
+                "marshal.loads", "marshal.load", "jsonpickle.decode", "shelve.open",
+                "yaml.unsafe_load", "pandas.read_pickle")):
+            self.add("SAST-DESER-002", c, f"{q}() can execute arbitrary code on malicious input.")
+        if q in ("yaml.load", "yaml.load_all"):
+            loader = kwarg(c, "Loader") or (c.args[1] if len(c.args) > 1 else None)
+            if loader is None or "Safe" not in (dotted(loader) or ""):
+                self.add("SAST-DESER-002", c, "yaml.load() without SafeLoader can construct arbitrary objects.")
+
+        # Eval / exec on non-literals
+        if q in ("eval", "exec", "builtins.eval", "builtins.exec") and first is not None and \
+                not isinstance(first, ast.Constant):
+            self.add("SAST-CODE-002", c, f"{q}() is called with a dynamic expression.", Confidence.MEDIUM)
+
+        # Shell
+        if q.startswith("subprocess.") and is_true(kwarg(c, "shell")):
+            conf = Confidence.LOW if isinstance(first, ast.Constant) else Confidence.MEDIUM
+            self.add("SAST-CMDI-002", c, f"{q}(shell=True) runs the command through a shell.", conf,
+                     sev=Severity.LOW if conf == Confidence.LOW else None)
+        if q in ("os.system", "os.popen") and first is not None and not isinstance(first, ast.Constant):
+            self.add("SAST-CMDI-002", c, f"{q}() runs a dynamically built shell command.", Confidence.MEDIUM)
+
+        # SQL string building
+        if attr in ("execute", "executemany", "raw") or q.endswith("sqlalchemy.text"):
+            sql = first if first is not None else kwarg(c, "sql")
+            if sql is not None and is_string_building(sql):
+                self.add("SAST-SQLI-002", c, "SQL is built with string formatting; use bound parameters.",
+                         Confidence.MEDIUM)
+
+        # Temp files, archives
+        if q == "tempfile.mktemp":
+            self.add("SAST-TEMP-001", c, "tempfile.mktemp() is vulnerable to race conditions.")
+        if attr == "extractall" and kwarg(c, "filter") is None:
+            self.add("SAST-PATH-002", c, "extractall() trusts member paths from the archive.", Confidence.LOW)
+
+        # XML
+        if q.startswith(("xml.dom.minidom.parse", "xml.sax.parse", "xml.dom.pulldom.parse",
+                         "xml.etree.ElementTree.parse", "xml.etree.ElementTree.fromstring",
+                         "lxml.etree.parse", "lxml.etree.fromstring")):
+            self.add("SAST-XXE-001", c, f"{q}() is not hardened against entity attacks; use defusedxml.",
+                     Confidence.LOW, sev=Severity.MEDIUM)
+        if q.endswith("etree.XMLParser") and is_true(kwarg(c, "resolve_entities")):
+            self.add("SAST-XXE-001", c, "XMLParser(resolve_entities=True) enables XXE.")
+
+        # App config
+        if attr == "run" and is_true(kwarg(c, "debug")):
+            self.add("SAST-CONF-001", c, "The app is started with debug=True.")
+        host = kwarg(c, "host")
+        if attr == "run" and isinstance(host, ast.Constant) and host.value == "0.0.0.0":
+            self.add("SAST-CONF-002", c, "The server listens on all interfaces.", Confidence.MEDIUM)
+
+        # A01: permissive file modes
+        mode = c.args[1] if q in ("os.chmod", "os.fchmod", "os.lchmod") and len(c.args) > 1 else \
+            (kwarg(c, "mode") if q in ("os.chmod", "os.makedirs", "os.mkdir", "os.open") else None)
+        if q == "os.makedirs" and mode is None and len(c.args) > 1:
+            mode = c.args[1]
+        if isinstance(mode, ast.Constant) and isinstance(mode.value, int) and mode.value & 0o002:
+            self.add("SAST-AUTHZ-002", c, f"{q}() with mode {oct(mode.value)} makes the file world-writable.")
+        elif mode is not None and "S_IWOTH" in ast.unparse(mode):
+            self.add("SAST-AUTHZ-002", c, f"{q}() grants write permission to every user.")
+        if q == "os.umask" and isinstance(first, ast.Constant) and first.value == 0:
+            self.add("SAST-AUTHZ-002", c, "os.umask(0) makes every new file world-writable.", Confidence.MEDIUM)
+
+        # A08: mass assignment - Model(**request.json), .create(**request.POST), .update(**request.form)
+        for kw in c.keywords:
+            if kw.arg is None and _is_request_data(resolve(dotted(kw.value), self.m.aliases) or
+                                                   dotted(getattr(kw.value, "func", kw.value)) or ""):
+                self.add("SAST-INTEG-004", c, "All request fields are passed as keyword arguments.")
+
+        # A04: saving an upload under the client's file name
+        if attr == "save" and c.args:
+            arg_src = ast.unparse(c.args[0])
+            if ".filename" in arg_src and "secure_filename" not in arg_src:
+                self.add("SAST-DESIGN-001", c, "The upload is saved using the client-supplied filename.")
+
+        # A07: JWT decoded without verification
+        if q.endswith("jwt.decode") or q == "jwt.decode":
+            opts = kwarg(c, "options")
+            src = ast.unparse(opts) if opts is not None else ""
+            algs = kwarg(c, "algorithms")
+            if is_false(kwarg(c, "verify")) or ("verify_signature" in src and "False" in src):
+                self.add("SAST-AUTH-001", c, "jwt.decode() is called with signature verification disabled.")
+            elif algs is not None and "none" in ast.unparse(algs).lower():
+                self.add("SAST-AUTH-001", c, "The 'none' algorithm is accepted, so unsigned tokens pass.")
+
+        # A05: cookies without Secure/HttpOnly
+        if attr == "set_cookie":
+            for flag in ("secure", "httponly"):
+                if is_false(kwarg(c, flag)):
+                    self.add("SAST-CONF-004", c, f"set_cookie(..., {flag}=False).")
+
+        # A02: obsolete TLS / SSL versions
+        for n in [c.func, *c.args, *(kw.value for kw in c.keywords)]:
+            name = dotted(n) or ""
+            if re.search(r"PROTOCOL_(?:SSLv2|SSLv3|TLSv1|TLSv1_1)$|TLSVersion\.(?:SSLv3|TLSv1|TLSv1_1)$", name):
+                self.add("SAST-CRYPTO-006", c, f"{name.rsplit('.', 1)[-1]} is obsolete and insecure.")
+                break
+
+        # A09: secrets written to logs
+        if attr in LOG_METHODS and isinstance(c.func, ast.Attribute) and \
+                LOGGER_NAME.search(dotted(c.func.value) or ""):
+            for a in list(c.args) + [kw.value for kw in c.keywords]:
+                hit = next((n for n in ast.walk(a) if isinstance(n, (ast.Name, ast.Attribute))
+                            and SECRET_NAME.search((dotted(n) or "").rsplit(".", 1)[-1])), None)
+                if hit is not None:
+                    self.add("SAST-LOG-002", c, f"'{dotted(hit)}' is written to the log.", Confidence.MEDIUM)
+                    break
+
+        self._cwe_checks(c, q, attr, first)
+
+        # Hard-coded credentials passed as keyword arguments
+        for kw in c.keywords:
+            if kw.arg and SECRET_NAME.search(kw.arg) and self._secret_literal(kw.value, kw.arg):
+                self.add("SAST-SECRET-001", kw.value, f"Hard-coded value for '{kw.arg}'.", Confidence.MEDIUM)
+
+        self.generic_visit(c)
+
+    def _cwe_checks(self, c: ast.Call, q: str, attr: Optional[str], first):
+        """Checks added for the Mend CWE list (v0.3)."""
+        const = lambda n: isinstance(n, ast.Constant)
+        bytes_lit = lambda n: isinstance(n, ast.Constant) and isinstance(n.value, (bytes, str))
+        # CWE-1333: catastrophic backtracking in a literal pattern
+        if q.startswith(("re.", "regex.")) and isinstance(first, ast.Constant) and isinstance(first.value, str) \
+                and NESTED_QUANTIFIER.search(first.value):
+            self.add("SAST-DOS-002", c, "Nested quantifier in the pattern can backtrack exponentially.", Confidence.MEDIUM)
+        # CWE-377 / CWE-59: predictable names in shared temp directories
+        if q in ("open", "io.open", "os.open", "codecs.open", "pathlib.Path") and isinstance(first, ast.Constant) \
+                and isinstance(first.value, str) and first.value.startswith(("/tmp/", "/var/tmp/")):
+            self.add("SAST-TEMP-001", c, f"Predictable file '{first.value}' in a shared temp directory; use tempfile.",
+                     Confidence.MEDIUM)
+        # CWE-322: SSH host keys
+        if attr == "set_missing_host_key_policy" and first is not None and \
+                re.search(r"(AutoAddPolicy|WarningPolicy)", ast.unparse(first)):
+            self.add("SAST-CRYPTO-008", c, "Unknown SSH host keys are accepted automatically.")
+        # CWE-319: cleartext protocols
+        if q in ("ftplib.FTP", "telnetlib.Telnet", "poplib.POP3", "imaplib.IMAP4"):
+            self.add("SAST-NET-001", c, f"{q} sends credentials and data in cleartext.", Confidence.MEDIUM)
+        if q == "smtplib.SMTP" and not any("starttls" in ln for ln in self.m.lines):
+            self.add("SAST-NET-001", c, "SMTP without starttls() sends mail in cleartext.", Confidence.MEDIUM)
+        url = first if first is not None else kwarg(c, "url")
+        if (q.startswith(("requests.", "httpx.", "urllib.request.", "aiohttp.")) or attr in ("get", "post", "put", "request")) \
+                and isinstance(url, ast.Constant) and isinstance(url.value, str):
+            if re.match(r"(?:http|ftp)://(?!localhost\b|127\.|0\.0\.0\.0|\[::1\])", url.value):
+                self.add("SAST-NET-001", c, "Request sent over plain HTTP.", Confidence.MEDIUM)
+            if SECRET_QUERY.search(url.value):
+                self.add("SAST-WEB-002", c, "A secret is placed in the URL query string.", Confidence.MEDIUM)
+        params = kwarg(c, "params")
+        if isinstance(params, ast.Dict) and attr in ("get", "head", "delete") and any(
+                isinstance(k, ast.Constant) and SECRET_NAME.search(str(k.value)) for k in params.keys if k is not None):
+            self.add("SAST-WEB-002", c, "A secret is sent as a GET query parameter.", Confidence.MEDIUM)
+        # CWE-676: deprecated, dangerous APIs
+        if q in ("ssl.wrap_socket", "os.tempnam", "os.tmpnam", "imp.load_source", "imp.load_module"):
+            self.add("SAST-MEM-004", c, f"{q}() is deprecated and unsafe.", Confidence.MEDIUM)
+        # CWE-1004: cookies without HttpOnly (Secure is CONF-004)
+        if attr == "set_cookie" and is_false(kwarg(c, "httponly")):
+            self.add("SAST-CONF-007", c, "set_cookie(..., httponly=False).")
+        # CWE-916: fast hashes / weak parameters for passwords
+        if q.startswith("hashlib.") and any(PASSWORD_NAME.search(ast.unparse(a)) for a in c.args):
+            self.add("SAST-CRYPTO-013", c, f"Password hashed with {q}(); use argon2/bcrypt/scrypt.")
+        if q == "hashlib.pbkdf2_hmac":
+            it = c.args[3] if len(c.args) > 3 else kwarg(c, "iterations")
+            if isinstance(it, ast.Constant) and isinstance(it.value, int) and it.value < 10000:
+                self.add("SAST-CRYPTO-013", c, f"PBKDF2 with only {it.value} iterations.")
+        if q.endswith("bcrypt.gensalt"):
+            r = first if first is not None else kwarg(c, "rounds")
+            if isinstance(r, ast.Constant) and isinstance(r.value, int) and r.value < 10:
+                self.add("SAST-CRYPTO-013", c, f"bcrypt cost {r.value} is too low.")
+        # CWE-321 / CWE-1204: literal keys and IVs
+        m = re.search(r"(?:Crypto|Cryptodome)\.Cipher\.(\w+)\.new$", q)
+        if m:
+            if bytes_lit(first):
+                self.add("SAST-CRYPTO-007", c, "Literal encryption key.")
+            iv = kwarg(c, "iv") or kwarg(c, "nonce") or (c.args[2] if len(c.args) > 2 else None)
+            if iv is not None and (bytes_lit(iv) or (isinstance(iv, ast.BinOp) and bytes_lit(iv.left))):
+                self.add("SAST-CRYPTO-012", c, "Constant IV/nonce.")
+        if q.endswith(("fernet.Fernet", "Fernet")) and bytes_lit(first):
+            self.add("SAST-CRYPTO-007", c, "Literal Fernet key.")
+        if re.search(r"modes\.(?:CBC|CTR|OFB|CFB|GCM)$", q) and first is not None and \
+                (bytes_lit(first) or (isinstance(first, ast.BinOp) and bytes_lit(first.left))):
+            self.add("SAST-CRYPTO-012", c, "Constant IV/nonce.")
+        if re.search(r"algorithms\.AES$", q) and bytes_lit(first):
+            self.add("SAST-CRYPTO-007", c, "Literal encryption key.")
+        # CWE-780: RSA encryption without OAEP
+        if re.search(r"(?:Crypto|Cryptodome)\.Cipher\.PKCS1_v1_5\.new$", q):
+            self.add("SAST-CRYPTO-011", c, "RSA PKCS#1 v1.5 encryption; use PKCS1_OAEP.")
+        if attr == "encrypt" and any("PKCS1v15" in ast.unparse(a) for a in c.args):
+            self.add("SAST-CRYPTO-011", c, "RSA PKCS#1 v1.5 encryption; use padding.OAEP.")
+        # CWE-335: constant seeds
+        if q in ("random.seed", "random.Random", "numpy.random.seed") and const(first):
+            self.add("SAST-CRYPTO-010", c, "Random generator seeded with a constant.", Confidence.LOW, Severity.LOW)
+        # CWE-776: entity expansion
+        if q.endswith("etree.XMLParser") and is_true(kwarg(c, "huge_tree")):
+            self.add("SAST-XXE-002", c, "huge_tree=True removes entity-expansion limits.")
+        # CWE-943: $where in a literal query
+        if attr in ("find", "find_one", "update_one", "update_many", "delete_many", "count_documents") and \
+                isinstance(first, ast.Dict) and any(isinstance(k, ast.Constant) and k.value == "$where" for k in first.keys):
+            self.add("SAST-NOSQL-001", c, "$where runs JavaScript inside MongoDB.", Confidence.MEDIUM)
+        # CWE-472: security-relevant values read from the client
+        if attr in ("get", "getlist") and isinstance(c.func, ast.Attribute) and isinstance(first, ast.Constant) and \
+                _is_request_data(self.qn(c.func.value)) and SENSITIVE_PARAM.fullmatch(str(first.value)):
+            self.add("SAST-DESIGN-003", c, f"'{first.value}' is taken from the request; look it up server-side.",
+                     Confidence.MEDIUM)
+
+    def visit_Subscript(self, node: ast.Subscript):
+        if isinstance(node.slice, ast.Constant) and _is_request_data(self.qn(node.value)) and \
+                SENSITIVE_PARAM.fullmatch(str(node.slice.value)):
+            self.add("SAST-DESIGN-003", node, f"'{node.slice.value}' is taken from the request; look it up server-side.",
+                     Confidence.MEDIUM)
+        self.generic_visit(node)
+
+    def visit_Compare(self, node: ast.Compare):
+        # CWE-208: secrets compared with == (timing side channel)
+        if len(node.ops) == 1 and isinstance(node.ops[0], (ast.Eq, ast.NotEq)):
+            left, right = node.left, node.comparators[0]
+            names = [(dotted(x) or "").rsplit(".", 1)[-1] for x in (left, right)]
+            if any(TIMING_NAME.search(n) for n in names) and not any(
+                    isinstance(x, ast.Constant) for x in (left, right)):
+                self.add("SAST-CRYPTO-014", node, "Secret compared with ==; use hmac.compare_digest().", Confidence.LOW)
+        self.generic_visit(node)
+
+    # -- assignments -------------------------------------------------------------------------
+
+    def _secret_literal(self, v, name: str = "") -> bool:
+        if not (isinstance(v, ast.Constant) and isinstance(v.value, str)):
+            return False
+        val = v.value.strip()
+        return len(val) >= 4 and not PLACEHOLDER.match(val) and " " not in val and \
+            not (name and val.lower().startswith(name.lower()))
+
+    def visit_Assign(self, node: ast.Assign):
+        for target in node.targets:
+            name = (dotted(target) or "").rsplit(".", 1)[-1]
+            if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant):
+                name = str(target.slice.value)
+            self._check_named_value(name, node.value, node)
+        self.generic_visit(node)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign):
+        if node.value is not None:
+            self._check_named_value((dotted(node.target) or "").rsplit(".", 1)[-1], node.value, node)
+        self.generic_visit(node)
+
+    def visit_Dict(self, node: ast.Dict):
+        for k, v in zip(node.keys, node.values):
+            if isinstance(k, ast.Constant) and isinstance(k.value, str) and SECRET_NAME.search(k.value) \
+                    and self._secret_literal(v, k.value):
+                self.add("SAST-SECRET-001", v, f"Hard-coded value for '{k.value}'.", Confidence.MEDIUM)
+        self.generic_visit(node)
+
+    def _check_named_value(self, name: str, value: ast.expr, node: ast.AST):
+        if not name:
+            return
+        if SECRET_NAME.search(name) and self._secret_literal(value, name):
+            self.add("SAST-SECRET-001", node, f"Hard-coded value assigned to '{name}'.")
+        if PASSWORD_NAME.search(name) and isinstance(value, ast.Call) and self.qn(value.func) == "getpass.getpass":
+            self.add("SAST-MEM-012", node, "The password stays in an immutable str until garbage collection; keep it "
+                     "short-lived or use a bytearray you can clear.", Confidence.LOW, Severity.LOW)
+        if (dotted(value) or "").endswith("CERT_NONE"):
+            self.add("SAST-CRYPTO-004", node, "ssl.CERT_NONE disables certificate validation.")
+        if name in ("CORS_ORIGIN_ALLOW_ALL", "CORS_ALLOW_ALL_ORIGINS") and is_true(value):
+            self.add("SAST-CONF-003", node, "CORS allows every origin.")
+        if name == "DEBUG" and is_true(value):
+            self.add("SAST-CONF-001", node, "DEBUG = True.", Confidence.MEDIUM)
+        if name in ("WTF_CSRF_ENABLED", "CSRF_ENABLED", "WTF_CSRF_CHECK_DEFAULT") and is_false(value):
+            self.add("SAST-AUTHZ-001", node, f"{name} = False disables CSRF protection.")
+        if name in ("SESSION_COOKIE_SECURE", "CSRF_COOKIE_SECURE", "REMEMBER_COOKIE_SECURE") and is_false(value):
+            self.add("SAST-CONF-004", node, f"{name} = False.")
+        if name in ("SESSION_COOKIE_HTTPONLY", "REMEMBER_COOKIE_HTTPONLY", "CSRF_COOKIE_HTTPONLY") and is_false(value):
+            self.add("SAST-CONF-007", node, f"{name} = False.")
+        if name == "check_hostname" and is_false(value):
+            self.add("SAST-CRYPTO-015", node, "check_hostname = False accepts certificates for any host.")
+        if name == "PASSWORD_HASHERS" and isinstance(value, (ast.List, ast.Tuple)) and value.elts and \
+                isinstance(value.elts[0], ast.Constant) and re.search(r"(MD5|SHA1|Unsalted|Crypt)PasswordHasher", str(value.elts[0].value)):
+            self.add("SAST-CRYPTO-013", node, "The default Django password hasher is a fast hash.")
+        if name == "AUTH_PASSWORD_VALIDATORS" and isinstance(value, ast.List) and not value.elts:
+            self.add("SAST-AUTH-002", node, "Django password validation is disabled (empty validator list).")
+        if (dotted(value) or "").endswith(("PROTOCOL_SSLv3", "PROTOCOL_TLSv1", "PROTOCOL_TLSv1_1",
+                                           "TLSVersion.TLSv1", "TLSVersion.TLSv1_1")):
+            self.add("SAST-CRYPTO-006", node, f"{dotted(value)} allows an obsolete protocol version.")
+        context = name + " " + " ".join(self.func_stack[-1:])
+        if SECURITY_NAME.search(context):
+            for sub in ast.walk(value):
+                if isinstance(sub, ast.Call):
+                    q = self.qn(sub.func)
+                    if q.startswith("random.") and q.split(".")[-1] in (
+                            "random", "randint", "choice", "choices", "randrange", "getrandbits",
+                            "sample", "uniform"):
+                        self.add("SAST-CRYPTO-003", sub, f"{q}() is predictable; use the secrets module.")
+                        break

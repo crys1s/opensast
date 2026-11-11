@@ -1,0 +1,326 @@
+"""Scan orchestration: file discovery, analyzer dispatch, suppression, baselines, triage."""
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, List, Optional, Set
+
+from . import secrets
+from .secrets.detectors import Detector
+from .analyzers import config_analyzer, deps
+from .analyzers.generic_analyzer import GenericAnalyzer
+from .analyzers.languages import BY_EXTENSION
+from .analyzers.python_analyzer import PythonProject
+from . import rules
+from .models import Confidence, Finding, Severity
+
+DEFAULT_EXCLUDES = [
+    ".git", ".hg", ".svn", "node_modules", "bower_components", "vendor", "venv", ".venv", "env",
+    "__pycache__", ".tox", ".nox", ".mypy_cache", ".pytest_cache", "site-packages", "dist",
+    "build", "target", "out", ".next", ".nuxt", "coverage", ".idea", ".vscode", "*.min.js",
+    "*.map", "*.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml",
+]
+SECRET_ONLY_EXT = {
+    ".env", ".yml", ".yaml", ".json", ".properties", ".ini", ".cfg", ".conf", ".toml", ".xml",
+    ".tf", ".tfvars", ".sh", ".bash", ".zsh", ".ps1", ".gradle", ".config", ".txt", ".pem", ".key",
+    ".npmrc", ".pypirc", ".netrc", ".htpasswd", ".sql",
+}
+SECRET_ONLY_NAMES = {"dockerfile", ".env", ".npmrc", ".pypirc", ".netrc", "docker-compose.yml", "makefile", "jenkinsfile",
+                     "containerfile", "go.mod", "gemfile.lock", "cargo.lock", "poetry.lock"}
+# lock files are excluded from secret scanning (integrity hashes look like keys) but still parsed for A06
+LOCKFILE_PATTERNS = {"*.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml"}
+SECRET_SKIP_NAMES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "pipfile.lock", "cargo.lock",
+                     "gemfile.lock", "composer.lock", "go.sum"}
+MAX_FILE_BYTES = 2_000_000
+
+# A taint finding makes the matching "this looks dangerous" pattern finding redundant.
+REDUNDANT_WITH = {
+    "SAST-SQLI-002": "SAST-SQLI-001",
+    "SAST-CMDI-002": "SAST-CMDI-001",
+    "SAST-CODE-002": "SAST-CODE-001",
+    "SAST-DESER-002": "SAST-DESER-001",
+}
+_QUOTED = re.compile(r"([\"'])([^\"'\s]{6,})\1")
+SUPPRESS = re.compile(r"(?:nosec|sast-ignore|nosast|trufflehog:ignore|gitleaks:allow|pragma: allowlist secret)(?:[:\s]+(?P<ids>[A-Z0-9_,\- ]+))?", re.I)
+
+
+@dataclass
+class ScanOptions:
+    excludes: List[str] = field(default_factory=list)
+    include_default_excludes: bool = True
+    min_severity: Severity = Severity.INFO
+    min_confidence: Confidence = Confidence.LOW
+    enabled_rules: Optional[Set[str]] = None
+    disabled_rules: Set[str] = field(default_factory=set)
+    baseline: Optional[str] = None
+    scan_secrets: bool = True
+    show_suppressed: bool = False
+    local_sources: bool = False   # treat argv/stdin/input() as attacker-controlled
+    secrets_only: bool = False    # skip SAST rules; scan every text file for secrets only
+    verify_secrets: bool = False  # call provider APIs to check whether found credentials are live
+    detectors: Optional[List[Detector]] = None       # None = all built-in detectors
+    secret_results: Optional[Set[str]] = None        # keep only these verification states
+    osv: bool = False             # query OSV.dev for dependency vulnerabilities (network)
+    owasp: Optional[Set[str]] = None   # keep only these OWASP Top 10 codes, e.g. {"A01", "A03"}
+    cwes: Optional[Set[int]] = None    # keep only findings mapped to these CWEs
+
+
+@dataclass
+class ScanResult:
+    root: str
+    findings: List[Finding]
+    files_scanned: int
+    files_by_language: Dict[str, int]
+    errors: List[dict]
+    duration: float
+    suppressed: int = 0
+    baselined: int = 0
+
+    def _count(self, keys) -> dict:
+        out: Dict[str, int] = {}
+        for f in self.findings:
+            if not f.suppressed:
+                for k in keys(f):
+                    out[k] = out.get(k, 0) + 1
+        return dict(sorted(out.items(), key=lambda kv: (kv[0][:1], int(re.sub(r"\D", "", kv[0]) or 0))))
+
+    def summary(self) -> dict:
+        by_sev = {s.name: 0 for s in sorted(Severity, reverse=True)}
+        for f in self.findings:
+            if not f.suppressed:
+                by_sev[f.severity.name] += 1
+        return {
+            "files_scanned": self.files_scanned,
+            "files_by_language": self.files_by_language,
+            "findings": sum(by_sev.values()),
+            "by_severity": by_sev,
+            "by_owasp": self._count(lambda f: [rules.owasp_code(f.rule)] if f.rule.owasp else []),
+            "by_cwe": self._count(lambda f: [f.rule.cwe_id]),
+            "suppressed_inline": self.suppressed,
+            "suppressed_by_baseline": self.baselined,
+            "duration_seconds": round(self.duration, 2),
+        }
+
+
+def language_of(path: str) -> Optional[str]:
+    name = os.path.basename(path).lower()
+    ext = os.path.splitext(name)[1]
+    if ext in (".py", ".pyw"):
+        return "python"
+    if ext in BY_EXTENSION:
+        return BY_EXTENSION[ext].name
+    if ext in SECRET_ONLY_EXT or name in SECRET_ONLY_NAMES or name.startswith(".env") or \
+            config_analyzer.kind_of(path) or deps.is_manifest(path):
+        return "config"
+    if config_analyzer.is_backup_file(path):
+        return "backup"
+    return None
+
+
+def _excluded(rel: str, patterns: Iterable[str]) -> bool:
+    parts = rel.replace(os.sep, "/").split("/")
+    for p in patterns:
+        if fnmatch.fnmatch(rel, p) or any(fnmatch.fnmatch(part, p) for part in parts):
+            return True
+    return False
+
+
+def discover(root: str, opts: ScanOptions) -> List[str]:
+    keep = (lambda p: True) if opts.secrets_only else (lambda p: language_of(p) is not None)
+    patterns = (DEFAULT_EXCLUDES if opts.include_default_excludes else []) + opts.excludes
+    if os.path.isfile(root):
+        return [root]
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = os.path.relpath(dirpath, root)
+        dirnames[:] = sorted(d for d in dirnames
+                             if not _excluded(os.path.normpath(os.path.join(rel_dir, d)), patterns))
+        for fn in sorted(filenames):
+            full = os.path.join(dirpath, fn)
+            rel = os.path.normpath(os.path.relpath(full, root))
+            if not keep(full):
+                continue
+            if _excluded(rel, patterns) and not (deps.is_manifest(full) and
+                                                 not _excluded(rel, [p for p in patterns if p not in LOCKFILE_PATTERNS])):
+                continue
+            out.append(full)
+    return out
+
+
+def read_text(path: str) -> Optional[str]:
+    try:
+        if os.path.getsize(path) > MAX_FILE_BYTES:
+            return None
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return None
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            return data.decode("utf-16")   # Windows tools often write UTF-16 config files
+        except UnicodeDecodeError:
+            return None
+    if b"\x00" in data[:8192]:
+        return None  # binary
+    return data.decode("utf-8", errors="replace")
+
+
+def _is_suppressed(f: Finding, lines: List[str]) -> bool:
+    for n in (f.line, f.line - 1):
+        if 0 < n <= len(lines):
+            m = SUPPRESS.search(lines[n - 1])
+            if not m:
+                continue
+            ids = m.group("ids")
+            if n == f.line - 1 and lines[n - 1].strip()[:2] not in ("#", "//", "/*", "--", "<!"):
+                continue  # only a comment-only line above counts
+            if not ids or not re.search(r"SAST-", ids, re.I):
+                return True
+            wanted = {i.strip().upper() for i in re.split(r"[,\s]+", ids) if i.strip()}
+            if f.rule.id.upper() in wanted:
+                return True
+    return False
+
+
+def load_baseline(path: str) -> Set[str]:
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    items = data.get("findings", data) if isinstance(data, dict) else data
+    return {i["fingerprint"] for i in items if isinstance(i, dict) and "fingerprint" in i}
+
+
+def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
+    opts = opts or ScanOptions()
+    start = time.time()
+    root = os.path.abspath(root)
+    base = root if os.path.isdir(root) else os.path.dirname(root)
+    files = discover(root, opts)
+    errors: List[dict] = []
+    by_lang: Dict[str, int] = {}
+    raw: List[Finding] = []
+    sources: Dict[str, List[str]] = {}
+
+    project = PythonProject(local_sources=opts.local_sources)
+    found_secrets: List[secrets.Located] = []
+    for full in files:
+        text = read_text(full)
+        if text is None:
+            continue
+        rel = os.path.relpath(full, base).replace(os.sep, "/")
+        lang = language_of(full) or "other"
+        by_lang[lang] = by_lang.get(lang, 0) + 1
+        sources[rel] = text.splitlines()
+        try:
+            if opts.secrets_only:
+                pass
+            elif lang == "python":
+                project.add_file(rel, text)
+            elif lang == "config":
+                raw.extend(config_analyzer.analyze(rel, text))
+                if deps.is_manifest(full):
+                    raw.extend(deps.analyze(rel, text, opts.osv, errors))
+            elif lang == "backup":
+                r = rules.get("SAST-CONF-006")
+                raw.append(Finding(r, rel, 1, 1, f"{os.path.basename(rel)} looks like a backup copy of a source or config "
+                                   "file; web servers often serve it as plain text.", "", r.severity, Confidence.HIGH))
+            elif lang != "other":
+                spec = BY_EXTENSION[os.path.splitext(full)[1].lower()]
+                raw.extend(GenericAnalyzer(spec, opts.local_sources).analyze(rel, text))
+            if (opts.scan_secrets or opts.secrets_only) and os.path.basename(full).lower() not in SECRET_SKIP_NAMES:
+                # Python's keyword=value secrets are found more precisely on the AST
+                found_secrets.extend(secrets.scan_text(rel, text, opts.detectors,
+                                                       generic=(lang != "python" or opts.secrets_only),
+                                                       bare_values=(lang in ("config", "other", "backup"))))
+        except Exception as exc:  # one bad file must not abort the scan
+            errors.append({"file": rel, "error": f"{type(exc).__name__}: {exc}"})
+    raw.extend(secrets.finalize(found_secrets, opts.verify_secrets))
+    try:
+        raw.extend(project.analyze())
+    except RecursionError:
+        errors.append({"file": "<python>", "error": "recursion limit hit during Python analysis"})
+    errors.extend({"file": f, "error": e} for f, e in project.errors)
+
+    return _finish(root, raw, sources, opts, len(files), by_lang, errors, start)
+
+
+def scan_git_history(target: str, opts: Optional[ScanOptions] = None, branch: Optional[str] = None,
+                     since_commit: Optional[str] = None, max_depth: Optional[int] = None) -> ScanResult:
+    """Secrets in every commit of a local or remote git repository."""
+    opts = opts or ScanOptions()
+    start = time.time()
+    errors: List[dict] = []
+    try:
+        found, stats = secrets.scan_git(target, opts.detectors, branch, since_commit, max_depth)
+    except (RuntimeError, OSError) as exc:
+        found, stats = [], {"commits": 0, "chunks": 0}
+        errors.append({"file": target, "error": str(exc)})
+    patterns = (DEFAULT_EXCLUDES if opts.include_default_excludes else []) + opts.excludes
+    found = [loc for loc in found if not _excluded(loc.file, patterns)]
+    raw = secrets.finalize(found, opts.verify_secrets)
+    # inline suppressions are read from the line as it was committed
+    sources = {}
+    for loc, f in zip(found, raw):
+        sources.setdefault(f.file, {})[f.line] = loc.snippet
+    line_maps = {k: [v.get(i, "") for i in range(1, max(v) + 1)] for k, v in sources.items()}
+    root = target if secrets.gitsrc.is_remote(target) else os.path.abspath(target)
+    result = _finish(root, raw, line_maps, opts, stats["chunks"], {"git commits": stats["commits"]}, errors, start)
+    return result
+
+
+def _finish(root, raw, sources, opts, files_scanned, by_lang, errors, start) -> ScanResult:
+    findings = _triage(raw, sources, opts)
+    if opts.secret_results is not None:
+        findings = [f for f in findings if f.rule.category != "secrets"
+                    or f.extra.get("verification", "not_checked") in opts.secret_results]
+    suppressed = sum(1 for f in findings if f.suppressed)
+    baselined = 0
+    if opts.baseline:
+        known = load_baseline(opts.baseline)
+        kept = [f for f in findings if f.fingerprint() not in known]
+        baselined = len(findings) - len(kept)
+        findings = kept
+    if not opts.show_suppressed:
+        findings = [f for f in findings if not f.suppressed]
+    return ScanResult(root, findings, files_scanned, by_lang, errors, time.time() - start, suppressed, baselined)
+
+
+def _triage(raw: List[Finding], sources: Dict[str, List[str]], opts: ScanOptions) -> List[Finding]:
+    # 1. de-duplicate: keep the most confident finding per (rule, file, line)
+    best: Dict[tuple, Finding] = {}
+    for f in raw:
+        key = (f.rule.id, f.file, f.line)
+        if key not in best or (f.confidence, len(f.trace)) > (best[key].confidence, len(best[key].trace)):
+            best[key] = f
+    findings = list(best.values())
+
+    # 2. drop pattern findings already explained by a taint finding on the same line
+    present = {(f.rule.id, f.file, f.line) for f in findings}
+    findings = [f for f in findings
+                if not (f.rule.id in REDUNDANT_WITH and
+                        (REDUNDANT_WITH[f.rule.id], f.file, f.line) in present)]
+
+    # 3. filters
+    out = []
+    for f in findings:
+        if opts.enabled_rules and f.rule.id not in opts.enabled_rules and f.rule.name not in opts.enabled_rules:
+            continue
+        if f.rule.id in opts.disabled_rules or f.rule.name in opts.disabled_rules:
+            continue
+        if f.severity < opts.min_severity or f.confidence < opts.min_confidence:
+            continue
+        if opts.owasp is not None and rules.owasp_code(f.rule) not in opts.owasp:
+            continue
+        if opts.cwes is not None and not set(f.rule.all_cwes) & opts.cwes:
+            continue
+        f.suppressed = _is_suppressed(f, sources.get(f.file, []))
+        if f.rule.category == "secrets":
+            # never echo a credential into a report that may be uploaded to CI
+            f.snippet = _QUOTED.sub(lambda m: m.group(1) + secrets.mask(m.group(2)) + m.group(1)
+                                    if "*" not in m.group(2) else m.group(0), f.snippet)
+        out.append(f)
+    out.sort(key=lambda f: (-int(f.severity), f.file, f.line, f.rule.id))
+    return out
