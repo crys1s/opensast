@@ -128,12 +128,18 @@ JAVA_ENGINES = ("treesitter",)
 CSHARP_ENGINES = ("treesitter",)
 PHP_ENGINES = ("treesitter",)
 JAVASCRIPT_ENGINES = ("treesitter",)
+GO_ENGINES = ("treesitter", "pattern")
 ENGINES = {"python": PYTHON_ENGINES, "java": JAVA_ENGINES, "csharp": CSHARP_ENGINES,
-           "php": PHP_ENGINES, "javascript": JAVASCRIPT_ENGINES}   # the first engine of each is the default
+           "php": PHP_ENGINES, "javascript": JAVASCRIPT_ENGINES, "go": GO_ENGINES}   # the first is the default
 # language -> the file extensions its tree-sitter engine analyses
 TREE_SITTER_LANGS = {"java": (".java",), "csharp": (".cs",), "php": (".php", ".php3", ".php4", ".php5", ".phtml",
                                                                      ".inc"),
                      "javascript": (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")}
+# Go's grammar is an optional install (pip install "opensast[go]"): without it, or with
+# --engine go=pattern, Go stays with the regex engine
+from .ir import lower_go as _lower_go  # noqa: E402
+if _lower_go.available():
+    TREE_SITTER_LANGS["go"] = (".go",)
 EXT_LANG = {ext: lang for lang, exts in TREE_SITTER_LANGS.items() for ext in exts}
 
 
@@ -161,10 +167,13 @@ class _TreeSitterProjects:
 
     def get(self, ext: str):
         lang = EXT_LANG.get(ext)
-        if lang is None or self.opts.secrets_only:
+        if lang is None or self.opts.secrets_only or self.opts.engines.get(lang) == "pattern":
             return None
         if lang not in self.projects:
-            if lang == "java":
+            if lang == "go":
+                from .analyzers.go_taint import GoProject as P
+                from .ir.lower_go import parser
+            elif lang == "java":
                 from .analyzers.java_taint import JavaProject as P
                 from .ir.lower_java import parser
             elif lang == "csharp":

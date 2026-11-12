@@ -19,7 +19,7 @@ from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 from .toml_lite import TOMLError, load_file
 
-LANGUAGES = ("python", "java", "csharp", "php", "javascript")
+LANGUAGES = ("python", "java", "csharp", "php", "javascript", "go")
 PACK_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "python")
 
 # Extra checks a sink can ask for, implemented in the engine (python_analyzer.check_sink).

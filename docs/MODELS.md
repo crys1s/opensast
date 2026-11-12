@@ -318,6 +318,44 @@ safe_for = ["xss"]
 `sprintf`, `filter_var`, `preg_match`, `preg_replace`, `in_array`, `settype` and by-reference
 outputs (`exec`, `preg_match`, `parse_str`) itself.
 
+## Go packs
+
+The Go engine (installed with `pip install "opensast[go]"`) reads packs with `language = "go"`,
+in `opensast/packs/go/` (`stdlib`, `web`, `databases`). The format is the Java one. Types are
+named by **import path**: a package's functions are methods of the package (`Command` on
+`os/exec`, `Vars` on `github.com/gorilla/mux`), and its types are `<import path>.<Type>`
+(`net/http.Request`, `github.com/labstack/echo/v4.Context`). A struct field read is a method
+read, so `methods = ["URL", "Body"]` on `net/http.Request` makes `r.URL` and `r.Body` sources.
+`[[returns]]` gives the type of a function's first result (`sql.Open` returns
+`database/sql.DB`) and of a field (`Request` on a gin `Context` is a `net/http.Request`).
+
+```toml
+[pack]
+name = "acme"
+language = "go"
+
+[[source]]
+types = ["example.com/acme/web.Ctx"]
+methods = ["Param", "Body"]
+label = "Acme request data (c.{method})"
+
+[[sink]]
+types = ["example.com/acme/db"]          # the package function db.Raw(q)
+methods = ["Raw"]
+args = [0]
+category = "sql"
+
+[[sanitizer]]
+types = ["example.com/acme/safe"]
+methods = ["HTML"]
+safe_for = ["xss"]
+```
+
+The project's own packages are not modelled: the engine reads them, finds a package by the
+directory its files are in, and summarises its functions. `fmt.Fprintf(w, ...)` and
+`io.WriteString(w, s)` are cross-site scripting sinks only when `w` is an `http.ResponseWriter`;
+the engine checks that itself.
+
 ## JavaScript packs
 
 The JavaScript/TypeScript engine reads packs with `language = "javascript"`, in

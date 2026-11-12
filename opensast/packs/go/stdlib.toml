@@ -1,0 +1,253 @@
+# OpenSAST model pack (Go): the standard library. Types are named by import path
+# ("net/http.Request"); a package's functions are methods of the package ("os/exec").
+# Entries follow the regex engine's Go rules and GitHub CodeQL's Go models (MIT licence).
+
+[pack]
+name = "go-stdlib"
+language = "go"
+description = "net/http requests and responses, os/exec, files, outbound HTTP, templates, strings and conversions."
+
+# -- incoming requests ------------------------------------------------------------------------
+
+[[source]]
+types = ["net/http.Request"]
+methods = ["FormValue", "PostFormValue", "Cookie", "Cookies", "FormFile", "Referer", "UserAgent", "MultipartReader",
+           "URL", "Form", "PostForm", "Body", "Header", "MultipartForm", "RequestURI", "Host", "Trailer", "GetBody"]
+label = "HTTP request data (r.{method})"
+
+[[returns]]
+types = ["net/http.Request"]
+methods = ["URL"]
+returns = "net/url.URL"
+
+[[returns]]
+types = ["net/http.Request"]
+methods = ["Header", "Trailer"]
+returns = "net/http.Header"
+
+[[returns]]
+types = ["net/http.Request"]
+methods = ["Form", "PostForm"]
+returns = "net/url.Values"
+
+[[returns]]
+types = ["net/url.URL"]
+methods = ["Query"]
+returns = "net/url.Values"
+
+[[propagator]]
+types = ["net/url.URL"]
+methods = ["Query", "String", "EscapedPath", "Hostname", "Port", "RequestURI", "Path", "RawQuery", "Fragment",
+           "Host", "Scheme", "Opaque", "User"]
+
+[[propagator]]
+types = ["net/url.Values", "net/http.Header"]
+methods = ["Get", "Values", "Encode"]
+
+# -- local input (only with --local-sources) --------------------------------------------------
+
+[[source]]
+types = ["os"]
+methods = ["Args", "Getenv", "LookupEnv", "Environ", "ReadFile"]
+label = "local input (os.{method})"
+local = true
+
+[[source]]
+types = ["io/ioutil"]
+methods = ["ReadFile", "ReadAll"]
+label = "file contents (ioutil.{method})"
+local = true
+
+[[source]]
+types = ["bufio.Reader", "bufio.Scanner"]
+methods = ["ReadString", "ReadLine", "ReadBytes", "Text", "Bytes"]
+label = "input stream ({method}())"
+local = true
+
+[[source]]
+types = ["flag"]
+methods = ["Arg", "Args", "String", "StringVar"]
+label = "command-line flag (flag.{method})"
+local = true
+
+[[returns]]
+types = ["bufio"]
+methods = ["NewReader"]
+returns = "bufio.Reader"
+
+[[returns]]
+types = ["bufio"]
+methods = ["NewScanner"]
+returns = "bufio.Scanner"
+
+# -- commands -----------------------------------------------------------------------------------
+
+[[sink]]
+types = ["os/exec"]
+methods = ["Command"]
+args = "all"
+category = "cmd"
+label = "exec.{method}()"
+
+[[sink]]
+types = ["os/exec"]
+methods = ["CommandContext"]
+args = "all"
+category = "cmd"
+label = "exec.{method}()"
+
+[[sink]]
+types = ["syscall"]
+methods = ["Exec", "ForkExec", "StartProcess"]
+args = [0, 1]
+category = "cmd"
+label = "syscall.{method}()"
+
+[[sink]]
+types = ["os"]
+methods = ["StartProcess"]
+args = [0, 1]
+category = "cmd"
+label = "os.{method}()"
+
+# -- files --------------------------------------------------------------------------------------
+
+[[sink]]
+types = ["os"]
+methods = ["Open", "OpenFile", "Create", "ReadFile", "WriteFile", "Remove", "RemoveAll", "Mkdir", "MkdirAll",
+           "ReadDir", "Chmod", "Chown", "Rename", "Truncate", "DirFS"]
+category = "path"
+label = "os.{method}()"
+
+[[sink]]
+types = ["io/ioutil"]
+methods = ["ReadFile", "WriteFile", "ReadDir"]
+category = "path"
+label = "ioutil.{method}()"
+
+[[sink]]
+types = ["net/http"]
+methods = ["ServeFile"]
+args = [2]
+category = "path"
+label = "http.ServeFile()"
+
+[[sanitizer]]
+types = ["path/filepath", "path"]
+methods = ["Base"]
+safe_for = ["path"]
+
+[[propagator]]
+types = ["path/filepath", "path"]
+methods = ["Join", "Clean", "Dir", "Ext", "Abs", "Rel", "FromSlash", "ToSlash"]
+
+# -- outbound HTTP, redirects, responses ----------------------------------------------------------
+
+[[sink]]
+types = ["net/http", "net/http.Client"]
+methods = ["Get", "Head", "Post", "PostForm"]
+category = "ssrf"
+label = "http.{method}()"
+
+[[sink]]
+types = ["net/http"]
+methods = ["NewRequest"]
+args = [1]
+category = "ssrf"
+label = "http.NewRequest()"
+
+[[sink]]
+types = ["net/http"]
+methods = ["NewRequestWithContext"]
+args = [2]
+category = "ssrf"
+label = "http.NewRequestWithContext()"
+
+[[returns]]
+types = ["net/http"]
+methods = ["NewRequest", "NewRequestWithContext"]
+returns = "net/http.Request"
+
+[[sink]]
+types = ["net/http"]
+methods = ["Redirect"]
+args = [2]
+category = "redirect"
+label = "http.Redirect()"
+
+[[sink]]
+types = ["net/http.ResponseWriter"]
+methods = ["Write"]
+category = "xss"
+label = "ResponseWriter.Write()"
+
+[[returns]]
+types = ["net/http.ResponseWriter"]
+methods = ["Header"]
+returns = "net/http.Header"
+
+[[sink]]
+types = ["net/http.Header"]
+methods = ["Set", "Add"]
+args = [1]
+category = "header"
+label = "Header.{method}()"
+
+[[sink]]
+types = ["html/template"]
+methods = ["HTML", "JS", "HTMLAttr", "URL", "CSS", "JSStr", "Srcset"]
+category = "xss"
+label = "template.{method}() (marks the value as safe HTML)"
+
+[[sanitizer]]
+types = ["html", "html/template", "text/template"]
+methods = ["EscapeString", "HTMLEscapeString", "JSEscapeString", "HTMLEscaper", "JSEscaper"]
+safe_for = ["xss"]
+
+[[sanitizer]]
+types = ["net/url"]
+methods = ["QueryEscape", "PathEscape"]
+safe_for = ["xss", "header", "path"]
+
+# -- templates parsed from a string ------------------------------------------------------------
+
+[[returns]]
+types = ["text/template", "html/template", "text/template.Template", "html/template.Template"]
+methods = ["New", "Must", "Funcs", "Option", "Delims", "Lookup"]
+returns = "text/template.Template"
+
+[[sink]]
+types = ["text/template.Template"]
+methods = ["Parse"]
+category = "ssti"
+label = "Template.Parse() of a string"
+
+# -- strings and conversions -------------------------------------------------------------------
+
+[[sanitizer]]
+types = ["strconv"]
+methods = ["Atoi", "ParseInt", "ParseUint", "ParseFloat", "ParseBool"]
+safe_for = "all"
+numeric = true
+
+[[propagator]]
+types = ["fmt"]
+methods = ["Sprintf", "Sprint", "Sprintln", "Errorf", "Appendf"]
+
+[[propagator]]
+types = ["strings", "bytes"]
+methods = ["ToLower", "ToUpper", "Title", "TrimSpace", "Trim", "TrimLeft", "TrimRight", "TrimPrefix", "TrimSuffix",
+           "Replace", "ReplaceAll", "Join", "Split", "SplitN", "Fields", "Repeat", "NewReader", "NewBuffer",
+           "NewBufferString", "Clone", "Map", "ToValidUTF8"]
+
+[[propagator]]
+types = ["strings.Builder", "bytes.Buffer"]
+methods = ["String", "Bytes"]
+
+[[propagator]]
+types = ["io", "io/ioutil"]
+methods = ["ReadAll"]
+
+[[propagator]]
+types = ["encoding/base64.Encoding", "encoding/hex"]
+methods = ["DecodeString", "EncodeToString"]

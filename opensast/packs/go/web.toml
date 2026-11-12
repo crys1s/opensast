@@ -1,0 +1,104 @@
+# OpenSAST model pack (Go): web frameworks' request data and responses.
+# Import paths with a major-version suffix (/v4, /v5) are listed with and without it.
+
+[pack]
+name = "go-web"
+language = "go"
+description = "gin, echo, fiber, chi, gorilla/mux and httprouter: request data, redirects, HTML responses."
+
+# -- gin ------------------------------------------------------------------------------------------
+
+[[source]]
+types = ["github.com/gin-gonic/gin.Context"]
+methods = ["Query", "DefaultQuery", "QueryArray", "QueryMap", "GetQuery", "GetQueryArray", "GetQueryMap", "Param",
+           "PostForm", "DefaultPostForm", "PostFormArray", "PostFormMap", "GetPostForm", "GetPostFormArray",
+           "GetHeader", "Cookie", "FormFile", "MultipartForm", "GetRawData", "FullPath"]
+label = "HTTP request data (gin c.{method})"
+
+[[returns]]
+types = ["github.com/gin-gonic/gin.Context"]
+methods = ["Request"]
+returns = "net/http.Request"
+
+[[returns]]
+types = ["github.com/gin-gonic/gin.Context"]
+methods = ["Writer"]
+returns = "net/http.ResponseWriter"
+
+[[sink]]
+types = ["github.com/gin-gonic/gin.Context"]
+methods = ["Redirect"]
+args = [1]
+category = "redirect"
+label = "gin c.Redirect()"
+
+[[sink]]
+types = ["github.com/gin-gonic/gin.Context"]
+methods = ["Data"]
+args = [2]
+category = "xss"
+label = "gin c.Data()"
+
+[[sink]]
+types = ["github.com/gin-gonic/gin.Context"]
+methods = ["Header"]
+args = [1]
+category = "header"
+label = "gin c.Header()"
+
+# -- echo -----------------------------------------------------------------------------------------
+
+[[source]]
+types = ["github.com/labstack/echo/v4.Context", "github.com/labstack/echo.Context"]
+methods = ["QueryParam", "QueryParams", "QueryString", "Param", "ParamValues", "FormValue", "FormParams", "Cookie",
+           "Cookies", "FormFile", "MultipartForm"]
+label = "HTTP request data (echo c.{method})"
+
+[[returns]]
+types = ["github.com/labstack/echo/v4.Context", "github.com/labstack/echo.Context"]
+methods = ["Request"]
+returns = "net/http.Request"
+
+[[sink]]
+types = ["github.com/labstack/echo/v4.Context", "github.com/labstack/echo.Context"]
+methods = ["Redirect"]
+args = [1]
+category = "redirect"
+label = "echo c.Redirect()"
+
+[[sink]]
+types = ["github.com/labstack/echo/v4.Context", "github.com/labstack/echo.Context"]
+methods = ["HTML", "HTMLBlob"]
+args = [1]
+category = "xss"
+label = "echo c.{method}()"
+
+# -- fiber ----------------------------------------------------------------------------------------
+
+[[source]]
+types = ["github.com/gofiber/fiber/v2.Ctx", "github.com/gofiber/fiber/v3.Ctx"]
+methods = ["Query", "Params", "FormValue", "Body", "Get", "Cookies", "FormFile", "OriginalURL", "Path", "BodyRaw"]
+label = "HTTP request data (fiber c.{method})"
+
+[[sink]]
+types = ["github.com/gofiber/fiber/v2.Ctx", "github.com/gofiber/fiber/v3.Ctx"]
+methods = ["Redirect"]
+category = "redirect"
+label = "fiber c.Redirect()"
+
+# -- routers --------------------------------------------------------------------------------------
+
+[[source]]
+types = ["github.com/julienschmidt/httprouter.Params"]
+methods = ["ByName"]
+label = "URL path parameter (ps.ByName())"
+
+[[source]]
+types = ["github.com/gorilla/mux"]
+methods = ["Vars"]
+label = "URL path variables (mux.Vars())"
+
+[[source]]
+types = ["github.com/go-chi/chi", "github.com/go-chi/chi/v5"]
+methods = ["URLParam", "URLParamFromCtx"]
+label = "URL path parameter (chi.{method}())"

@@ -1,0 +1,100 @@
+# OpenSAST model pack (Go): SQL. A query string built from request data is SQL injection;
+# the values passed after it are bound parameters and are not.
+
+[pack]
+name = "go-databases"
+language = "go"
+description = "database/sql, sqlx, GORM (v1 and v2), pgx."
+
+[[returns]]
+types = ["database/sql"]
+methods = ["Open", "OpenDB"]
+returns = "database/sql.DB"
+
+[[returns]]
+types = ["database/sql.DB"]
+methods = ["Begin", "BeginTx"]
+returns = "database/sql.Tx"
+
+[[returns]]
+types = ["database/sql.DB"]
+methods = ["Conn"]
+returns = "database/sql.Conn"
+
+[[sink]]
+types = ["database/sql.DB", "database/sql.Tx", "database/sql.Conn"]
+methods = ["Query", "QueryRow", "Exec", "Prepare"]
+category = "sql"
+label = "{method}()"
+
+[[sink]]
+types = ["database/sql.DB", "database/sql.Tx", "database/sql.Conn"]
+methods = ["QueryContext", "QueryRowContext", "ExecContext", "PrepareContext"]
+args = [1]
+category = "sql"
+label = "{method}()"
+
+# -- sqlx -----------------------------------------------------------------------------------------
+
+[[returns]]
+types = ["github.com/jmoiron/sqlx"]
+methods = ["Open", "Connect", "MustConnect", "MustOpen", "NewDb"]
+returns = "github.com/jmoiron/sqlx.DB"
+
+[[returns]]
+types = ["github.com/jmoiron/sqlx.DB"]
+methods = ["Beginx", "MustBegin"]
+returns = "github.com/jmoiron/sqlx.Tx"
+
+[[sink]]
+types = ["github.com/jmoiron/sqlx.DB", "github.com/jmoiron/sqlx.Tx"]
+methods = ["Query", "Queryx", "QueryRow", "QueryRowx", "Exec", "MustExec", "Prepare", "Preparex", "NamedExec",
+           "NamedQuery"]
+category = "sql"
+label = "sqlx {method}()"
+
+[[sink]]
+types = ["github.com/jmoiron/sqlx.DB", "github.com/jmoiron/sqlx.Tx"]
+methods = ["Select", "Get"]
+args = [1]
+category = "sql"
+label = "sqlx {method}()"
+
+[[sink]]
+types = ["github.com/jmoiron/sqlx.DB", "github.com/jmoiron/sqlx.Tx"]
+methods = ["QueryContext", "QueryxContext", "QueryRowxContext", "ExecContext", "MustExecContext"]
+args = [1]
+category = "sql"
+label = "sqlx {method}()"
+
+# -- GORM: the string argument of these is SQL; values after it are bound --------------------------
+
+[[returns]]
+types = ["gorm.io/gorm", "github.com/jinzhu/gorm"]
+methods = ["Open"]
+returns = "gorm.io/gorm.DB"
+
+[[returns]]
+types = ["gorm.io/gorm.DB"]
+methods = ["Where", "Or", "Not", "Model", "Table", "Select", "Order", "Group", "Having", "Joins", "Raw", "Limit",
+           "Offset", "Preload", "Debug", "WithContext", "Session", "Unscoped", "Distinct", "Omit", "Scopes"]
+returns = "gorm.io/gorm.DB"
+
+[subtypes]
+"github.com/jinzhu/gorm.DB" = ["gorm.io/gorm.DB"]
+
+[[sink]]
+types = ["gorm.io/gorm.DB"]
+methods = ["Raw", "Exec", "Where", "Or", "Not", "Order", "Group", "Having", "Joins", "Select", "Pluck"]
+category = "sql"
+label = "GORM {method}()"
+
+# -- pgx --------------------------------------------------------------------------------------------
+
+[[sink]]
+types = ["github.com/jackc/pgx/v5.Conn", "github.com/jackc/pgx/v4.Conn", "github.com/jackc/pgx/v5/pgxpool.Pool",
+         "github.com/jackc/pgx/v4/pgxpool.Pool", "github.com/jackc/pgx/v5.Tx", "github.com/jackc/pgx/v4.Tx"]
+methods = ["Query", "QueryRow", "Exec"]
+args = [1]
+category = "sql"
+label = "pgx {method}()"

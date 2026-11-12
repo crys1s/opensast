@@ -226,7 +226,9 @@ class Selection(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("only with the default engine (not reported by python=v1): 0", out)
         self.assertIn("only with python=v1: 1\n  python/app.py:62  SAST-XSS-001", out)
-        self.assertIn("same in both: 103", out)   # every finding outside python/ is common to both runs
+        # every finding outside python/ is common to both runs (102 since the Go engine: a command's
+        # output written to the response, go/main.go:30, is no longer XSS)
+        self.assertIn("same in both: 102", out)
 
     def test_cli_compare_needs_an_engine(self):
         code, _, err = self.run_cli("scan", os.path.join(ROOT, "samples", "safe"), "--compare")

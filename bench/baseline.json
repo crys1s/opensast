@@ -2053,30 +2053,30 @@
    "commit": "4058f79f31eeb4a36d8f1e64bba1f0c899646e6f",
    "scores": {
     "sqli": {
-     "TP": 0,
-     "FP": 0,
-     "FN": 1,
-     "TN": 0,
-     "recall": 0.0,
-     "precision": null
-    },
-    "xss": {
      "TP": 1,
      "FP": 0,
-     "FN": 4,
+     "FN": 0,
      "TN": 0,
-     "recall": 0.2,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "xss": {
+     "TP": 5,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
      "precision": 1.0
     },
     "_overall": {
-     "TP": 1,
+     "TP": 6,
      "FP": 0,
-     "FN": 5,
+     "FN": 0,
      "TN": 0,
-     "recall": 0.167,
+     "recall": 1.0,
      "precision": 1.0
     }
    }
   }
  }
-}
+}

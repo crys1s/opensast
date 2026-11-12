@@ -343,7 +343,8 @@ JwtBearer, OpenID Connect), PHP (firebase/php-jwt), Go (golang-jwt) and Ruby (ru
 | ASP.NET Web Forms | `.aspx .ascx .master .asmx .ashx .asax .svc` | C# and VB.NET rules over inline code | same |
 | VB.NET / classic ASP | `.vb .asp .vbs .vbhtml` | case-insensitive VB rule pack | same |
 | **PHP** | `.php .phtml .inc ...` | tree-sitter parse lowered to the same IL; superglobals, functions, classes, includes as sinks | as Java above, plus PHP's checks (`in_array`, `preg_match`, `filter_var`, `is_numeric`), `sprintf` conversions and quoting context |
-| Go, Ruby | usual extensions | lexer + regex rule pack | through assignments in source order |
+| **Go** (with `pip install "opensast[go]"`) | `.go` | tree-sitter parse lowered to the same IL; packages by directory, struct methods and embedding, several results, inline handlers (`func(w, r) {...}`) | as Java above, across packages; net/http, gin, echo, fiber, chi, gorilla/mux, httprouter, database/sql, sqlx, GORM, pgx. Without the optional grammar (or with `--engine go=pattern`): the regex rule pack |
+| Ruby | usual extensions | lexer + regex rule pack | through assignments in source order |
 | C / C++ | `.c .h .cpp .cc .hpp ...` | same, plus a numeric-taint mode for sizes, indexes and divisors | same, plus out-parameters (`strcpy(dst, src)` taints `dst`) |
 | **Rust** | `.rs` | same; actix/axum extractors are sources | same |
 | Config | Dockerfile, GitHub/GitLab CI, Kubernetes/Compose YAML, HTML, `web.config`, Spring properties, `php.ini`, `AndroidManifest.xml` | per-format checks | n/a |
@@ -479,8 +480,12 @@ java        treesitter               .java                                tree-s
 csharp      treesitter               .cs                                  tree-sitter grammar installed
 php         treesitter               .php .php3 .php4 .php5 .phtml .inc   tree-sitter grammar installed
 javascript  treesitter               .js .jsx .mjs .cjs .ts .tsx ...      tree-sitter grammar installed
-others      pattern                  .vue .svelte .go .rb .kt .cshtml ... lexer + regex rule packs
+go          treesitter, pattern      .go                                  tree-sitter grammar installed
+others      pattern                  .vue .svelte .rb .kt .cshtml ...     lexer + regex rule packs
 ```
+
+Go's grammar is optional: `pip install "opensast[go]"` adds it; without it the `go` line says how to
+install it and `.go` files are scanned by the regex rule pack, as before.
 
 ## Agentic review (optional)
 
@@ -1022,6 +1027,7 @@ opensast/
     lower_csharp.py       tree-sitter C# -> the same IL
     lower_php.py          tree-sitter PHP -> the same IL
     lower_js.py           tree-sitter JavaScript/TypeScript -> the same IL (modules, classes, callbacks in place)
+    lower_go.py           tree-sitter Go -> the same IL (per-file parts of packages, receivers, function literals)
   analyzers/
     python_analyzer.py    Python driver, shared sink logic, pattern rules, the v1 engine (--engine python=v1)
     python_taint_v2.py    taint solver over the IL control-flow graph, with constants and checks (default)
@@ -1031,6 +1037,7 @@ opensast/
     csharp_taint.py       C# engine on java_taint: namespaces, properties, ASP.NET entry points
     php_taint.py          PHP engine on java_taint: superglobals, functions, PHP's checks, quoting context
     js_taint.py           JavaScript engine on java_taint: module types, project modules, <any> sinks, NoSQL checks
+    go_taint.py           Go engine on java_taint: packages by directory, import paths, response writers
     lexer.py              length-preserving comment/string masking for other languages
     generic_analyzer.py   regex-driven taint + pattern engine
     languages.py          rule packs for JS/TS, Java, C#, ASPX, VB.NET, PHP, Go, Ruby, C/C++, Rust
@@ -1049,6 +1056,7 @@ opensast/
     java_model.py         Java pack loader: (type, method) models with supertypes
     java/*.toml           built-in Java packs: servlet, jdbc, java-io, java-lang, xml-ldap, encoders, crypto
     csharp/*.toml         built-in C# packs: aspnet, ado, system, lang
+    go/*.toml             built-in Go packs: stdlib, web (gin, echo, fiber, routers), databases
     php_model.py          PHP pack loader: functions, superglobals
     php/*.toml            built-in PHP packs: web, data
     js_model.py           JavaScript pack loader: functions, <any>, parameter names, globals
@@ -1093,7 +1101,7 @@ python -m unittest discover -s tests -v
 | NIST Juliet Java 1.3 (27 CWE folders, 12,781 bad and 12,781 good cases), `--only Juliet-Java` | recall 65%, precision 96%, Benchmark score 0.62. The injection CWEs (SQL, OS command, LDAP, XPath, XSS, path traversal, open redirect, format string, reflection, settings) score 0.92 each with no false positives; numeric-input CWEs (400, 789) and hard-coded credentials (256, 259, 321) score 0 |
 | NIST Juliet C/C++ 1.3 (28 CWE folders), `--only Juliet-C` | recall 11%, precision 53%, Benchmark score 0.01: C and C++ are on the regex engine, which finds `gets` (CWE-242, 1.00), double free (0.29) and use after free (0.31) but not taint from sockets, files or the environment |
 | OWASP RailsGoat (Ruby, hand-labelled) | 11 of 12 intended bugs found, precision 100% (regex engine) |
-| GoVWA (Go, hand-labelled) | 1 of 6: the SQL injection is a cross-function flow and the XSS is sanitised in one branch only, both beyond the regex engine |
+| GoVWA (Go, hand-labelled) | 6 of 6, precision 100% with the Go engine, including the SQL injection that crosses two packages (the regex engine: 1 of 6) |
 | OWASP Benchmark Python 0.1 (1,230 cases) | recall 93%, precision 85%, Benchmark score 0.72 (0.30 in 0.4.0, 0.23 in 0.3.0) |
 | PyGoat, DVPWA, DSVW (hand-labelled, `bench/labels/`) | 15 of 16, 3 of 3 and 11 of 21 intended bugs found |
 | `samples/vulnerable` (8 languages, 14 files) | every planted bug found, including cross-file Python flows and C out-parameter flows |
