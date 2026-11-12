@@ -1,0 +1,106 @@
+# OpenSAST model pack (JavaScript): SQL and NoSQL clients. Follows CodeQL's SQL and NoSQL
+# models (MIT licence, github.com/github/codeql, javascript/ql/lib/semmle/javascript/frameworks).
+
+[pack]
+name = "databases"
+language = "javascript"
+description = "mysql, mysql2, pg, sqlite3, better-sqlite3, Sequelize, knex, Prisma, TypeORM, MongoDB, Mongoose."
+
+[[returns]]
+types = ["mysql", "mysql2", "mysql2/promise"]
+methods = ["createConnection", "createPool", "createPoolCluster", "getConnection"]
+returns = "mysql.Connection"
+
+[[returns]]
+types = ["mysql.Connection"]
+methods = ["getConnection", "promise"]
+returns = "mysql.Connection"
+
+[[sink]]
+types = ["mysql.Connection"]
+methods = ["query", "execute"]
+args = [0]
+category = "sql"
+label = "mysql {method}()"
+
+[[sanitizer]]
+types = ["mysql", "mysql2", "mysql.Connection", "sqlstring"]
+methods = ["escape", "escapeId"]
+safe_for = ["sql"]
+
+[[returns]]
+types = ["pg"]
+methods = ["Client", "Pool"]
+returns = "pg.Client"
+
+[subtypes]
+"pg.Pool" = ["pg.Client"]
+"sequelize.Sequelize" = ["sequelize"]
+
+[[sink]]
+types = ["pg.Client", "pg.PoolClient"]
+methods = ["query"]
+args = [0]
+category = "sql"
+label = "pg {method}()"
+
+[[returns]]
+types = ["sqlite3"]
+method = "verbose"
+returns = "sqlite3"
+
+[[sink]]
+types = ["sqlite3.Database", "better-sqlite3.Database"]
+methods = ["run", "get", "all", "each", "exec", "prepare"]
+args = [0]
+category = "sql"
+label = "sqlite {method}()"
+
+[[returns]]
+types = ["better-sqlite3"]
+method = "new"
+returns = "better-sqlite3.Database"
+
+[[returns]]
+types = ["sequelize"]
+method = "new"
+returns = "sequelize.Sequelize"
+
+[[sink]]
+types = ["sequelize.Sequelize"]
+methods = ["query", "literal"]
+args = [0]
+category = "sql"
+label = "Sequelize {method}()"
+
+[[sink]]
+# receivers of unknown type: raw-SQL methods whose names say what they are
+types = ["<any>"]
+methods = ["query", "$queryRawUnsafe", "$executeRawUnsafe", "raw", "whereRaw", "orWhereRaw", "havingRaw",
+           "orderByRaw", "groupByRaw", "joinRaw", "fromRaw"]
+args = [0]
+category = "sql"
+label = "{method}() (SQL)"
+
+[[returns]]
+types = ["mongodb.MongoClient"]
+method = "db"
+returns = "mongodb.Db"
+
+[[returns]]
+types = ["mongodb.Db"]
+method = "collection"
+returns = "mongodb.Collection"
+
+[[returns]]
+types = ["mongoose"]
+method = "model"
+returns = "mongoose.Model"
+
+[[sink]]
+# $where and mapReduce run JavaScript on the server
+types = ["mongodb.Collection", "mongoose.Model"]
+methods = ["$where", "mapReduce"]
+args = [0]
+category = "nosql"
+label = "{method}()"

@@ -1,0 +1,86 @@
+{
+ "scope": "line",
+ "tolerance": 1,
+ "note": "DVNA (MIT): the injection vulnerabilities its documentation lists, in core/appHandler.js.",
+ "files": [
+  "core/appHandler.js",
+  "core/authHandler.js"
+ ],
+ "labels": [
+  {
+   "file": "core/appHandler.js",
+   "line": 11,
+   "category": "sqli",
+   "cwes": [
+    89
+   ],
+   "real": true
+  },
+  {
+   "file": "core/appHandler.js",
+   "line": 39,
+   "category": "cmdi",
+   "cwes": [
+    78
+   ],
+   "real": true
+  },
+  {
+   "file": "core/appHandler.js",
+   "line": 188,
+   "category": "redirect",
+   "cwes": [
+    601
+   ],
+   "real": true
+  },
+  {
+   "file": "core/appHandler.js",
+   "line": 197,
+   "category": "code",
+   "cwes": [
+    94,
+    95
+   ],
+   "real": true
+  },
+  {
+   "file": "core/appHandler.js",
+   "line": 218,
+   "category": "deserialization",
+   "cwes": [
+    502
+   ],
+   "real": true
+  },
+  {
+   "file": "core/appHandler.js",
+   "line": 235,
+   "category": "xxe",
+   "cwes": [
+    611
+   ],
+   "real": true
+  }
+ ],
+ "unlabelled_cwes": [
+  22,
+  73,
+  78,
+  79,
+  89,
+  90,
+  91,
+  94,
+  95,
+  113,
+  117,
+  502,
+  601,
+  611,
+  643,
+  918,
+  943,
+  1336
+ ]
+}

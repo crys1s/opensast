@@ -77,12 +77,13 @@ csharp/Controllers/AccountController.cs:116 SAST-STORE-001 CWE-312 MEDIUM/MEDIUM
 csharp/Controllers/AccountController.cs:117 SAST-MOBILE-002 CWE-749 HIGH/HIGH
 csharp/Controllers/AccountController.cs:17 SAST-SECRET-001 CWE-798 HIGH/MEDIUM
 csharp/Controllers/AccountController.cs:23 SAST-PATH-001 CWE-22 HIGH/HIGH
+csharp/Controllers/AccountController.cs:23 SAST-XSS-001 CWE-79 HIGH/HIGH
 csharp/Controllers/AccountController.cs:29 SAST-CMDI-001 CWE-78 CRITICAL/HIGH
 csharp/Controllers/AccountController.cs:35 SAST-SQLI-001 CWE-89 CRITICAL/HIGH
 csharp/Controllers/AccountController.cs:36 SAST-CRLF-001 CWE-113 MEDIUM/HIGH
 csharp/Controllers/AccountController.cs:37 SAST-LOG-001 CWE-117 LOW/HIGH
 csharp/Controllers/AccountController.cs:38 SAST-TRUST-001 CWE-501 LOW/HIGH
-csharp/Controllers/AccountController.cs:39 SAST-XSS-001 CWE-79 HIGH/HIGH
+csharp/Controllers/AccountController.cs:39 SAST-XSS-001 CWE-79 HIGH/MEDIUM
 csharp/Controllers/AccountController.cs:45 SAST-LDAP-001 CWE-90 HIGH/HIGH
 csharp/Controllers/AccountController.cs:51 SAST-CODE-001 CWE-95 CRITICAL/HIGH
 csharp/Controllers/AccountController.cs:52 SAST-SSTI-001 CWE-1336 CRITICAL/HIGH
@@ -142,6 +143,7 @@ java/application.properties:3 SAST-DESIGN-002 CWE-209 LOW/HIGH
 java/src/AccountController.java:102 SAST-CONF-007 CWE-1004 MEDIUM/HIGH
 java/src/AccountController.java:110 SAST-DESIGN-002 CWE-209 LOW/LOW
 java/src/AccountController.java:111 SAST-INFO-002 CWE-497 LOW/HIGH
+java/src/AccountController.java:111 SAST-XSS-001 CWE-79 HIGH/HIGH
 java/src/AccountController.java:116 SAST-STORE-001 CWE-312 MEDIUM/MEDIUM
 java/src/AccountController.java:120 SAST-MOBILE-002 CWE-749 HIGH/HIGH
 java/src/AccountController.java:22 SAST-SECRET-001 CWE-798 HIGH/MEDIUM
@@ -170,7 +172,7 @@ java/src/AccountController.java:54 SAST-LOG-002 CWE-532 MEDIUM/MEDIUM
 java/src/AccountController.java:59 SAST-LDAP-001 CWE-90 HIGH/HIGH
 java/src/AccountController.java:65 SAST-XPATH-001 CWE-643 HIGH/HIGH
 java/src/AccountController.java:70 SAST-DESIGN-001 CWE-434 HIGH/HIGH
-java/src/AccountController.java:70 SAST-PATH-001 CWE-22 HIGH/HIGH
+java/src/AccountController.java:70 SAST-PATH-001 CWE-22 HIGH/MEDIUM
 java/src/AccountController.java:75 SAST-XXE-001 CWE-611 HIGH/MEDIUM
 java/src/AccountController.java:76 SAST-DESER-001 CWE-502 CRITICAL/HIGH
 java/src/AccountController.java:80 SAST-VALID-001 CWE-20 LOW/LOW
@@ -195,6 +197,7 @@ java/src/SecurityConfig.java:9 SAST-AUTHZ-003 CWE-284 MEDIUM/HIGH
 java/src/X509TrustManagerImpl.java:3 SAST-CRYPTO-004 CWE-295 HIGH/MEDIUM
 javascript/server.js:12 SAST-DESIGN-001 CWE-434 HIGH/MEDIUM
 javascript/server.js:12 SAST-PATH-001 CWE-22 HIGH/HIGH
+javascript/server.js:12 SAST-XSS-001 CWE-79 HIGH/HIGH
 javascript/server.js:16 SAST-CMDI-001 CWE-78 CRITICAL/HIGH
 javascript/server.js:17 SAST-XSS-001 CWE-79 HIGH/HIGH
 javascript/server.js:21 SAST-SQLI-001 CWE-89 CRITICAL/HIGH
@@ -219,9 +222,9 @@ php/index.php:13 SAST-DESER-001 CWE-502 CRITICAL/HIGH
 php/index.php:14 SAST-REDIR-001 CWE-601 MEDIUM/HIGH
 php/index.php:15 SAST-CRLF-001 CWE-113 MEDIUM/HIGH
 php/index.php:16 SAST-SSRF-001 CWE-918 HIGH/HIGH
+php/index.php:17 SAST-SSRF-001 CWE-918 HIGH/HIGH
 php/index.php:17 SAST-SSRF-002 CWE-941 MEDIUM/HIGH
 php/index.php:19 SAST-LDAP-001 CWE-90 HIGH/HIGH
-php/index.php:21 SAST-SQLI-001 CWE-89 CRITICAL/HIGH
 php/index.php:21 SAST-XPATH-001 CWE-643 HIGH/HIGH
 php/index.php:22 SAST-DOS-001 CWE-400 MEDIUM/HIGH
 php/index.php:23 SAST-DOS-002 CWE-1333 MEDIUM/HIGH
@@ -263,6 +266,7 @@ python/app.py:53 SAST-LDAP-001 CWE-90 HIGH/HIGH
 python/app.py:58 SAST-CODE-001 CWE-95 CRITICAL/HIGH
 python/app.py:64 SAST-CRLF-001 CWE-113 MEDIUM/HIGH
 python/app.py:65 SAST-CONF-004 CWE-614 MEDIUM/HIGH
+python/app.py:69 SAST-RATE-001 CWE-307 MEDIUM/MEDIUM
 python/app.py:71 SAST-LOG-001 CWE-117 LOW/HIGH
 python/app.py:75 SAST-DESIGN-002 CWE-209 LOW/HIGH
 python/app.py:79 SAST-MEM-012 CWE-244 LOW/LOW
@@ -285,6 +289,7 @@ ruby/users_controller.rb:27 SAST-LDAP-001 CWE-90 HIGH/HIGH
 ruby/users_controller.rb:28 SAST-LDAP-001 CWE-90 HIGH/HIGH
 ruby/users_controller.rb:3 SAST-SECRET-001 CWE-798 HIGH/MEDIUM
 ruby/users_controller.rb:32 SAST-CRLF-001 CWE-113 MEDIUM/HIGH
+ruby/users_controller.rb:34 SAST-RATE-001 CWE-307 MEDIUM/MEDIUM
 ruby/users_controller.rb:36 SAST-MEM-012 CWE-244 LOW/LOW
 ruby/users_controller.rb:37 SAST-CRYPTO-013 CWE-916 HIGH/HIGH
 ruby/users_controller.rb:38 SAST-CONF-007 CWE-1004 MEDIUM/HIGH
@@ -307,6 +312,7 @@ rust/handlers.rs:7 SAST-SQLI-001 CWE-89 CRITICAL/HIGH
 typescript/api.ts:12 SAST-SECRET-001 CWE-798 HIGH/LOW
 typescript/api.ts:15 SAST-DESIGN-001 CWE-434 HIGH/MEDIUM
 typescript/api.ts:15 SAST-PATH-001 CWE-22 HIGH/HIGH
+typescript/api.ts:15 SAST-XSS-001 CWE-79 HIGH/HIGH
 typescript/api.ts:19 SAST-CMDI-001 CWE-78 CRITICAL/HIGH
 typescript/api.ts:20 SAST-XSS-001 CWE-79 HIGH/HIGH
 typescript/api.ts:21 SAST-SQLI-001 CWE-89 CRITICAL/HIGH

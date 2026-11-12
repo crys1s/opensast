@@ -52,6 +52,8 @@ class Rule:
     languages: tuple = ("*",)
     owasp: str = ""
     cwes: tuple = ()          # related CWEs this rule also detects (e.g. path traversal -> CWE-73)
+    owasp2025: str = ""       # the OWASP Top 10:2025 category, filled in by rules.py
+    checklist: tuple = ()     # OWASP WSTG test ids and API Top 10 2023 risks, filled in by rules.py
 
     @property
     def cwe_id(self) -> str:
@@ -87,6 +89,8 @@ class Finding:
     extra: Dict[str, str] = field(default_factory=dict)   # e.g. detector, verification, commit
     scope: str = ""          # enclosing function or method, set by the engine
     occurrence: int = 0      # n-th finding with the same rule, scope and code, set by the engine
+    review: Optional[dict] = None   # the agentic review's verdict (opensast.review), when it ran
+    ai: Optional[dict] = None       # the AI helper's explanation and fix (opensast.ai), when it ran
 
     def fingerprint(self) -> str:
         """Stable id used for baselines and SARIF.
@@ -124,6 +128,8 @@ class Finding:
             "cwe": self.rule.cwe_id,
             "cwes": [f"CWE-{c}" for c in self.rule.all_cwes],
             "owasp": self.rule.owasp,
+            "owasp2025": self.rule.owasp2025,
+            "checklist": list(self.rule.checklist),
             "severity": self.severity.name,
             "confidence": self.confidence.name,
             "file": self.file,
@@ -140,4 +146,19 @@ class Finding:
                 {"file": s.file, "line": s.line, "column": s.column, "message": s.message}
                 for s in self.trace
             ],
+            **({"review": self.review} if self.review else {}),
+            **({"ai": self.ai} if self.ai else {}),
         }
+
+
+_EOL = __import__("re").compile(r"\r\n|\r|\n")
+
+
+def source_lines(text: str) -> list:
+    """Lines as parsers count them: split on \\n, \\r\\n and \\r only. ``str.splitlines()`` also
+    splits on form feeds, vertical tabs and other separators, which shifts every later line."""
+    lines = _EOL.split(text)
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+

@@ -19,17 +19,20 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass, field, replace
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from .. import rules
 from ..models import Confidence, Finding, Severity, TraceStep
 from . import python_rules as spec
+from ..models import source_lines
 
 MAX_TRACE = 14
 SUMMARY_ROUNDS = 3
-# v1: walks the syntax tree statement by statement. v2: lowers each function to the IL and
-# solves taint over its control-flow graph (opensast/ir, python_taint_v2.py).
-PYTHON_ENGINES = ("v1", "v2")
+# v2 (default): lowers each function to the IL and solves taint over its control-flow graph,
+# with a call graph and constant propagation (opensast/ir, python_taint_v2.py,
+# python_callgraph.py). v1: the 0.4 tree walker, kept for one release as a fallback.
+PYTHON_ENGINES = ("v2", "v1")
+DEFAULT_PYTHON_ENGINE = PYTHON_ENGINES[0]
 
 
 # ----------------------------------------------------------------------------------------------
@@ -73,6 +76,7 @@ def merge(*taints: Optional[Taint]) -> Optional[Taint]:
 
 
 Env = Dict[str, Optional[Taint]]
+UNRESOLVED = object()      # summary_call(): the callee is not a known project function
 
 
 def merge_env(a: Env, b: Env) -> Env:
@@ -100,12 +104,25 @@ class SinkHit:
 
 @dataclass
 class Summary:
-    returns: Dict[int, frozenset] = field(default_factory=dict)  # param -> sanitized cats
-    sinks: Dict[int, List[SinkHit]] = field(default_factory=dict)
+    """What a function does with its inputs, computed once and applied at every call site.
+
+    An input is a parameter (keyed by its index) or, in engine v2, a field of the object the
+    method is called on (keyed by ``"self.<attr>"``).
+    """
+    returns: Dict[object, frozenset] = field(default_factory=dict)  # input -> sanitized cats
+    sinks: Dict[object, List[SinkHit]] = field(default_factory=dict)
+    # engine v2 only
+    stores: Dict[object, Dict[str, frozenset]] = field(default_factory=dict)  # input -> {attr of self: sanitized}
+    source_return: Optional[Taint] = None            # returns untrusted data whatever it is given
+    source_stores: Dict[str, Taint] = field(default_factory=dict)   # attr of self <- untrusted data
 
     def signature(self):
-        return (tuple(sorted((k, tuple(sorted(v))) for k, v in self.returns.items())),
-                tuple(sorted((k, len(v)) for k, v in self.sinks.items())))
+        return (tuple(sorted(((str(k), tuple(sorted(v))) for k, v in self.returns.items()))),
+                tuple(sorted(((str(k), len(v)) for k, v in self.sinks.items()))),
+                tuple(sorted(((str(k), tuple(sorted((a, tuple(sorted(c))) for a, c in v.items())))
+                              for k, v in self.stores.items()))),
+                None if self.source_return is None else (self.source_return.sanitized, self.source_return.confidence),
+                tuple(sorted((a, tuple(sorted(t.sanitized)), int(t.confidence)) for a, t in self.source_stores.items())))
 
 
 @dataclass
@@ -181,6 +198,31 @@ def matches(qualified: str, target: str) -> bool:
     return qualified == target or qualified.endswith("." + target)
 
 
+JWT_SENSITIVE = re.compile(r"^(?:password|passwd|pwd|password_?hash|hash|salt|ssn|social_security|credit_?card|"
+                           r"card_?number|cvv|pin|secret|api_?key)$", re.I)
+# Flask-JWT-Extended, djangorestframework-simplejwt, PyJWT wrappers
+JWT_SETTING = re.compile(r"^(?:JWT_(?:ACCESS|REFRESH)_TOKEN_EXPIRES|JWT_EXPIRATION_DELTA|JWT_SECRET_KEY|JWT_SECRET|"
+                         r"ACCESS_TOKEN_LIFETIME|REFRESH_TOKEN_LIFETIME|SLIDING_TOKEN_LIFETIME|SIGNING_KEY|"
+                         r"ACCESS_TOKEN_EXPIRE_MINUTES)$")
+
+
+def _long_timedelta(node) -> bool:
+    """timedelta(days=31), timedelta(weeks=5), datetime.utcnow() + timedelta(days=365), 60 * 24 * 60 (minutes)."""
+    for n in ast.walk(node) if node is not None else []:
+        if isinstance(n, ast.Call) and (dotted(n.func) or "").split(".")[-1] == "timedelta":
+            secs = 0.0
+            unit = {"days": 86400, "weeks": 604800, "hours": 3600, "minutes": 60, "seconds": 1}
+            for i, a in enumerate(n.args[:1]):
+                if isinstance(a, ast.Constant) and isinstance(a.value, (int, float)):
+                    secs += a.value * 86400
+            for k in n.keywords:
+                if k.arg in unit and isinstance(k.value, ast.Constant) and isinstance(k.value.value, (int, float)):
+                    secs += k.value.value * unit[k.arg]
+            if secs > 30 * 86400:
+                return True
+    return False
+
+
 def kwarg(call: ast.Call, name: str) -> Optional[ast.expr]:
     for kw in call.keywords:
         if kw.arg == name:
@@ -212,12 +254,13 @@ def function_params(fn) -> List[str]:
         ([a.vararg.arg] if a.vararg else []) + ([a.kwarg.arg] if a.kwarg else [])
 
 
-def is_route_handler(fn, aliases) -> bool:
+def is_route_handler(fn, aliases, model=None) -> bool:
+    model = model or spec.default()
     for dec in fn.decorator_list:
         target = dec.func if isinstance(dec, ast.Call) else dec
         name = resolve(dotted(target), aliases) or ""
         last = name.rsplit(".", 1)[-1]
-        if "." in name and last in spec.ROUTE_DECORATOR_SUFFIXES:
+        if "." in name and last in model.ROUTE_DECORATOR_SUFFIXES:
             return True
         if last == "api_view":
             return True
@@ -451,13 +494,13 @@ class FunctionAnalysis:
         if self.summary_mode:
             return None
         if self.p.local_sources:
-            for name, label in spec.SOURCE_ATTRS.items():
+            for name, label in self.p.model.SOURCE_ATTRS.items():
                 if matches(qualified, name):
                     return label
         parts = qualified.split(".")
-        if len(parts) >= 2 and parts[-2] in spec.REQUEST_OBJECT_NAMES and parts[-1] in spec.REQUEST_ATTRS:
+        if len(parts) >= 2 and parts[-2] in self.p.model.REQUEST_OBJECT_NAMES and parts[-1] in self.p.model.REQUEST_ATTRS:
             return f"HTTP request data ({parts[-2]}.{parts[-1]})"
-        if len(parts) >= 2 and parts[-2] == "request" and parts[-1] in spec.AIOHTTP_REQUEST_CALLS:
+        if len(parts) >= 2 and parts[-2] == "request" and parts[-1] in self.p.model.AIOHTTP_REQUEST_CALLS:
             return f"HTTP request data (request.{parts[-1]}())"
         return None
 
@@ -488,41 +531,53 @@ class FunctionAnalysis:
         # Sources
         if not self.summary_mode:
             if self.p.local_sources:
-                for name, label in spec.SOURCE_CALLS.items():
+                for name, label in self.p.model.SOURCE_CALLS.items():
                     if q == name or matches(q, name):
                         return Taint(label, (self.ts(c, f"source: {label}"),))
             label = self.source_for_name(q)
             if label:
                 return Taint(label, (self.ts(c, f"source: {label}"),))
+            for name, label in self.p.model.MODEL_CALLS.items():
+                if matches(q, name):
+                    # what a language model returns: it follows instructions injected into its
+                    # input (OWASP LLM01), so its output is untrusted (LLM05)
+                    return Taint(label, (self.ts(c, f"source: {label}"),))
 
         # Sinks
         for s in self.p.sinks_for(q, c):
             self.check_sink(s, c, receiver, arg_t, kw_t)
 
         # User-defined functions with summaries
-        callee = self.p.resolve_callee(self.m, c, self.cls)
-        if callee is not None and id(callee.node) in self.p.summaries:
-            return self.apply_summary(c, callee, self.p.summaries[id(callee.node)], arg_t, kw_t)
+        result = self.summary_call(c, receiver, arg_t, kw_t)
+        if result is not UNRESOLVED:
+            return result
 
         everything = merge(receiver, *arg_t, *kw_t.values())
         if everything is None:
             return None
 
         # Sanitisers
-        if any(matches(q, n) or q == n for n in spec.SANITIZE_ALL):
-            if q in spec.NUMERIC_RESULT:
+        if any(matches(q, n) or q == n for n in self.p.model.SANITIZE_ALL):
+            if q in self.p.model.NUMERIC_RESULT:
                 # int(user) cannot inject text, but is still an attacker-chosen size/count
                 return everything.sanitize(set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"})
             return None
-        for name, cats in spec.SANITIZERS.items():
+        for name, cats in self.p.model.SANITIZERS.items():
             if q == name or matches(q, name) or q == name.rsplit(".", 1)[-1]:
                 return everything.sanitize(cats)
 
         # Propagation
         method = c.func.attr if isinstance(c.func, ast.Attribute) else None
-        known = q in spec.KNOWN_PROPAGATORS or (method in spec.KNOWN_PROPAGATOR_METHODS)
+        known = q in self.p.model.KNOWN_PROPAGATORS or (method in self.p.model.KNOWN_PROPAGATOR_METHODS)
         result = everything if known else everything.weaken()
         return result.step(self.ts(c, f"through {q or method or 'call'}()"))
+
+    def summary_call(self, c: ast.Call, receiver, arg_t, kw_t):
+        """The effect of a call to a project function, or UNRESOLVED if the callee is unknown."""
+        callee = self.p.resolve_callee(self.m, c, self.cls)
+        if callee is not None and id(callee.node) in self.p.summaries:
+            return self.apply_summary(c, callee, self.p.summaries[id(callee.node)], arg_t, kw_t)
+        return UNRESOLVED
 
     def apply_summary(self, c, callee: FunctionInfo, summary: Summary, arg_t, kw_t) -> Optional[Taint]:
         params = callee.params
@@ -551,28 +606,44 @@ class FunctionAnalysis:
                 result = merge(result, r.step(self.ts(c, f"returned from {fname}()")))
         return result
 
-    def check_sink(self, s: spec.SinkSpec, c: ast.Call, receiver, arg_t, kw_t):
+    def imports_any(self, modules) -> bool:
+        """Whether this module imports one of ``modules`` (top-level package names)."""
+        return any(v.split(".")[0] in modules for v in self.m.aliases.values())
+
+    def sink_applies(self, s: spec.SinkSpec, c: ast.Call) -> bool:
+        """Whether a sink matched by name really is that sink here: its import, receiver and
+        engine conditions hold (``get`` is only a memcache sink on a memcache client)."""
+        if s.requires_import and not self.imports_any(s.requires_import):
+            return False
+        if s.receiver is not None and not (isinstance(c.func, ast.Attribute) and
+                                           re.search(s.receiver, dotted(c.func.value) or "")):
+            return False
         if s.condition == "logger" and not (isinstance(c.func, ast.Attribute) and
                                             LOGGER_NAME.search(dotted(c.func.value) or "")):
-            return
+            return False
         recv_name = dotted(c.func.value) if isinstance(c.func, ast.Attribute) else ""
         recv_name = recv_name or ""
         if s.condition == "memcache" and not MEMCACHE_NAME.search(recv_name):
-            return
+            return False
         if s.condition == "socket" and not SOCKET_NAME.search(recv_name):
-            return
+            return False
         if s.condition == "mongo":
             if not MONGO_NAME.search(recv_name):
-                return
+                return False
             first = c.args[0] if c.args else kwarg(c, "filter")
             # {"name": value} is an equality match; only a whole query from the client, or $where, is injectable
             if isinstance(first, ast.Dict) and not any(
                     isinstance(k, ast.Constant) and str(k.value).startswith("$") for k in first.keys if k is not None):
-                return
+                return False
         if s.condition == "yaml_unsafe":
             loader = kwarg(c, "Loader") or (c.args[1] if len(c.args) > 1 else None)
             if loader is not None and "Safe" in (dotted(loader) or ""):
-                return
+                return False
+        return True
+
+    def check_sink(self, s: spec.SinkSpec, c: ast.Call, receiver, arg_t, kw_t):
+        if not self.sink_applies(s, c):
+            return
         candidates: List[Tuple[Optional[Taint], ast.AST]] = []
         if s.condition == "receiver":
             candidates.append((receiver, c.func))
@@ -614,22 +685,29 @@ class FunctionAnalysis:
 # ----------------------------------------------------------------------------------------------
 
 class PythonProject:
-    def __init__(self, local_sources: bool = False, engine: str = "v1"):
+    def __init__(self, local_sources: bool = False, engine: str = DEFAULT_PYTHON_ENGINE, model=None):
         # local sources (argv, stdin, input()) only matter if the threat model includes
         # the local user, e.g. setuid tools or services that shell out to CLI scripts.
         self.local_sources = local_sources
         if engine not in PYTHON_ENGINES:
             raise ValueError(f"unknown Python engine '{engine}' (choose from {', '.join(PYTHON_ENGINES)})")
         self.engine = engine
+        self.model = model or spec.default()       # sources, sinks, sanitisers: opensast/packs
         self._il_cache: Dict[int, object] = {}     # v2: id(body) -> lowered FunctionIL
         self._sink_cache: Dict[tuple, List[spec.SinkSpec]] = {}
+        self._main_runs: Dict[int, object] = {}    # v2: id(function node) -> finished analysis to reuse
+        self.cg = None                             # v2: the call graph (python_callgraph.CallGraph)
         self.modules: List[ModuleInfo] = []
         self.functions: List[FunctionInfo] = []
         self.summaries: Dict[int, Summary] = {}
         self.errors: List[Tuple[str, str]] = []    # files skipped (could not parse)
         self.crashes: List[Tuple[str, str]] = []   # analysis failures, isolated per function/module
-        self._exact = {s.name: [] for s in spec.SINKS}
-        for s in spec.SINKS:
+        self._exact = {s.name: [] for s in self.model.SINKS}
+        # classes whose methods are sinks by name (requests.Session.get): an object built from one
+        # is typed, so s = requests.Session(); s.get(url) resolves to requests.Session.get
+        self.client_classes = {s.name.rsplit(".", 1)[0] for s in self.model.SINKS
+                               if s.name.count(".") >= 2 and s.name.rsplit(".", 2)[1][:1].isupper()}
+        for s in self.model.SINKS:
             self._exact[s.name].append(s)
 
     def add_file(self, path: str, source: str):
@@ -638,7 +716,7 @@ class PythonProject:
         except (SyntaxError, ValueError) as exc:
             self.errors.append((path, f"could not parse: {exc}"))
             return
-        m = ModuleInfo(path, tree, source.splitlines(), collect_aliases(tree), module_name(path))
+        m = ModuleInfo(path, tree, source_lines(source), collect_aliases(tree), module_name(path))
         self.modules.append(m)
         self._index(m, tree.body, None)
 
@@ -648,7 +726,7 @@ class PythonProject:
                 params = function_params(node)
                 is_method = cls is not None and bool(params) and params[0] in ("self", "cls") and \
                     not any((dotted(d) or "").endswith("staticmethod") for d in node.decorator_list)
-                info = FunctionInfo(node, m, params, is_method, is_route_handler(node, m.aliases), cls)
+                info = FunctionInfo(node, m, params, is_method, is_route_handler(node, m.aliases, self.model), cls)
                 self.functions.append(info)
                 if cls is not None:
                     m.classes.setdefault(cls, {})[node.name] = info
@@ -669,10 +747,14 @@ class PythonProject:
         return FunctionAnalysis(self, module, body, env, summary_mode, is_route, cls)
 
     def find_module(self, dotted_name: str) -> Optional[ModuleInfo]:
-        for m in self.modules:
-            if m.name == dotted_name or m.name.endswith("." + dotted_name) or dotted_name.endswith("." + m.name):
-                return m
-        return None
+        cache = self.__dict__.setdefault("_module_cache", {})
+        if len(cache) and cache.get("#n") != len(self.modules):
+            cache.clear()                          # files were added since the last lookup
+        if dotted_name not in cache:
+            cache["#n"] = len(self.modules)
+            cache[dotted_name] = next((m for m in self.modules if m.name == dotted_name or
+                                       m.name.endswith("." + dotted_name) or dotted_name.endswith("." + m.name)), None)
+        return cache[dotted_name]
 
     def resolve_callee(self, m: ModuleInfo, c: ast.Call, cls: Optional[str]) -> Optional[FunctionInfo]:
         """Resolve a call to a project function using scoping and imports, never bare names."""
@@ -721,6 +803,11 @@ class PythonProject:
     # -- summaries ---------------------------------------------------------------------------
 
     def compute_summaries(self):
+        if self.engine == "v2":
+            from .python_callgraph import CallGraph
+            self.cg = CallGraph(self)
+            self.cg.compute_summaries()
+            return
         # Iterate so that helper -> helper -> sink chains are discovered (bounded depth).
         for _ in range(SUMMARY_ROUNDS):
             changed = False
@@ -795,7 +882,7 @@ class PythonProject:
             m, node = info.module, info.node
             env: Env = {}
             if info.is_method and info.cls and node.name.startswith("do_") and node.name[3:].isupper():
-                for attr in spec.HTTP_SERVER_HANDLER_ATTRS:   # http.server.BaseHTTPRequestHandler
+                for attr in self.model.HTTP_SERVER_HANDLER_ATTRS:   # http.server.BaseHTTPRequestHandler
                     label = f"HTTP request data ({attr})"
                     env[attr] = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1, f"source: {label}"),))
             if info.is_route:
@@ -806,15 +893,16 @@ class PythonProject:
                     env[p] = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1,
                                                      f"source: {label}"),))
             try:
-                collect(self.function_analysis(m, node.body, env, summary_mode=False,
-                                               is_route=info.is_route, cls=info.cls, name=node.name).run())
+                done = None if env or info.is_route else self._main_runs.get(id(node))
+                collect(done or self.function_analysis(m, node.body, env, summary_mode=False,
+                                                       is_route=info.is_route, cls=info.cls, name=node.name).run())
             except RecursionError:
                 raise
             except Exception as exc:
                 self._crash(m.path, f"taint analysis of {node.name}()", exc)
         for m in self.modules:
             try:
-                for f in PatternChecker(m).run():
+                for f in PatternChecker(m, self.model).run():
                     findings.setdefault((f.rule.id, f.file, f.line), f)
             except RecursionError:
                 raise
@@ -846,15 +934,17 @@ LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critic
 LOGGER_NAME = re.compile(r"(?:^|\.)(?:_?log(?:ger)?|LOG(?:GER)?|logging|app\.logger|current_app\.logger)$")
 
 
-def _is_request_data(name: str) -> bool:
+def _is_request_data(name: str, model=None) -> bool:
+    model = model or spec.default()
     parts = name.replace("()", "").split(".")
-    return len(parts) >= 2 and parts[-2] in spec.REQUEST_OBJECT_NAMES and parts[-1] in spec.REQUEST_ATTRS
+    return len(parts) >= 2 and parts[-2] in model.REQUEST_OBJECT_NAMES and parts[-1] in model.REQUEST_ATTRS
 WEAK_CIPHERS = {"DES", "DES3", "ARC4", "ARC2", "Blowfish", "TripleDES", "IDEA", "CAST5", "XOR", "SEED"}
 
 
 class PatternChecker(ast.NodeVisitor):
-    def __init__(self, module: ModuleInfo):
+    def __init__(self, module: ModuleInfo, model=None):
         self.m = module
+        self.model = model or spec.default()
         self.out: List[Finding] = []
         self.func_stack: List[str] = []
         self.route_stack: List[bool] = []
@@ -881,7 +971,7 @@ class PatternChecker(ast.NodeVisitor):
                          Confidence.MEDIUM)
         self._weak_random_into_session(node)
         self.func_stack.append(node.name)
-        self.route_stack.append(is_route_handler(node, self.m.aliases))
+        self.route_stack.append(is_route_handler(node, self.m.aliases, self.model))
         self.generic_visit(node)
         self.route_stack.pop()
         self.func_stack.pop()
@@ -1072,7 +1162,7 @@ class PatternChecker(ast.NodeVisitor):
         # A08: mass assignment - Model(**request.json), .create(**request.POST), .update(**request.form)
         for kw in c.keywords:
             if kw.arg is None and _is_request_data(resolve(dotted(kw.value), self.m.aliases) or
-                                                   dotted(getattr(kw.value, "func", kw.value)) or ""):
+                                                   dotted(getattr(kw.value, "func", kw.value)) or "", self.model):
                 self.add("SAST-INTEG-004", c, "All request fields are passed as keyword arguments.")
 
         # A04: saving an upload under the client's file name
@@ -1090,6 +1180,30 @@ class PatternChecker(ast.NodeVisitor):
                 self.add("SAST-AUTH-001", c, "jwt.decode() is called with signature verification disabled.")
             elif algs is not None and "none" in ast.unparse(algs).lower():
                 self.add("SAST-AUTH-001", c, "The 'none' algorithm is accepted, so unsigned tokens pass.")
+            elif algs is None and len(c.args) >= 2:
+                self.add("SAST-JWT-001", c, "jwt.decode() is called without an algorithms list.", Confidence.LOW)
+            elif algs is not None:
+                names = ast.unparse(algs)
+                if re.search(r"HS\d{3}", names) and re.search(r"(?:RS|ES|PS)\d{3}", names):
+                    self.add("SAST-JWT-001", c, "The allowed algorithms mix HMAC and public-key algorithms "
+                             "(algorithm confusion).")
+            if re.search(r"['\"]verify_(?:aud|iss)['\"]\s*:\s*False", src):
+                self.add("SAST-JWT-005", c, "jwt.decode() does not check the token's audience or issuer.", Confidence.MEDIUM)
+        if q.endswith("jwt.encode") or q.endswith("jwt.decode") or q in ("jwt.encode", "jwt.decode"):
+            key = c.args[1] if len(c.args) >= 2 else kwarg(c, "key")
+            if isinstance(key, ast.Constant) and isinstance(key.value, (str, bytes)) and key.value:
+                self.add("SAST-JWT-002", key, "The JWT key is a string literal.")
+            elif isinstance(key, ast.Call) and self.qn(key.func) in ("os.getenv", "os.environ.get") and len(key.args) >= 2 \
+                    and isinstance(key.args[1], ast.Constant) and key.args[1].value:
+                self.add("SAST-JWT-002", key, "The JWT key falls back to a literal when the variable is unset.",
+                         Confidence.MEDIUM)
+        if (q.endswith("jwt.encode") or q == "jwt.encode") and c.args and isinstance(c.args[0], ast.Dict):
+            for k, v in zip(c.args[0].keys, c.args[0].values):
+                if isinstance(k, ast.Constant) and isinstance(k.value, str) and JWT_SENSITIVE.search(k.value):
+                    self.add("SAST-JWT-003", k, f"'{k.value}' is put into the JWT payload, which anyone holding the "
+                             "token can read.", Confidence.MEDIUM)
+                if isinstance(k, ast.Constant) and k.value == "exp" and _long_timedelta(v):
+                    self.add("SAST-JWT-004", v, "The token lifetime is longer than 30 days.")
 
         # A05: cookies without Secure/HttpOnly
         if attr == "set_cookie":
@@ -1205,12 +1319,12 @@ class PatternChecker(ast.NodeVisitor):
             self.add("SAST-NOSQL-001", c, "$where runs JavaScript inside MongoDB.", Confidence.MEDIUM)
         # CWE-472: security-relevant values read from the client
         if attr in ("get", "getlist") and isinstance(c.func, ast.Attribute) and isinstance(first, ast.Constant) and \
-                _is_request_data(self.qn(c.func.value)) and SENSITIVE_PARAM.fullmatch(str(first.value)):
+                _is_request_data(self.qn(c.func.value), self.model) and SENSITIVE_PARAM.fullmatch(str(first.value)):
             self.add("SAST-DESIGN-003", c, f"'{first.value}' is taken from the request; look it up server-side.",
                      Confidence.MEDIUM)
 
     def visit_Subscript(self, node: ast.Subscript):
-        if isinstance(node.slice, ast.Constant) and _is_request_data(self.qn(node.value)) and \
+        if isinstance(node.slice, ast.Constant) and _is_request_data(self.qn(node.value), self.model) and \
                 SENSITIVE_PARAM.fullmatch(str(node.slice.value)):
             self.add("SAST-DESIGN-003", node, f"'{node.slice.value}' is taken from the request; look it up server-side.",
                      Confidence.MEDIUM)
@@ -1250,6 +1364,8 @@ class PatternChecker(ast.NodeVisitor):
 
     def visit_Dict(self, node: ast.Dict):
         for k, v in zip(node.keys, node.values):
+            if isinstance(k, ast.Constant) and isinstance(k.value, str) and JWT_SETTING.search(k.value):
+                self._check_named_value(k.value, v, v)
             if isinstance(k, ast.Constant) and isinstance(k.value, str) and SECRET_NAME.search(k.value) \
                     and self._secret_literal(v, k.value):
                 self.add("SAST-SECRET-001", v, f"Hard-coded value for '{k.value}'.", Confidence.MEDIUM)
@@ -1258,6 +1374,14 @@ class PatternChecker(ast.NodeVisitor):
     def _check_named_value(self, name: str, value: ast.expr, node: ast.AST):
         if not name:
             return
+        if JWT_SETTING.search(name):
+            if isinstance(value, ast.Constant) and value.value is False and "EXPIRES" in name.upper():
+                self.add("SAST-JWT-004", node, f"{name} = False: tokens never expire.")
+            elif _long_timedelta(value):
+                self.add("SAST-JWT-004", node, f"{name} is longer than 30 days.")
+            elif isinstance(value, ast.Constant) and isinstance(value.value, str) and "KEY" in name.upper() and \
+                    self._secret_literal(value, name):
+                self.add("SAST-JWT-002", node, f"{name} is a string literal.")
         if SECRET_NAME.search(name) and self._secret_literal(value, name):
             self.add("SAST-SECRET-001", node, f"Hard-coded value assigned to '{name}'.")
         if PASSWORD_NAME.search(name) and isinstance(value, ast.Call) and self.qn(value.func) == "getpass.getpass":

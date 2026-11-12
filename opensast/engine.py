@@ -15,9 +15,13 @@ from .analyzers import config_analyzer, deps
 from .analyzers.generic_analyzer import GenericAnalyzer
 from .analyzers.languages import BY_EXTENSION
 from .analyzers.python_analyzer import PYTHON_ENGINES, PythonProject
+from .ir.lower_java import TreeSitterMissing
 from . import rules
+from . import routes as routes_mod
+from . import checklists
 from .scope import enclosing_scope
 from .models import Confidence, Finding, Severity
+from .models import source_lines
 
 DEFAULT_EXCLUDES = [
     ".git", ".hg", ".svn", "node_modules", "bower_components", "vendor", "venv", ".venv", "env",
@@ -68,7 +72,12 @@ class ScanOptions:
     osv: bool = False             # query OSV.dev for dependency vulnerabilities (network)
     owasp: Optional[Set[str]] = None   # keep only these OWASP Top 10 codes, e.g. {"A01", "A03"}
     cwes: Optional[Set[int]] = None    # keep only findings mapped to these CWEs
-    engines: Dict[str, str] = field(default_factory=dict)   # language -> engine version, e.g. {"python": "v2"}
+    engines: Dict[str, str] = field(default_factory=dict)   # language -> engine version, e.g. {"python": "v1"}
+    models: List[str] = field(default_factory=list)         # extra model pack files or folders (--models)
+    builtin_models: bool = True                              # load opensast/packs/python (--no-builtin-models)
+    include_minified: bool = False                           # analyse minified/bundled JavaScript (--include-minified)
+    routes: bool = True                                      # route inventory and access-control checks (--no-routes)
+    checklist: Optional[Set[str]] = None                     # keep only findings for these checklist ids or families
 
 
 @dataclass
@@ -81,6 +90,10 @@ class ScanResult:
     duration: float
     suppressed: int = 0
     baselined: int = 0
+    review: Optional[object] = None        # opensast.review.ReviewSummary, when --review ran
+    ai_summary: Optional[dict] = None      # the AI helper's summary of the report, when --ai-summary ran
+    ai: Optional[object] = None            # opensast.ai.AIReport, when the AI helper ran
+    routes: Optional[object] = None        # opensast.routes.Inventory, the HTTP routes found
 
     def _count(self, keys) -> dict:
         out: Dict[str, int] = {}
@@ -101,6 +114,7 @@ class ScanResult:
             "findings": sum(by_sev.values()),
             "by_severity": by_sev,
             "by_owasp": self._count(lambda f: [rules.owasp_code(f.rule)] if f.rule.owasp else []),
+            "by_owasp_2025": self._count(lambda f: [rules.owasp_code(f.rule, 2025)] if f.rule.owasp2025 else []),
             "by_cwe": self._count(lambda f: [f.rule.cwe_id]),
             "suppressed_inline": self.suppressed,
             "suppressed_by_baseline": self.baselined,
@@ -108,11 +122,70 @@ class ScanResult:
         }
 
 
-ENGINES = {"python": PYTHON_ENGINES}    # languages with more than one engine; the first is the default
+# Java, C#, PHP: tree-sitter engines (the regex taint engine for these languages is retired;
+# its pattern rules still run beside them). Python: v2 by default, v1 kept for one release.
+JAVA_ENGINES = ("treesitter",)
+CSHARP_ENGINES = ("treesitter",)
+PHP_ENGINES = ("treesitter",)
+JAVASCRIPT_ENGINES = ("treesitter",)
+ENGINES = {"python": PYTHON_ENGINES, "java": JAVA_ENGINES, "csharp": CSHARP_ENGINES,
+           "php": PHP_ENGINES, "javascript": JAVASCRIPT_ENGINES}   # the first engine of each is the default
+# language -> the file extensions its tree-sitter engine analyses
+TREE_SITTER_LANGS = {"java": (".java",), "csharp": (".cs",), "php": (".php", ".php3", ".php4", ".php5", ".phtml",
+                                                                     ".inc"),
+                     "javascript": (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")}
+EXT_LANG = {ext: lang for lang, exts in TREE_SITTER_LANGS.items() for ext in exts}
+
+
+class _TreeSitterProjects:
+    """One project per tree-sitter language, created when the scan meets its first file.
+    Extra packs (--models) are validated up front, so a bad pack fails before the scan."""
+
+    def __init__(self, opts: "ScanOptions"):
+        self.opts = opts
+        self.projects: Dict[str, object] = {}
+        self.models: Dict[str, object] = {}
+        if opts.models or not opts.builtin_models:
+            for lang in TREE_SITTER_LANGS:
+                self.models[lang] = self._load_model(lang)
+
+    def _load_model(self, lang):
+        if lang == "php":
+            from .packs import php_model
+            return php_model.load(self.opts.models, builtin=self.opts.builtin_models)
+        if lang == "javascript":
+            from .packs import js_model
+            return js_model.load(self.opts.models, builtin=self.opts.builtin_models)
+        from .packs import java_model
+        return java_model.load(self.opts.models, builtin=self.opts.builtin_models, language=lang)
+
+    def get(self, ext: str):
+        lang = EXT_LANG.get(ext)
+        if lang is None or self.opts.secrets_only:
+            return None
+        if lang not in self.projects:
+            if lang == "java":
+                from .analyzers.java_taint import JavaProject as P
+                from .ir.lower_java import parser
+            elif lang == "csharp":
+                from .analyzers.csharp_taint import CSharpProject as P
+                from .ir.lower_csharp import parser
+            elif lang == "javascript":
+                from .analyzers.js_taint import JSProject as P
+                from .ir.lower_js import parser
+            else:
+                from .analyzers.php_taint import PHPProject as P
+                from .ir.lower_php import parser
+            parser()                                     # TreeSitterMissing: a broken install
+            self.projects[lang] = P(self.models.get(lang), local_sources=self.opts.local_sources)
+        return self.projects[lang]
+
+    def values(self):
+        return list(self.projects.values())
 
 
 def parse_engines(specs: Iterable[str]) -> Dict[str, str]:
-    """``["python=v2"]`` -> ``{"python": "v2"}``; raises ValueError on an unknown language or engine."""
+    """``["python=v1"]`` -> ``{"python": "v1"}``; raises ValueError on an unknown language or engine."""
     out: Dict[str, str] = {}
     for spec in specs:
         for part in spec.split(","):
@@ -188,6 +261,37 @@ def discover(root: str, opts: ScanOptions) -> List[str]:
     return out
 
 
+MINIFIED_NAMES = re.compile(r"(?:[.\-](?:min|bundle|chunk)|\.(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{8,})\.(?:m?js|cjs)$", re.I)
+MINIFIED_LINE = 5000
+
+
+def minified(path: str, text: str) -> bool:
+    """A minified or bundled script: named like one (app.min.js, main.3f9a1c2b.js), or a few very
+    long lines. Its findings point at a build output nobody edits, and its nesting is what
+    pushes the analysis past Python's recursion limit."""
+    if MINIFIED_NAMES.search(path):
+        return True
+    lines = text.count("\n") + 1
+    if len(text) < MINIFIED_LINE:
+        return False
+    longest = max((len(l) for l in text.split("\n")), default=0)
+    return longest > MINIFIED_LINE and len(text) / lines > 500
+
+
+def _binary(head: bytes) -> bool:
+    """A few NUL bytes can appear in a text file (a comment listing characters); a binary
+    file has many, or is mostly bytes that are not text."""
+    if not head:
+        return False
+    nul = head.count(b"\x00")
+    if nul > 4 or nul > len(head) // 100:
+        return True
+    if nul:
+        ctrl = sum(1 for b in head if b < 32 and b not in (9, 10, 11, 12, 13, 27))
+        return ctrl > len(head) // 10
+    return False
+
+
 def read_text(path: str) -> Optional[str]:
     try:
         if os.path.getsize(path) > MAX_FILE_BYTES:
@@ -201,8 +305,8 @@ def read_text(path: str) -> Optional[str]:
             return data.decode("utf-16")   # Windows tools often write UTF-16 config files
         except UnicodeDecodeError:
             return None
-    if b"\x00" in data[:8192]:
-        return None  # binary
+    if _binary(data[:8192]):
+        return None
     return data.decode("utf-8", errors="replace")
 
 
@@ -259,8 +363,16 @@ def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
     raw: List[Finding] = []
     sources: Dict[str, List[str]] = {}
 
-    project = PythonProject(local_sources=opts.local_sources, engine=opts.engines.get("python", "v1"))
+    model = None
+    if opts.models or not opts.builtin_models:
+        from . import packs
+        model = packs.load(opts.models, builtin=opts.builtin_models)   # raises ModelError on a bad pack
+    project = PythonProject(local_sources=opts.local_sources, engine=opts.engines.get("python", ENGINES["python"][0]),
+                            model=model)
+    typed = _TreeSitterProjects(opts)                  # tree-sitter engines, by file extension
     found_secrets: List[secrets.Located] = []
+    route_src: Dict[str, str] = {}
+    route_cfg: Dict[str, str] = {}
     for full in files:
         rel = os.path.relpath(full, base).replace(os.sep, "/")
         text = read_text(full)
@@ -271,7 +383,9 @@ def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
             continue
         lang = language_of(full) or "other"
         by_lang[lang] = by_lang.get(lang, 0) + 1
-        sources[rel] = text.splitlines()
+        sources[rel] = source_lines(text)
+        if opts.routes and not opts.secrets_only and routes_mod.wanted(rel, text):
+            (route_cfg if lang == "config" else route_src)[rel] = text
         try:
             if opts.secrets_only:
                 pass
@@ -279,20 +393,34 @@ def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
                 project.add_file(rel, text)
             elif lang == "config":
                 raw.extend(config_analyzer.analyze(rel, text))
+                if full.lower().endswith(".properties") and typed.get(".java") is not None:
+                    typed.get(".java").add_properties(rel, text)   # Properties.getProperty("k") is a constant
                 if deps.is_manifest(full):
                     raw.extend(deps.analyze(rel, text, opts.osv, errors))
             elif lang == "backup":
                 r = rules.get("SAST-CONF-006")
                 raw.append(Finding(r, rel, 1, 1, f"{os.path.basename(rel)} looks like a backup copy of a source or config "
                                    "file; web servers often serve it as plain text.", "", r.severity, Confidence.HIGH))
+            elif lang == "javascript" and not opts.include_minified and minified(rel, text):
+                errors.append({"file": rel, "error": "skipped: minified or bundled JavaScript "
+                               "(secrets still checked; --include-minified to analyse it)", "kind": "skipped"})
             elif lang != "other":
-                spec = BY_EXTENSION[os.path.splitext(full)[1].lower()]
-                raw.extend(GenericAnalyzer(spec, opts.local_sources).analyze(rel, text))
+                ext = os.path.splitext(full)[1].lower()
+                found = GenericAnalyzer(BY_EXTENSION[ext], opts.local_sources).analyze(rel, text)
+                ts = typed.get(ext) if not full.lower().endswith(".d.ts") else None
+                if ts is not None:
+                    # the tree-sitter engine does the taint tracking; the regex engine keeps
+                    # its pattern rules (weak crypto, java.util.Random, cookie flags, ...)
+                    ts.add_file(rel, text)
+                    found = [f for f in found if f.rule.id not in ts.replaces]
+                raw.extend(found)
             if (opts.scan_secrets or opts.secrets_only) and os.path.basename(full).lower() not in SECRET_SKIP_NAMES:
                 # Python's keyword=value secrets are found more precisely on the AST
                 found_secrets.extend(secrets.scan_text(rel, text, opts.detectors,
                                                        generic=(lang != "python" or opts.secrets_only),
                                                        bare_values=(lang in ("config", "other", "backup"))))
+        except TreeSitterMissing:   # a broken install: stop with the reinstall hint
+            raise
         except Exception as exc:  # one bad file must not abort the scan
             errors.append({"file": rel, "error": f"{lang} analysis failed: {type(exc).__name__}: {exc}",
                            "kind": "error"})
@@ -308,10 +436,35 @@ def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
     except Exception as exc:  # keep the findings of every other analyzer
         errors.append({"file": "<python>", "error": f"Python project analysis failed: {type(exc).__name__}: {exc}",
                        "kind": "error"})
+    inventory = None
+    if route_src:
+        try:
+            inventory = routes_mod.build(route_src, route_cfg,
+                                         routes_mod.app_roots(os.path.relpath(f, base).replace(os.sep, "/") for f in files))
+            raw.extend(routes_mod.check(inventory, sources))
+        except RecursionError:
+            errors.append({"file": "<routes>", "error": "recursion limit hit while listing routes", "kind": "error"})
+        except Exception as exc:
+            errors.append({"file": "<routes>", "error": f"route inventory failed: {type(exc).__name__}: {exc}",
+                           "kind": "error"})
+    route_src.clear()
+    for ts in typed.values():
+        name = ts.LANG
+        try:
+            raw.extend(ts.analyze())
+        except RecursionError:
+            errors.append({"file": f"<{name}>", "error": f"recursion limit hit during {name} analysis", "kind": "error"})
+        except Exception as exc:
+            errors.append({"file": f"<{name}>", "error": f"{name} project analysis failed: {type(exc).__name__}: {exc}",
+                           "kind": "error"})
+        errors.extend({"file": f, "error": e, "kind": "skipped"} for f, e in ts.errors)
+        errors.extend({"file": f, "error": e, "kind": "error"} for f, e in ts.crashes)
     errors.extend({"file": f, "error": e, "kind": "skipped"} for f, e in project.errors)
     errors.extend({"file": f, "error": e, "kind": "error"} for f, e in project.crashes)
 
-    return _finish(root, raw, sources, opts, len(files), by_lang, errors, start)
+    result = _finish(root, raw, sources, opts, len(files), by_lang, errors, start)
+    result.routes = inventory
+    return result
 
 
 def scan_git_history(target: str, opts: Optional[ScanOptions] = None, branch: Optional[str] = None,
@@ -390,9 +543,11 @@ def _triage(raw: List[Finding], sources: Dict[str, List[str]], opts: ScanOptions
             continue
         if f.severity < opts.min_severity or f.confidence < opts.min_confidence:
             continue
-        if opts.owasp is not None and rules.owasp_code(f.rule) not in opts.owasp:
+        if opts.owasp is not None and not rules.owasp_matches(f.rule, opts.owasp):
             continue
         if opts.cwes is not None and not set(f.rule.all_cwes) & opts.cwes:
+            continue
+        if opts.checklist is not None and not checklists.matches(f.rule.checklist, opts.checklist):
             continue
         f.suppressed = _is_suppressed(f, sources.get(f.file, []))
         if f.rule.category == "secrets":

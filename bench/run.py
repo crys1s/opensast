@@ -5,17 +5,65 @@
   python -m bench.run --write-baseline      # accept the current scores as the new baseline
   python -m bench.run --tool semgrep        # reference run with Semgrep (p/default)
   python -m bench.run --only DVWA,DSVW      # subset
+  python -m bench.run --list                # every target, default or optional (named with --only)
+  python -m bench.run --only NIST-PHP-2022-full --suite NIST-PHP-2022-full=C:/dl/php-suite.zip
+                                            # a full NIST suite you downloaded yourself
 """
 import argparse, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import score_owasp, score_labels  # noqa: E402
+import score_owasp, score_labels, score_sard, score_juliet, score_php2022  # noqa: E402
 
 CACHE = Path(os.environ.get("OPENSAST_BENCH_CACHE", HERE / ".cache"))
+SUITES = {}                                          # --suite NAME=PATH: a suite downloaded by hand
+
+def fetch_archive(t):
+    """A suite published as a zip (NIST's full SARD downloads): download once, check its SHA-256
+    when the corpus pins one, unpack. A copy you downloaded yourself can be named with
+    --suite NAME=PATH (a .zip or an unpacked folder) instead."""
+    import hashlib, urllib.request, zipfile
+    local = SUITES.get(t["name"])
+    if local and Path(local).is_dir():
+        return Path(local)
+    dest = CACHE / t["name"]
+    if (dest / ".unpacked").exists():
+        return dest
+    zpath = Path(local) if local else CACHE / (t["name"] + ".zip")
+    if not zpath.exists():
+        CACHE.mkdir(parents=True, exist_ok=True)
+        print(f"downloading {t['archive']} ({t.get('size', 'large')}) ...", flush=True)
+        tmp = zpath.with_suffix(".part")
+        with urllib.request.urlopen(t["archive"]) as r, open(tmp, "wb") as out:
+            shutil.copyfileobj(r, out, 1 << 20)
+        tmp.replace(zpath)
+    if t.get("sha256"):
+        h = hashlib.sha256()
+        with open(zpath, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != t["sha256"]:
+            sys.exit(f"{zpath}: SHA-256 {h.hexdigest()} does not match the corpus ({t['sha256']})")
+    print(f"unpacking {zpath} ...", flush=True)
+    dest.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zpath) as z:
+        root = dest.resolve()
+        for info in z.infolist():                    # no member may land outside dest (zip slip)
+            target = (dest / info.filename).resolve()
+            if root not in target.parents and target != root:
+                sys.exit(f"{zpath}: unsafe member path {info.filename}")
+        z.extractall(dest)
+        for inner in [n for n in z.namelist() if n.lower().endswith(".zip")]:
+            with zipfile.ZipFile(dest / inner) as zi:   # NIST nests one zip in another
+                zi.extractall((dest / inner).with_suffix(""))
+    (dest / ".unpacked").write_text(t["archive"])
+    return dest
+
 
 def fetch(t):
+    if t.get("archive"):
+        return fetch_archive(t)
     dest = CACHE / t["name"]
     if shutil.which("git") is None:
         if not dest.exists():
@@ -25,24 +73,86 @@ def fetch(t):
         dest.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "-q", str(dest)], check=True)
         subprocess.run(["git", "-C", str(dest), "remote", "add", "origin", t["repo"]], check=True)
+        if t.get("sparse"):                  # a large repository: fetch only the paths we scan
+            subprocess.run(["git", "-C", str(dest), "sparse-checkout", "set", "--no-cone", *t["sparse"]], check=True)
     have = subprocess.run(["git", "-C", str(dest), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     if have != t["commit"]:
-        subprocess.run(["git", "-C", str(dest), "fetch", "-q", "--depth", "1", "origin", t["commit"]], check=True)
+        fetch_cmd = ["git", "-C", str(dest), "fetch", "-q", "--depth", "1"]
+        if t.get("sparse"):
+            fetch_cmd.append("--filter=blob:none")
+        subprocess.run(fetch_cmd + ["origin", t["commit"]], check=True)
         subprocess.run(["git", "-C", str(dest), "checkout", "-q", "FETCH_HEAD"], check=True)
     return dest
 
 def scan(tool, target_dir, out, semgrep_config="p/default", extra=()):
     t0 = time.time()
+    if os.path.exists(out):
+        os.unlink(out)     # never score a report left over from an earlier run
     if tool == "opensast":
         cmd = [sys.executable, "-m", "opensast", "scan", str(target_dir), "-f", "json", "-o", str(out), "--fail-on", "NEVER", *extra]
     else:
         cmd = ["semgrep", "scan", "--config", semgrep_config, "--json", "-o", str(out), "--metrics=off", "-q", str(target_dir)]
-    subprocess.run(cmd, check=False, stdout=subprocess.DEVNULL)
+    proc = subprocess.run(cmd, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if not os.path.exists(out):
+        sys.exit(f"{tool} produced no report for {target_dir} (exit {proc.returncode}):\n{proc.stderr[-2000:]}")
     return round(time.time() - t0, 1)
 
-def score(t, src, report):
+def scan_split(tool, target_dir, out, pattern, semgrep_config="p/default", extra=()):
+    """Scan each folder matching ``pattern`` (a glob under the target) on its own and merge the
+    reports, with paths relative to the target. For suites of independent test cases too large
+    to analyse as one project (Juliet Java: one folder per CWE)."""
+    t0 = time.time()
+    merged = None
+    parts = sorted(p for p in Path(target_dir).glob(pattern) if p.is_dir())
+    for i, part in enumerate(parts, 1):
+        tmp = Path(str(out) + f".part{i}")
+        scan(tool, part, tmp, semgrep_config, extra)
+        d = json.load(open(tmp))
+        rel = part.relative_to(target_dir).as_posix()
+        key = "findings" if "findings" in d else "results"
+        for f in d.get(key, []):
+            if "file" in f:
+                f["file"] = f"{rel}/{f['file']}"
+            elif "path" in f:
+                f["path"] = f"{rel}/{f['path']}"
+        if merged is None:
+            merged = d
+        else:
+            merged[key].extend(d.get(key, []))
+        tmp.unlink()
+        print(f"  {rel}: {len(d.get(key, []))} findings ({i}/{len(parts)})", flush=True)
+    json.dump(merged or {"findings": []}, open(out, "w"))
+    return round(time.time() - t0, 1)
+
+
+def prepare(t, src):
+    """The directory to scan: the target as fetched, or a copy with files renamed (a suite that
+    ships test cases as .txt) when the target asks for it."""
+    scan_dir = src / t["scan"]
+    ren = t.get("rename_ext")
+    if not ren:
+        return scan_dir
+    out = CACHE / (t["name"] + ".prepared")
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    old, new = ren
+    for p in scan_dir.rglob("*" + old):
+        dest = out / p.relative_to(scan_dir).with_suffix(new)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(p, dest)
+    return out
+
+def score(t, src, report, scanned=None):
     if t["scorer"] == "owasp":
         return score_owasp.score(str(src / t["expected"]), str(report))
+    cats = set(t["categories"]) if t.get("categories") else None
+    if t["scorer"] == "sard":
+        return score_sard.score(str(src / t["scan"]), str(report), cats)
+    if t["scorer"] == "juliet":
+        return score_juliet.score(str(src / t["scan"]), str(report), cats, t.get("lang", "csharp"))
+    if t["scorer"] == "php2022":
+        return score_php2022.score(str(scanned or src / t["scan"]), str(report), cats)
     return score_labels.score(str(HERE / t["labels"]), str(report), str(src / t["scan"]).rstrip("/.") + "/")
 
 def gate(cur, base, tol):
@@ -72,26 +182,51 @@ def main():
     ap.add_argument("--write-baseline", action="store_true")
     ap.add_argument("--baseline", default=str(HERE / "baseline.json"))
     ap.add_argument("--opensast-args", default="", help="extra scan flags, e.g. for an experimental engine flag")
+    ap.add_argument("--no-project-packs", action="store_true",
+                    help="ignore the per-target model packs in bench/packs/ (to see what they add)")
     ap.add_argument("--tolerance", type=float, default=0.0)
     ap.add_argument("--out", default=str(HERE / "results"))
+    ap.add_argument("--suite", action="append", default=[], metavar="NAME=PATH",
+                    help="use a suite you downloaded yourself (.zip or unpacked folder) for target NAME")
+    ap.add_argument("--list", action="store_true", help="list the targets and exit")
     a = ap.parse_args()
+    for item in a.suite:
+        name, _, path = item.partition("=")
+        SUITES[name] = path
     corpus = json.load(open(HERE / "corpus.json"))["targets"]
+    if a.list:
+        for t in corpus:
+            kind = "zip " if t.get("archive") else "git "
+            print(f"{t['name']:22} {'optional' if t.get('optional') else 'default ':9} {kind} {t.get('note', '')[:90]}")
+        return 0
     if a.only:
         corpus = [t for t in corpus if t["name"] in a.only.split(",")]
+    else:
+        corpus = [t for t in corpus if not t.get("optional")]   # large suites run only when named
     outdir = Path(a.out); outdir.mkdir(parents=True, exist_ok=True)
     res = {"tool": a.tool, "targets": {}}
     for t in corpus:
         src = fetch(t)
         report = outdir / f"{t['name']}.{a.tool}.json"
-        secs = scan(a.tool, src / t["scan"], report, a.semgrep_config, a.opensast_args.split())
-        s = score(t, src, report)
+        extra = a.opensast_args.split() + t.get("args", [])
+        if t.get("models") and not a.no_project_packs:
+            extra += ["--models", str(HERE / t["models"])]   # the target's own helpers, see bench/packs/
+        scanned = prepare(t, src)
+        if t.get("split"):
+            secs = scan_split(a.tool, scanned, report, t["split"], a.semgrep_config, extra)
+        else:
+            secs = scan(a.tool, scanned, report, a.semgrep_config, extra)
+        s = score(t, src, report, scanned)
         res["targets"][t["name"]] = {"commit": t["commit"], "seconds": secs, "scores": s}
         o = s["_overall"]
         print(f"{t['name']:16} recall={o['recall']} precision={o['precision']} ({secs}s)")
     json.dump(res, open(outdir / f"latest.{a.tool}.json", "w"), indent=1)
     if a.write_baseline:
-        stable = {"tool": res["tool"], "targets": {k: {kk: vv for kk, vv in v.items() if kk != "seconds"}
-                                                   for k, v in res["targets"].items()}}
+        stable = {"tool": res["tool"], "targets": {}}
+        if os.path.exists(a.baseline):                # --only X updates X and keeps every other target
+            stable = json.load(open(a.baseline))
+        stable["targets"].update({k: {kk: vv for kk, vv in v.items() if kk != "seconds"}
+                                  for k, v in res["targets"].items()})
         json.dump(stable, open(a.baseline, "w"), indent=1)
         print("baseline written")
     if a.gate:

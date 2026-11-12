@@ -155,7 +155,9 @@ class FalsePositives(unittest.TestCase):
     def test_safe_samples_are_clean(self):
         result = scan(SAFE, ScanOptions(local_sources=True))
         self.assertEqual([], [(f.file, f.line, f.rule.id) for f in result.findings])
-        self.assertEqual(result.suppressed, 2)  # one blanket nosec, one rule-specific sast-ignore
+        # one blanket nosec; SafeDao's sast-ignore no longer suppresses anything, since the Java
+        # engine knows Integer.parseInt() returns a number
+        self.assertEqual(result.suppressed, 1)
 
     def test_local_sources_off_by_default(self):
         result = scan(os.path.join(VULN, "python", "cli_tool.py"))
@@ -174,7 +176,7 @@ class Reporting(unittest.TestCase):
             import jsonschema
         except ImportError:
             self.skipTest("jsonschema not installed")
-        with open(os.path.join(ROOT, "tests", "data", "sarif-schema-2.1.0.json")) as fh:
+        with open(os.path.join(ROOT, "tests", "data", "sarif-schema-2.1.0.json"), encoding="utf-8") as fh:
             schema = json.load(fh)
         doc = json.loads(render_sarif(scan(VULN)))
         jsonschema.Draft4Validator(schema).validate(doc)
@@ -198,7 +200,7 @@ class Reporting(unittest.TestCase):
                 # with every current finding baselined, the build passes...
                 self.assertEqual(main(["scan", target, "--baseline", base]), 0)
             # ...until a new vulnerability is introduced
-            with open(os.path.join(target, "new.py"), "w") as fh:
+            with open(os.path.join(target, "new.py"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write("from flask import request\nimport os\n\ndef f():\n    os.system(request.args['c'])\n")
             buf = io.StringIO()
             with redirect_stdout(buf), redirect_stderr(io.StringIO()):

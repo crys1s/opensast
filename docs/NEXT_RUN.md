@@ -1,0 +1,782 @@
+# OpenSAST: audit and plan for the next run
+
+Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed). This file
+is a brief for whoever does the next round of work, human or model. It says what is wrong
+today, what to build next, and how to tell when each item is done.
+
+## Status after the route-inventory run (12 November 2026, 0.11.0)
+
+Done, with tests (`tests/test_routes.py`, `tests/test_jwt.py`, `tests/test_checklist.py`; probes in
+`tests/probes/routes/` and `tests/probes/jwt/`, a vulnerable and a safe twin per framework):
+
+- **G6.1 / 2.3 (first half)**: `opensast/routes/` builds a route inventory (method, path, handler,
+  guards, explicit public markers, the handler's source) for Flask, Flask-RESTful, FastAPI, Django,
+  DRF (views, viewsets, routers), aiohttp, Express (router mounts, `use()` order, `route()` chains),
+  NestJS, Next.js (app and pages router, middleware matchers), Spring MVC (class prefixes,
+  `@PreAuthorize`, `SecurityFilterChain` with `permitAll`/`hasRole` matchers), JAX-RS, servlets,
+  ASP.NET Core (controllers, conventional MVC actions, minimal APIs, `MapGroup`, `FallbackPolicy`),
+  Laravel (nested groups, resources, controller middleware), Symfony (attributes, `access_control`),
+  Slim, Rails (`before_action`/`skip_before_action` through the controller chain) and gin/echo/chi/mux.
+  `opensast routes` prints it (text, JSON, CSV, `--unguarded`).
+  New rules on top of it: **SAST-ACL-001** missing authentication (only in an app that
+  authenticates other routes; the app is the folder of the nearest manifest), **SAST-ACL-002** a
+  path guarded for one method and not another, **SAST-ACL-003** IDOR (an id from the URL into a
+  lookup with no owner, tenant or permission check; low confidence), **SAST-ACL-004** admin route
+  with only a login check, **SAST-RATE-001** credential endpoints with no limiter or lockout.
+  On the benchmark apps: NodeGoat's `/allocations/:userId` IDOR, DVNA's admin pages open to every
+  user, DVPWA's unauthenticated grade and student POSTs and JuiceShop's basket-item update are found.
+- **G6.9 (most)**: SAST-JWT-001 algorithm not pinned or HMAC/RSA mixed, SAST-JWT-002 literal or
+  literal-default keys, SAST-JWT-003 sensitive claims (or a whole user object), SAST-JWT-004
+  lifetime over 30 days / no expiry / long clock skew, SAST-JWT-005 aud/iss checks off,
+  SAST-OAUTH-001 state or PKCE off and the implicit flow, SAST-OAUTH-002 wildcard redirect URIs;
+  for JavaScript, Python (AST, incl. Flask-JWT-Extended and SimpleJWT settings), Java, C#, PHP, Go,
+  Ruby and Spring config. ASP.NET `ValidateAudience = false` moved from AUTH-001 to JWT-005.
+- **Part 6 `checklist` field**: every rule carries WSTG test ids and API Top 10 2023 risks
+  (`opensast/checklists.py`), shown in JSON, SARIF tags, HTML and Markdown; `--checklist wstg|api2023|
+  WSTG-ATHZ-04|API1` filters scan results and `opensast rules`; `opensast checklist` prints the
+  rule-per-item table. CHECKLIST_COVERAGE.md still holds the per-test-case notes (it quotes the
+  checklists, which are not bundled with the tool).
+- **Performance**: the lexer jumps to the next comment or quote instead of stepping one character
+  at a time: same output on 3,685 files, 5x faster, which is most of the regex engine's time.
+  The route checks add about 5 s to a 60 s BenchmarkJava scan; `--no-routes` turns them off.
+
+Checklist coverage now: 61 test cases covered (was 47), 65 partly (49), 49 gaps (79), 31 runtime-only.
+P1: web 32 of 35, API 22 of 26 covered or partly covered.
+
+Default gate unchanged (every score equal to the baseline). Not done yet from G6.1: ids taken from
+the request body, tenant isolation, CSRF middleware missing on cookie-session apps (2.3 CSRF-001),
+authorisation decided on the raw path string, the OpenAPI diff, and access-control labels for the
+benchmark apps (the label sets do not list access-control flaws yet, so these rules are measured
+only by the probes). G6.9 left: jku/x5u/kid from the token header, prefix-matched redirect URIs.
+
+## Status after the 0.10 run (12 November 2026)
+
+Done, with tests (`tests/test_robustness.py`, `tests/test_owasp2025.py`, `tests/test_modern_probes.py`
+and `tests/probes/modern/`, a vulnerable and a safe twin per stack):
+
+- **1.1** deep nesting costs only the method (and one error line per file), not the language.
+- **1.2** minified/bundled JavaScript is skipped by default (`--include-minified`), still checked for secrets.
+- **1.7** stale docstrings and `--engine` help, dead code in `js_taint`, unused imports, the
+  placeholder-free f-strings, `splitlines()` in `deps.py`; C# lambdas and anonymous methods are
+  lowered in place (Java lambdas are not yet).
+- **1.8** (part) Juliet Java 1.3 and Juliet C/C++ 1.3 (git mirrors), RailsGoat and GoVWA (hand
+  labels) added; NIST's full zips (Juliet Java/C#/C, PHP 2022 all 248,592 cases) are optional
+  `archive` targets the harness downloads and unpacks; `--suite NAME=PATH`, `--list`, and
+  `--write-baseline` now merges. `docs/LOCAL_RUN.md` and `scripts/*.ps1` run them on Windows.
+- **2.1** every rule has an OWASP Top 10:2025 category (`Rule.owasp2025`), shown in all reports,
+  `--owasp 2025:A01`, `opensast owasp --year 2025`.
+- **2.2** items 1 to 7: Fetch API `Request`/`Response` (Next.js, SvelteKit, Hono), ASP.NET Core
+  minimal APIs (lambda parameters, `Results.*`, `HttpClient`, untyped EF Core raw SQL, implicit
+  usings), Laravel/Symfony (`laravel.toml`, `{property}` sources, untyped `whereRaw`), Spring
+  (`RestTemplate`, `WebClient`, SLF4J/Log4j 2, `@RestController` String returns as XSS), httpx /
+  aiohttp clients and typed client objects in Python, Express cookie flags, credentialed CORS,
+  `res.render(view, req.body)`.
+- **2.4** (part) prototype pollution: new rule SAST-PROTO-001 (CWE-1321) with lodash, deepmerge
+  and friends as sinks.
+- **2.5** (part) LLM-001: Python `[[source]] threat = "model"`; `llm.toml` makes OpenAI,
+  Anthropic, Bedrock, Google, Mistral, Ollama and LiteLLM call results sources.
+- Ruby: `constantize` is unsafe reflection (new `receiver` sink kind in the regex engine).
+- Java: local sources (`java/local.toml`: getenv, system properties, readers, `ResultSet`,
+  `Properties`), `sendError` as an XSS sink, XML escaping safe for XPath, and format-string,
+  `setCatalog`/`System.setProperty` and `Class.forName` sinks. Juliet Java went from 0.13 to 0.62
+  (injection CWEs 0.23 to 0.92).
+
+Measured this run: Juliet Java 0.62 (recall 65%, precision 96%), Juliet C/C++ 0.01, RailsGoat
+11/12, GoVWA 1/6; the default gate, the Python v1 gate and the NIST C#/PHP gate all pass.
+
+New finding for **1.6**: scanned as one project, Juliet Java (20,840 files) grew past 4 GB and
+had not finished after 40 minutes, inside `apply_summaries` (sink hits re-created with longer
+traces on every call path). Per CWE folder (`"split"` in `bench/corpus.json`) it takes 12
+minutes. Cap the hits a summary keeps per (category, sink line), share trace prefixes instead of
+copying them, and test on Juliet Java without `split`.
+
+Added after the run: **Part 6** maps the PT-Web and PT-API Essential v2.0 pentest checklists
+(206 test cases) onto the rules; 47 are covered, 49 partly, 79 are SAST-closable gaps (G6.1 to
+G6.10) and 31 are runtime-only.
+
+Still open from this brief: 1.3 (Windows CI), 1.4 (needs the owner), 1.5 (live AI run), 1.6,
+Java lambdas, the rest of 1.8, Spring mass assignment, 2.3 (route inventory and access control),
+2.4 DOM/postMessage/ReDoS/zip slip, 2.5 LLM-002..005, 2.6 to 2.9, and Parts 3 to 5. GoVWA shows
+the Go regex engine's limits (1 of 6: the SQL injection is cross-function, and a sanitiser in
+one branch of an `if` removes the taint on both).
+
+## How to use this brief
+
+- Work in priority order: Part 1 (defects) first, then Part 2 (detection for today's
+  applications), then Part 3 (engine depth). Each item is independent unless it says otherwise.
+- The rules of the house, which every change must keep:
+  1. `python -m unittest discover -s tests` passes on Python 3.9 and 3.13.
+  2. `python -m bench.run --gate` passes; no category's recall or precision may drop. If a
+     score moves on purpose, re-baseline in the same change and say why.
+  3. Snapshot changes (`tests/snapshots/`) are reviewed line by line, never blindly regenerated.
+  4. Sources, sinks and sanitisers go in TOML packs (`opensast/packs/<language>/`), not in
+     engine code. Engine code is for semantics a pack cannot express.
+  5. Every new rule gets a vulnerable line and a safe line in `samples/`, and a test.
+  6. No new required dependencies. Do not commit or push unless the owner asks.
+- Evidence in this file comes from three things run on 11 November: a lint pass, a probe of
+  seven small files written in the style of current frameworks (reproduced in Appendix A),
+  and three malformed JavaScript files. Reproduce a gap before fixing it; add the probe line
+  to the tests when it is fixed.
+
+## Where things stand
+
+- Gate: passes (re-run after all 0.9 engine changes). OWASP Benchmark Java 1.00, Python 0.72;
+  Juliet C# 1.3 0.95 with no false positives; NIST PHP 2022 sample 0.83; NIST C# 0.72;
+  NIST PHP (SARD 103) 0.49; Juice Shop 16/19, DVNA 6/6, NodeGoat 9/9.
+- 278 tests pass. 106 rules. Five languages on the IL solver (Python, Java, C#, PHP,
+  JavaScript/TypeScript); the rest on lexer + regex packs.
+- Never run on Windows by the author of these changes. Six Windows test failures the owner
+  saw before 0.8 are unexplained.
+- The AI features (`--ai-explain`, `--ai-summary`, `--review`) have only been run against a
+  scripted model and a botocore stub, never against a live Bedrock or Anthropic endpoint.
+
+---
+
+## Part 1. Defects to fix first
+
+### 1.1 One bad file can silence a whole language (high)
+
+A JavaScript file with 3,000 nested parentheses makes the scan report
+`<javascript>: recursion limit hit during javascript analysis` and drop **every** JavaScript
+taint finding in the project. `engine.scan` catches `RecursionError` around
+`ts.analyze()` for the whole project, and `JavaProject.compute_summaries`/`analyze` re-raise it.
+The same structure serves Java, C# and PHP.
+
+Fix: catch `RecursionError` per file at parse/lowering (`add_file`) and per method in
+`method_types`, `summarise` and the final analysis loop; record a `skipped` error naming the
+file and carry on. Lower expressions iteratively where the recursion is in our code
+(`JSLowerer._jexpr` on long `a + b + c ...` chains is the common case in minified bundles).
+Done when: the three files in Appendix B produce findings for the other files in the folder,
+and each bad file is listed once under errors.
+
+### 1.2 Minified and generated JavaScript (high)
+
+Related to 1.1: bundles (`*.min.js`, `dist/`, webpack output, files with lines over ~5,000
+characters) are analysed like source. They are slow, recursion-prone and produce findings
+nobody can act on. Fix: skip them by default (name patterns plus a long-line heuristic), list
+them as skipped, add `--include-minified`. Done when Juice Shop's and Parse Server's scan
+times do not rise and a bundle in a test folder is reported as skipped.
+
+### 1.3 Windows has never been verified (high)
+
+Do this on a real Windows machine or CI runner, not by reasoning:
+- add `windows-latest` (and `macos-latest`) to the test matrix in `ci.yml`;
+- run the suite; fix path handling (`os.sep` in `module_id`/`resolve_spec`, report paths,
+  `fnmatch` on backslashes in `Workspace`), CRLF in snapshot comparison and sample files
+  (`.gitattributes` with `* text=auto eol=lf` for `samples/` and `tests/snapshots/`), console
+  encoding for the text report (`→`, `·` on cp1252), and long paths in the bench cache.
+Done when the suite is green on Windows in CI.
+
+### 1.4 CI workflow is out of date (high, needs the owner)
+
+`.github/workflows/ci.yml` could not be edited from the session that made 0.8/0.9. It still
+needs: `pip install . jsonschema` in the tests job (tree-sitter is required now); removal of
+`--engine java=treesitter` steps and `baseline.*-treesitter.json` references; an optional
+job for `python -m bench.run --gate --only Juliet-CSharp,SARD-PHP-2022,SARD-CSharp,SARD-PHP`.
+Four stale baseline files should be deleted: `bench/baseline.java-treesitter.json`,
+`.csharp-treesitter.json`, `.php-treesitter.json`, `.python-v2.json`.
+
+### 1.5 The AI features are unverified against a real model (high)
+
+Run each once against Bedrock and the Anthropic API with a tiny budget and record what
+happens: `--ai-explain --ai-max-findings 2`, `--ai-summary`, `--review --review-max-findings 2`,
+`--review-hunt --review-hunt-files 1`. Things likely to need attention: the default model id
+(`us.anthropic.claude-sonnet-5-5`) may not be enabled in the account, so the error path
+matters; `temperature: 0` may be rejected by some models; tool-use replies with parallel
+tool calls; token accounting; throttling backoff under `--review-workers 4`. Add a
+`opensast ai-check` (or `--ai-check`) command that sends one small request and prints a
+plain pass/fail with the fix, so users can test their setup without a scan.
+
+### 1.6 Performance regressions to measure (medium)
+
+- `MAX_SUMMARY_ROUNDS` went from 4 to 6 and `main_runs` is now cleared when the round limit
+  is hit. OWASP Benchmark Java rose from about 67 s to about 95 s, Juliet C# from 385 s to
+  463 s. Replace the fixed-round loop with a worklist over the call graph: re-summarise a
+  method only when a callee's summary changed, in reverse topological order with SCCs
+  iterated to a fixed point. This should be faster than 4 rounds and exact.
+- No parallelism. Parsing and lowering are per-file and independent: do them in a process
+  pool (`--jobs`, default CPU count), keeping the solver single-process. Tree-sitter nodes do
+  not pickle, so lower to IL in the worker and return the IL.
+- No incremental mode. Add a cache keyed by file hash + pack hash + version for per-file IL
+  and for whole-file pattern/secret findings (`--cache DIR`), so CI on a pull request
+  re-analyses only changed files and their dependants.
+Done when Benchmark Java is back under 70 s single-process and scales with `--jobs`.
+
+### 1.7 Correctness debts found in review (medium)
+
+- `Finding.snippet` was wrong for any file containing a form feed until `source_lines` was
+  introduced this round. Audit every remaining `splitlines()` (`deps.py`, `config_analyzer`,
+  `secrets`, `GenericAnalyzer` line arithmetic) and the lexer's line counting for the same
+  class of bug; add a test file with `\f`, `\v`, `\x1c` and a lone `\r`.
+- `engine._binary` is a new heuristic (a few NUL bytes are tolerated). Add tests for UTF-16
+  without a BOM, a PNG, and a text file with one NUL.
+- Dead code: `JSFunctionAnalysis.is_json` has a branch that returns False either way;
+  `nosql_objects` has `self.summary_mode and False`. Remove or finish.
+- `JSProject.callees` does not resolve calls on `this` to class methods through
+  `receiver_type` when the class is a constructor function with prototype methods defined in
+  another file. Add a test and fix.
+- The C# frontend skips lambdas, anonymous methods and local functions entirely
+  (`lower_csharp._SKIP`, `_jexpr`), and the Java frontend skips lambdas. JavaScript lowers
+  closures in place; port that (`closure()` in `lower_js.py`) to C# and Java. This is what
+  makes ASP.NET minimal APIs invisible (see 2.2).
+- Stale text: module docstrings in `lower_java.py`, `lower_csharp.py`, `lower_php.py`,
+  `java_taint.py`, `php_taint.py` still call tree-sitter optional and mention
+  `--engine java=treesitter`; `cli.py` `--engine` help omits JavaScript; README says
+  "105 rules" (106) and "12 languages".
+- Two f-strings without placeholders (`reporters/markdown.py:23`, `languages.py:989`).
+- 19 broad `except Exception` blocks: each should either name the exceptions or record the
+  error in `result.errors`. Silent ones hide engine crashes.
+- Suppression comments are not checked: a `sast-ignore SAST-XYZ-999` with a rule id that
+  does not exist, or one that suppresses nothing, should be reported (`--report-unused-ignores`).
+
+### 1.8 Benchmark hygiene (medium)
+
+- `SARD-PHP-2022` is a 1,955-case sample from a third-party repository of NIST suite #114
+  (248,592 cases). Get the full suite from samate.nist.gov on a machine that can reach it,
+  host a pinned copy, and re-baseline. Expect the score to move.
+- Juliet C# is scored on 19 CWE folders. Add the remaining folders OpenSAST has rules for
+  (CWE-15, 129, 190/191, 209, 256/259, 313-319, 321, 329, 336, 369, 400, 476, 523, 539, 598,
+  606, 613, 643 done, 789) and report honestly which are out of scope.
+- Add Juliet Java 1.3 (SARD #109): the Java engine has only the OWASP Benchmark, which it
+  scores 1.00 on, so it no longer measures anything.
+- Hand labels (`bench/labels/`) were written by the same author as the engine. Have a second
+  reviewer check `juiceshop.json` and add the bugs the engine does not find; a label set
+  built from the tool's own hits flatters it.
+- Add one benchmark per regex-only language (Go: `govwa` or `OWASP Go-SCP` examples; Ruby:
+  RailsGoat; Kotlin/Android: `DIVA`/`InsecureShop`) before deciding which gets an engine next.
+- Add a precision benchmark on real, healthy code: scan five popular repositories per
+  language at pinned commits and track findings per 10k lines by rule. A rise there is a
+  false-positive regression that the vulnerable-app benchmarks cannot see.
+
+---
+
+## Part 2. Detection for today's applications
+
+The 2025 lists changed what "covered" means. OWASP Top 10:2025 (final January 2026) is:
+A01 Broken Access Control (now includes SSRF), A02 Security Misconfiguration, A03 Software
+Supply Chain Failures, A04 Cryptographic Failures, A05 Injection, A06 Insecure Design,
+A07 Authentication Failures, A08 Software or Data Integrity Failures, A09 Security Logging
+& Alerting Failures, A10 Mishandling of Exceptional Conditions (new). Every OpenSAST rule
+is still tagged with a 2021 category.
+
+The 2025 CWE Top 25 has eight entries with no OpenSAST rule: CWE-862 Missing Authorization
+(rank 4), CWE-863 Incorrect Authorization, CWE-306 Missing Authentication for Critical
+Function, CWE-639 Authorization Bypass Through User-Controlled Key, CWE-770 Allocation
+Without Limits, CWE-77 Command Injection (trivial: add as a related CWE on SAST-CMDI-001),
+CWE-476 NULL Pointer Dereference and CWE-122 Heap Overflow (C/C++ only).
+
+### 2.1 Re-map to OWASP Top 10:2025 (small, do first)
+
+Add `owasp2025` to `Rule`, keep the 2021 field. `--owasp` accepts `2025:A01` and bare codes
+keep meaning 2021 for one release, then flip the default. Reports show both. SSRF rules move
+to A01; dependency rules to A03 (supply chain); logging to A09; new exception-handling rules
+(2.7) to A10. Add CWE-77 to SAST-CMDI-001. Update `opensast owasp`, `coverage.py`, the SARIF
+tags and `docs/CWE_COVERAGE.md`.
+
+### 2.2 Framework coverage: the probe's misses (highest value)
+
+A 2026 codebase is more likely Next.js, FastAPI, Spring Boot, ASP.NET minimal APIs and
+Laravel than Express, Flask, servlets, Web Forms and raw PHP. The probe found:
+
+| Stack | Result on the probe | What is missing |
+|---|---|---|
+| Next.js route handlers (TS) | 0 of 6 found | everything below |
+| ASP.NET Core minimal API (C#) | 0 of 4 found | lambdas not lowered; EF Core sinks |
+| Laravel (PHP) | 2 of 5 (pattern rules only) | `Request` as a source; `DB::`, Eloquent raw sinks; `redirect()` |
+| Spring Boot (Java) | 5 of 8 | `RestTemplate`/`WebClient` SSRF, Log4j/SLF4J log injection, returned HTML |
+| FastAPI (Python) | 12 of 14 | `httpx.AsyncClient().get` SSRF, missing auth on a route |
+| Express extras (JS) | 6 of 10 | prototype pollution, cookie flags, `res.render(view, req.body)`, CORS reflection with credentials |
+| Go net/http (regex) | 6 of 6 | nothing on this probe |
+
+Packs and small engine changes, in order:
+
+1. **Web-standard `Request`/`Response` (JS/TS)**: one pack serves Next.js route handlers,
+   Remix, SvelteKit, Hono, Cloudflare Workers, Deno and Bun.
+   - Sources: `Request.json()/text()/formData()/url/headers`, `NextRequest.nextUrl`,
+     `URL.searchParams.get/getAll`, `URLSearchParams.get`, `Headers.get`, `FormData.get`,
+     `cookies().get` and `headers()` from `next/headers`, `params`/`searchParams` props of
+     pages and route handlers (the second argument `{ params }`).
+   - A TypeScript annotation `Request` with no import must mean the global Fetch `Request`,
+     not `express.Request`; `req`/`request` by name should stay Express only when the file
+     imports express or the handler has `(req, res)` shape.
+   - Sinks: `new Response(html, {headers: {'content-type': 'text/html'}})`,
+     `NextResponse.redirect`, `redirect()` from `next/navigation`, `Response.redirect`.
+   - Server Actions (`'use server'`): every exported async function's parameters are
+     untrusted, and an action without an auth check is a 2.3 finding.
+2. **ORMs and query builders**: Prisma (`$queryRawUnsafe`, `$executeRawUnsafe`; and
+   `Prisma.raw`; tagged `$queryRaw\`` is safe), Drizzle (`sql.raw`), TypeORM
+   (`query`, `createQueryBuilder().where(string)`), Knex raw, Sequelize `literal`;
+   SQLAlchemy `text()` with f-strings (done), Django `raw/extra/RawSQL`; EF Core
+   `FromSqlRaw`, `ExecuteSqlRaw` (and `FromSqlInterpolated`/`FromSql` are safe), Dapper
+   `Query/Execute` with concatenation; Spring `JdbcTemplate` (done), JPA
+   `createQuery/createNativeQuery`, MyBatis `${}`; Laravel `DB::select/statement/raw`,
+   `whereRaw/selectRaw/orderByRaw/havingRaw`; Go `database/sql`, GORM `Raw/Exec/Where(string)`.
+3. **ASP.NET Core minimal APIs and controllers**: lower C# lambdas in place (1.7), treat
+   `MapGet/MapPost/...` lambda parameters as request-bound, add `Results.Redirect`,
+   `Results.Content/Text` with HTML, `HttpClient.GetAsync(url)` SSRF,
+   `Process.Start(file, args)` argument injection, `File.ReadAllText`/`PhysicalFile`.
+4. **Laravel and Symfony**: type `Illuminate\Http\Request` (and `request()` helper) with
+   sources `input/query/post/get/all/only/cookie/header/file/route` and magic properties
+   (`$request->name`); `redirect()`, `Redirect::to`, `response()->make`, Blade `{!! !!}`;
+   Symfony `Request->query/request/cookies/headers->get`.
+5. **Spring**: `RestTemplate.getForObject/exchange/postForEntity`, `WebClient...uri(x)`,
+   `HttpClient`, `URL.openConnection` as SSRF; SLF4J/Log4j2/JUL loggers as log sinks;
+   a `String` returned from a `@RestController`/`@ResponseBody` method built from request
+   data as reflected XSS (medium confidence unless `produces` is JSON); `@ModelAttribute`
+   and entity-typed `@RequestBody` saved straight to a repository as mass assignment.
+6. **Python**: `httpx` (sync and async clients, module functions), `aiohttp.ClientSession`,
+   `urllib3`; FastAPI/Starlette `Request.query_params/path_params/headers/cookies/json()/
+   form()`; Pydantic models as taint carriers (a field of a request model is tainted);
+   Django REST Framework `request.data/query_params`; Flask is done.
+7. **Express extras**: `res.cookie` flags, `res.render(view, req.body)` (template option
+   injection, CWE-1336), `cors({origin: true, credentials: true})` and origin reflection,
+   `helmet` absent (low confidence, project-level), `express-session` weak/hard-coded secret
+   and missing `cookie.secure`, `express.static` on a user-supplied root.
+
+Done when the Appendix A probe finds every commented line and a safe twin of each file
+finds none; then add Next.js, FastAPI, Spring Boot and Laravel apps to the benchmark set
+(candidates: `vulnerable-nextjs` style apps, `DVGA` for GraphQL, `VAmPI` (FastAPI/Flask),
+`crAPI` (multi-language APIs), `spring-petclinic` forks with seeded bugs, `OWASP WebGoat`).
+
+### 2.3 Broken access control: the top category has no data-flow rule (large)
+
+CWE-862/863/306/639 are ranks 4, 17, 21 and 24 in the 2025 Top 25 and A01 in OWASP 2025.
+OpenSAST has only pattern rules here. Proposed checks, all route-aware:
+
+- **Route inventory.** Build, per project, the list of HTTP entry points with method, path,
+  handler and the middleware/decorators/attributes/filters that apply: Express/Koa/Fastify
+  routers (including `app.use` order and router mounting), Next.js `app/**/route.ts` and
+  `middleware.ts` matchers, FastAPI/Flask/Django routes with `Depends`, decorators and
+  `permission_classes`, Spring `@RequestMapping` family with `@PreAuthorize`/`SecurityFilterChain`
+  matchers, ASP.NET `[Authorize]`/`RequireAuthorization()`/`[AllowAnonymous]`, Laravel route
+  groups and middleware. Expose it as `opensast routes` (useful on its own and for 2.9).
+- **SAST-AUTHZ-001 missing authentication/authorisation (CWE-306/862).** A state-changing
+  or sensitive-looking route (`POST/PUT/PATCH/DELETE`, or a path/handler name matching
+  admin, delete, export, user, account, payment, config) with no auth guard, in a project
+  where other routes have one. Confidence medium; the "other routes are guarded" condition
+  is what keeps noise down.
+- **SAST-AUTHZ-002 IDOR (CWE-639).** An identifier from the request (path/query/body id)
+  reaches a data-access call (`findById`, `get(pk=)`, `WHERE id =`, `findUnique({where:{id}})`)
+  and the same query or the handler does not also constrain by the authenticated principal
+  (`req.user.id`, `request.user`, `Principal`, `User.Identity`, `auth()->id()`), and the
+  result is returned or mutated. This is a taint query with a second, required "owner" fact.
+- **SAST-AUTHZ-003 mass assignment (CWE-915).** The whole request body bound to a
+  model/ORM create or update (`Model.create(req.body)`, `Object.assign(user, req.body)`,
+  `User(**request.json)`, `repo.save(entityFromBody)`, `$request->all()` into
+  `create/update/fill` with no `$fillable`), generalising today's SAST-INTEG-004.
+- **SAST-CSRF-001 (CWE-352, rank 3).** Cookie-session apps with state-changing routes and
+  no CSRF middleware/token (`csurf`, Django middleware removed or `@csrf_exempt`,
+  Spring `csrf().disable()`, ASP.NET missing `[ValidateAntiForgeryToken]`, Laravel `except`
+  list), and `SameSite=None` cookies. Skip pure bearer-token APIs.
+- **SAST-JWT-00x.** `algorithms` containing `none` (done for JS), `verify=False`/
+  `verify_signature: False` (done for PyJWT), missing `algorithms` allow-list (algorithm
+  confusion), secret from a short literal, `jwt.decode` used where `verify` is needed, no
+  expiry check; the same for jose, jjwt, System.IdentityModel, firebase/php-jwt.
+
+### 2.4 Client-side and JavaScript-specific classes (medium)
+
+- **Prototype pollution (CWE-1321).** Sources: request JSON. Sinks: recursive merge
+  (`_.merge`, `_.defaultsDeep`, `_.set`, `deepmerge`, `$.extend(true, ...)`,
+  `Object.assign` in a hand-written recursive copy), and `obj[a][b] = v` with both keys
+  tainted. Sanitisers: key checks for `__proto__`/`constructor`/`prototype`,
+  `Object.create(null)`, `Map`.
+- **DOM XSS completeness.** `postMessage` handlers without an `origin` check feeding a DOM
+  sink; `href`/`src` from URL data (`javascript:`) in React/Vue/Svelte/Angular templates;
+  `v-html`, `{@html}`, `[innerHTML]`, `dangerouslySetInnerHTML` in `.vue`/`.svelte`/Angular
+  templates (needs template parsing: tree-sitter grammars exist for Vue and Svelte);
+  `document.location` assignment; `eval`-like sinks `setTimeout(string)`, `new Function`.
+- **Open redirect and SSRF hardening.** Treat `startsWith('/')` as insufficient (`//evil`),
+  flag allow-lists checked with `includes`/`indexOf` (Juice Shop's bug), and recognise the
+  real fixes (`new URL(x).origin === allowed`, host allow-list after parsing). For SSRF add
+  cloud metadata awareness (169.254.169.254) to the message and recognise
+  `ssrf-req-filter`-style guards.
+- **ReDoS (CWE-1333).** Today only nested quantifiers by regex. Add a small static
+  checker for exponential and polynomial ambiguity in literal patterns (the
+  `safe-regex`/`recheck` approach) and keep the taint rule for patterns built from input.
+- **Path traversal on upload and archive extraction (CWE-22/434).** Zip slip and tar slip
+  in every language (`extractall`, `ZipInputStream.getNextEntry` name joined to a path,
+  `unzipper`, `adm-zip`, `System.IO.Compression`), original file names from multipart
+  uploads used in paths, missing type/size checks on upload handlers.
+
+### 2.5 LLM and agent applications (new area, medium-large)
+
+Applications that call models are now ordinary application code. The OWASP Top 10 for LLM
+Applications 2025 lists Prompt Injection (LLM01), Sensitive Information Disclosure, Supply
+Chain, Data and Model Poisoning, Improper Output Handling (LLM05), Excessive Agency
+(LLM06), System Prompt Leakage, Vector and Embedding Weaknesses, Misinformation and
+Unbounded Consumption. Four of these are statically checkable:
+
+- **SAST-LLM-001 Improper output handling (LLM05; CWE-94/78/89/79 by sink).** Make model
+  output a **source** in the packs: OpenAI/Azure OpenAI (`chat.completions.create(...)
+  .choices[].message.content`, Responses API `output_text`), Anthropic
+  (`messages.create(...).content[].text`), Bedrock (`converse`/`invoke_model` bodies),
+  Google GenAI, Cohere, Mistral, Ollama, LangChain (`invoke`, `predict`, `run`,
+  `AIMessage.content`), LlamaIndex, Vercel AI SDK (`generateText().text`, `streamText`),
+  Semantic Kernel, Spring AI. Sinks are the existing ones: `eval/exec`, shells, SQL,
+  HTML responses, file paths, deserialisers, HTTP clients. Label `LLM output`, so the
+  message says "model output flows into eval()". Today the probe's three such lines are
+  reported, but as request data and only because the prompt was tainted.
+- **SAST-LLM-002 Prompt injection surface (LLM01; CWE-1427).** Request data, fetched web
+  content, file contents or database rows concatenated into a `system` message or into
+  the instruction part of a prompt template, as opposed to passed as a separate user
+  message. Low severity, informational on its own; raised to high when the same model call
+  has tools (`tools=`, `functions=`, agent executors) whose implementations reach sensitive
+  sinks, because that is the exploitable combination.
+- **SAST-LLM-003 Excessive agency (LLM06).** Tool/function definitions exposed to a model
+  whose implementation reaches a shell, arbitrary SQL, file write/delete, HTTP to arbitrary
+  hosts, or code execution without an argument allow-list or a human confirmation step.
+  Recognise `@tool` (LangChain, CrewAI, Agents SDKs), MCP server `tool` handlers,
+  OpenAI/Anthropic tool schemas wired to functions, `PythonREPLTool`, `ShellTool`,
+  `allow_dangerous_code=True`, `allow_dangerous_deserialization=True`.
+- **SAST-LLM-004 Secrets and system prompts.** API keys for model providers in code (the
+  secret detectors cover most; add any missing 2025-2026 key formats), credentials or
+  internal URLs inside system prompt literals, and system prompts returned to the client.
+- **SAST-LLM-005 Unbounded consumption (LLM10; CWE-770).** Model calls in request handlers
+  with no `max_tokens`, no timeout, user-controlled `n`/`max_tokens`/model name, or inside
+  an unbounded loop driven by model output (agent loops with no step cap).
+- Unsafe model loading belongs here too: `pickle`-based `torch.load` without
+  `weights_only=True`, `joblib.load`, `numpy.load(allow_pickle=True)`, Keras `Lambda`
+  layers, `trust_remote_code=True` (CWE-502).
+
+### 2.6 Supply chain (A03:2025) (medium)
+
+Today: pinned dependencies against a built-in advisory list, OSV.dev opt-in. Add:
+- lockfile-first resolution for every ecosystem and transitive dependencies (OSV batch API,
+  cached; an offline database option `--osv-db DIR`);
+- reachability: mark an advisory "imported" or "called" using the import graph the engines
+  already build, and rank reachable ones first;
+- hygiene rules: unpinned versions and `latest` tags, missing lockfile, `curl | sh` in
+  Dockerfiles/CI, GitHub Actions pinned by tag instead of SHA (and known-compromised actions),
+  `pull_request_target` with checkout of the PR head, `npm install` scripts enabled for
+  untrusted packages, dependency confusion (private-looking names without a scope or
+  registry mapping), typosquat distance to popular packages, `postinstall` scripts in the
+  project's own `package.json`;
+- SBOM output (`-f cyclonedx`), which also gives the report a dependency inventory.
+
+### 2.7 Mishandling of exceptional conditions (A10:2025, new) (small-medium)
+
+No rules today for CWE-248/390/703/754/755. Cheap, mostly AST-pattern checks on the five
+parsed languages:
+- empty `catch`/`except: pass` around security-relevant calls (auth checks, signature
+  verification, permission lookups): the dangerous form is **fail-open**, where the handler
+  falls through to the success path;
+- authentication/authorisation functions that return a truthy default or `None` on error;
+- `catch (Exception)` that swallows and continues in a request handler;
+- unhandled promise rejections in Express 4 async handlers, missing `await` on a promise
+  whose result gates access;
+- resource cleanup without `finally`/`with`/`using` for locks and transactions;
+- error details sent to clients (exists as SAST-DESIGN-002; move under A10).
+Report fail-open at high severity and the rest at low, or this category becomes noise.
+
+### 2.8 Secrets, crypto and configuration refresh (small)
+
+- Detectors: check coverage for current key formats (model-provider keys, new GitHub
+  fine-grained tokens, cloud workload identity files, Supabase/Vercel/Clerk/Stripe
+  restricted keys, PyPI/npm granular tokens, Hugging Face, Slack app-level). Add entropy +
+  context scoring for `.env.example` vs `.env`.
+- Crypto: AES-GCM nonce reuse or static IV, PBKDF2 iteration counts below current guidance,
+  bcrypt cost < 10, RSA < 2048 / PKCS#1 v1.5 encryption, ECB (done), hard-coded keys and
+  salts reaching `Cipher/createCipheriv/AES.new` by data flow (not only by name),
+  `Math.random`/`random.random` for tokens by data flow (the Java `weakrand` mechanism
+  exists: extend it to JS, Python, C#, PHP), TLS verification disabled in every client.
+- IaC: Terraform and CloudFormation basics (public S3/storage, `0.0.0.0/0` on admin ports,
+  unencrypted volumes, IAM `*:*`, hard-coded secrets), Helm values, Kubernetes
+  `securityContext` gaps. The config analyser has Dockerfile/K8s/CI only.
+
+### 2.9 GraphQL and API-specific checks (small-medium)
+
+Resolvers as entry points (Apollo, graphql-js, Strawberry, Graphene, gqlgen, Hot Chocolate):
+arguments are sources; missing depth/complexity limits and introspection enabled in
+production as config findings; resolver-level authz feeds 2.3. gRPC handlers and message
+fields as sources. WebSocket/Socket.IO `on(event, data)` payloads as sources.
+
+---
+
+## Part 3. Engine depth
+
+Ordered by expected gain per unit of work.
+
+1. **Closures passed to project functions, and higher-order flow.** JavaScript lowers a
+   closure where it is written and binds its parameters by heuristics. A closure passed to a
+   project function (`withAuth(handler)`, `router.use(wrap(fn))`, promise chains through
+   helpers) is not run with the values that function passes. Add function values to the IL
+   (a `FuncRef` operand), summaries that say "calls parameter i with parameter j", and
+   resolution of `Call(func=...)`. Same mechanism gives Java lambdas/streams, C# LINQ and
+   delegates, Python callbacks and decorators, PHP closures.
+2. **Fields across methods and files.** Juliet variants 68 (static field shared between
+   classes) and 75 (serialise, pass, deserialise) are the remaining misses. Add a global
+   field store: taint written to a static or instance field in one method is readable in
+   another (flow-insensitive across methods, with the class or object allocation site as the
+   key). Round-trip pairs (`Serialize`/`Deserialize`, `JSON.stringify`/`parse`,
+   `pickle.dumps`/`loads`) as identity propagators.
+3. **PHP `include`/`require` flow and unusual calls.** DVWA recall is 31% because the sink
+   is in an included file. Treat an include with a resolvable constant path as inlining that
+   file's top-level code; support `call_user_func(_array)`, by-reference parameters as
+   outputs of project functions, variable functions with constant names, `extract()`,
+   `compact()`, `list()`.
+4. **HTML output contexts everywhere.** PHP got a first version this round (URL attribute
+   and script contexts where HTML escaping is not enough). Generalise: track the HTML context
+   at each output (text, attribute quoted/unquoted, URL attribute, script string, script
+   code, style, comment) and the encoder applied, then report mismatches. Apply to template
+   files too: Jinja2/Django (`|safe`, `autoescape off`), ERB (`raw`, `html_safe`), Razor
+   (`Html.Raw`), Blade (`{!! !!}`), EJS (`<%-`), Handlebars triple-stash, Thymeleaf
+   `th:utext`, JSP scriptlets/EL without `c:out`. This is the weakest area on both NIST PHP
+   suites and is where real XSS lives.
+5. **Typing for JavaScript without annotations.** Types come from requires, `new`,
+   annotations and parameter names. Add: return types of project functions inferred from
+   their `return` statements; object-literal shapes (`{db: mysql.createPool()}` then
+   `ctx.db.query`); class fields assigned in constructors; JSDoc `@type`/`@param`; module
+   re-export chains and `tsconfig` path aliases (`@/lib/db`); `.d.ts` files for imported
+   libraries when present in `node_modules/@types` (optional, off by default).
+6. **Sanitiser precision.** Validation by schema libraries as sanitisers with field-level
+   effect: Zod, Joi, Yup, class-validator, Pydantic field types (`int`, `EmailStr`,
+   `constr(pattern=)`), Jakarta Bean Validation (`@Pattern`, `@Min`), FluentValidation,
+   Laravel validation rules. A value that passed `z.string().uuid()` is not an injection
+   source; one that passed `z.string()` still is.
+7. **New parsed languages.** Go first (most-used regex-only language for web services;
+   tree-sitter-go exists; explicit types make the Java engine a good base), then Ruby
+   (Rails), then Kotlin (shares Java packs). Each needs a benchmark first (1.8).
+8. **Second-order flows.** Stored XSS/SQLi: taint written to a database column and read
+   back elsewhere. Model per ORM entity/table and field: a field ever assigned request data
+   is a `stored` source at medium confidence when read and sent to a sink.
+9. **Solver hygiene.** Per-finding path feasibility is ad hoc (guards per language).
+   Centralise guard facts in the IL solver with a small predicate language packs can use
+   (`[[guard]] method = "startsWith", arg = ..., safe_for = [...]`), so new checks stop
+   needing engine code.
+
+## Part 4. The AI layer
+
+- Verify live (1.5) before anything else.
+- **Evaluate it.** Nothing measures whether review verdicts are right. Build an eval from
+  the benchmarks: for every finding on OWASP Benchmark, Juliet and the NIST PHP sets the
+  ground truth is known, so run `--review` on a stratified sample (true and false positives,
+  each CWE) and report verdict accuracy, false-positive-removal rate at zero true-positive
+  loss, cost per finding, and agreement between two runs. Gate prompt changes on it. Do the
+  same for `--review-hunt` on the labelled apps (how many of the three Juice Shop misses does
+  it find; how many invented findings).
+- **Use the route inventory and call graph as tools.** Give the agent `callers_of`,
+  `definition_of`, `routes`, `finding_trace` and `taint_path(from, to)` tools backed by the
+  engines, instead of only `read_file`/`search`. It will need fewer turns and can check
+  reachability, which is most of triage.
+- **Pack generation.** The highest-leverage use: `opensast packs suggest` asks the model to
+  read a project's imports and unknown call targets and propose `[[source]]`/`[[sink]]`/
+  `[[sanitizer]]` entries as a TOML file for a human to review. Validate with the pack
+  loader, test against the project (new findings shown as a diff), never auto-apply.
+- **Fix suggestions as patches.** `--ai-fix` returns a unified diff per finding, applied
+  only with `--apply` to a clean git tree, re-scanned to confirm the finding is gone and
+  nothing new appeared. Emit SARIF `fixes`.
+- **Prompt-injection hardening.** Test the reviewer against repositories seeded with
+  instructions in comments, strings, file names and README files; the suite should show the
+  verdict does not flip. Keep `--review-gate` limited to high-confidence verdicts, and add a
+  cap (for example no more than 30% of failing findings may be gated out in one run without
+  `--review-gate-unlimited`).
+- Provider notes: confirm current model ids per provider at implementation time, make the
+  default configurable in `.opensast.toml`, support Bedrock application inference profiles
+  and cross-account roles, add prompt caching for the system prompt and tool definitions,
+  and a `--ai-max-cost` in dollars alongside tokens.
+
+## Part 5. Product and reporting
+
+- HTML report: group by rule as well as by file, show review verdict filters, a diff view
+  against a baseline ("new since last scan"), and print styles. Add `-f junit` and
+  `-f gitlab` (GitLab SAST JSON), `-f github` (workflow annotations), `-f csv`.
+- `opensast diff old.json new.json`; `opensast explain RULE-ID` with a vulnerable and a
+  fixed example per language; `opensast init` writing a starter `.opensast.toml` and CI file.
+- Pre-commit hook and `--changed-only` (files changed against a git ref, plus dependants).
+- Severity policy: let `.opensast.toml` override severity per rule and per path, and set
+  `fail-on` per path (stricter for `src/`, looser for `tests/`).
+- Editor integration: a minimal LSP server (diagnostics from the JSON report on save).
+- Docs: `docs/RULES.md` generated from the catalogue with examples; a threat-model page that
+  says what `--local-sources` changes; a "writing a pack for your framework" tutorial.
+- Packaging: publish to PyPI (the README still installs from a checkout), signed releases,
+  a pinned Docker image, and a GitHub Action wrapper.
+
+## Part 6. Pentest checklist coverage (PT-Web and PT-API Essential v2.0)
+
+The two pentest checklists (PT-Web-Essential v2.0, 111 WSTG test cases; PT-API-Essential v2.0,
+95 OWASP API Top 10 2023 test cases) were mapped case by case onto OpenSAST's rules in
+[CHECKLIST_COVERAGE.md](CHECKLIST_COVERAGE.md). Result:
+
+| Checklist | Covered | Partial | Gap a SAST tool can close | Runtime only |
+|---|---:|---:|---:|---:|
+| PT-Web (111) | 28 → 34 | 28 → 34 | 37 → 25 | 18 |
+| PT-API (95) | 19 → 27 | 21 → 31 | 42 → 24 | 13 |
+
+(First numbers at the 0.10 mapping; second after the route inventory and JWT/OAuth rules.)
+
+Runtime-only rows (TLS server configuration, request smuggling, MFA bypass, business-flow abuse,
+non-production exposure) stay with DAST and manual testing; the report should say so rather than
+imply coverage. The rest become the work items below. The `Plan` column of CHECKLIST_COVERAGE.md
+points each test case at one of them; when an item lands, flip its rows to Covered and add a
+vulnerable/safe probe pair under `tests/probes/` per framework, as for Appendix A.
+
+Done: a `checklist` field on rules (WSTG and API Top 10 2023 ids, e.g. `WSTG-ATHZ-04`,
+`API1:2023`), shown in SARIF tags and the reports, `--checklist wstg|api2023` to filter and
+`opensast checklist` to print the rule-per-item table from the rule catalogue.
+
+**G6.1 Route inventory and access control** (P1; extends 2.3). Web 4, 18, 23, 24, 36, 38-40,
+42, 43, 92, 93, 107; API 1-7, 23, 31, 33, 37, 43-46, 48, 49, 71, 74, 75. Build the route
+inventory first (method, path, handler, the guards that apply), then: SAST-AUTHZ-001 missing
+authentication / authorisation on state-changing or sensitive routes; SAST-AUTHZ-002 IDOR and
+**tenant isolation** (a query keyed by a request id with no owner or tenant constraint from the
+principal); SAST-AUTHZ-003 mass assignment and property-level write (privileged fields such as
+role, isAdmin, verified, balance, tenantId, owner assignable from the body; Spring `@RequestBody`
+entities, Django `ModelForm`/DRF `fields = "__all__"`, ASP.NET binding without `[Bind]`);
+SAST-AUTHZ-004 inconsistent guards (GET guarded, POST/PUT/DELETE of the same path not);
+SAST-AUTHZ-005 authorisation on the raw path string (`req.url.startsWith("/admin")`, Spring
+`antMatchers` with a trailing-slash or suffix mismatch); SAST-RATE-001 login, password-reset,
+OTP and token routes with no rate limiter or lockout (express-rate-limit, Flask-Limiter,
+`AddRateLimiter`, bucket4j, Laravel `throttle`); CSRF-001 as in 2.3. `opensast routes -f json`
+doubles as the API inventory (API 74, 75) and can be diffed against an OpenAPI file to list
+undocumented and old-version endpoints.
+
+**G6.2 Security headers and platform configuration** (P2-P4). Web 7-13, 15, 26, 84; API 47, 63-65,
+68, 73. Mostly config-file and framework-call checks, one rule family SAST-HDR-*:
+HTTPS redirect and HSTS off or short (`SECURE_SSL_REDIRECT`, `SECURE_HSTS_SECONDS`,
+`UseHttpsRedirection`/`UseHsts` missing in `Program.cs`, `requiresChannel`, helmet `hsts:
+false`); CSP disabled or with `unsafe-inline`, `unsafe-eval`, `*` or `data:` in script-src;
+clickjacking protection off (`frameOptions().disable()`, `@xframe_options_exempt`,
+`XFrameOptionsMiddleware` removed, helmet `frameguard: false`); `noSniff`/Referrer-Policy off;
+CORS per framework (Spring `@CrossOrigin(origins = "*")` with `allowCredentials`, ASP.NET
+`AllowAnyOrigin` + `AllowCredentials`, Flask-CORS `supports_credentials` with `*`, trusting the
+`null` origin, broad `exposedHeaders`); TRACE enabled and method-override middleware; management
+endpoints (`management.endpoints.web.exposure.include=*` is done; add `heapdump`/`env`/`jolokia`,
+`management.security.enabled=false`, mod_status, Django debug toolbar, GraphQL playground or
+GraphiQL in production); Swagger/OpenAPI served unconditionally (`UseSwagger()` outside
+`IsDevelopment()`, `springdoc.swagger-ui.enabled`, FastAPI `docs_url` left on); password inputs
+without `autocomplete="off|new-password"` and authenticated responses without `Cache-Control:
+no-store` (low). Precision matters here: report "header disabled" at medium, "header never set"
+only at low and only when the app sets no headers anywhere.
+
+**G6.3 Authentication and session hygiene** (P1-P3). Web 14, 19, 22, 25, 29, 31, 35, 44, 47-49;
+API 8, 10, 67. Default and demo accounts in seed files, fixtures, `tomcat-users.xml` and config
+(admin/admin, test/test pairs, not just "a password literal"); user enumeration (login or reset
+handlers returning different messages or status codes for "no such user" and "wrong password");
+remember-me cookies built from the password; reset links built from the `Host` header
+(`request.get_host()`, `req.headers.host`, `Request.Host` flowing into a mail body: CWE-640);
+passwords or credentials flowing into a mail body (CWE-319); logout handlers that clear the
+cookie but never call `session.invalidate()`/`destroy()`/`SignOutAsync` or revoke the refresh
+token; session and token lifetimes set very long (`SESSION_COOKIE_AGE`, `cookie.maxAge`,
+`expiresIn`, `server.servlet.session.timeout`); sensitive values in persistent cookies; cookies
+with `SameSite=None` or a broad `Domain=`.
+
+**G6.4 Injection additions** (P1-P4). Web 54, 58, 66, 67; API 56, 57, 70, 76, 78, 79, 88, 90.
+XML injection (XML documents built by concatenating request data, CWE-91); CRLF into mail
+headers per mail API (`MimeMessage.setSubject`, `MailMessage.Headers`, PHP `mail()` additional
+headers, CWE-93); CSV/formula injection (request data into `csv.writer`, OpenCSV, CsvHelper,
+PhpSpreadsheet, exceljs, `fputcsv` without neutralising leading `= + - @`, CWE-1236); Express
+parameter type confusion (`req.query.x` used as a string where `?x=a&x=b` gives an array,
+CWE-843); JSON built by string concatenation (CWE-116); SSRF hardening (allow-lists checked
+with `startsWith`/`includes` before parsing, user URLs fetched with redirects followed, and a
+cloud-metadata hint in SSRF messages); JSON endpoints that also accept XML (Jackson XML module,
+`express-xml-bodyparser`, `XmlSerializerInputFormatters`) feeding XXE; **upstream API data as a
+source**: a pack threat `"upstream"` (like `"model"` for LLM output) for HTTP-client responses,
+so data from integrated services reaching sinks is reported (API10:2023); webhook routes
+(`/webhook`, `/callback`, Stripe/GitHub/Slack handlers) that never verify a signature
+(`stripe.webhooks.constructEvent`, `hmac.compare_digest`, `X-Hub-Signature-256`).
+
+**G6.5 Real-time and GraphQL** (P2-P3). Web 87, 94, 109, 110; API 42, 94. WebSocket and
+Socket.IO servers without an origin check or authentication (`ws` without `verifyClient`,
+Socket.IO `cors: {origin: "*"}`, Spring `setAllowedOrigins("*")`, SignalR without
+`[Authorize]`); `ws://` endpoints in client code (NET-001); GraphQL (plan 2.9): introspection
+on in production, no depth/complexity/cost limit, batching and aliasing unbounded, resolver
+arguments as taint sources (Apollo, graphql-js, Strawberry, Graphene, gqlgen, Hot Chocolate,
+graphql-java).
+
+**G6.6 Data exposure and resource limits** (P2-P3). Web 79, 90, 91; API 32, 38, 40, 41.
+SAST-EXPO-001 excessive data exposure: an ORM entity or user object returned whole
+(`res.json(user)`, `return Ok(user)`, `jsonify(user.__dict__)`, a Spring `@Entity` as the
+response body) when it has password, hash, token or internal fields, and serializers with
+`fields = "__all__"` (API3:2023); unmasked PII fields in responses (low); SAST-DOS-003 pagination
+without a cap (`limit`/`pageSize`/`offset` from the request into `.limit()`, `LIMIT`, `Take()`
+with no `Math.min`/clamp, CWE-770: a taint rule with a numeric source and a "clamp" sanitiser);
+upload and body-size limits missing or disabled (`multer()` without `limits`, Flask
+`MAX_CONTENT_LENGTH` unset, `[DisableRequestSizeLimit]`, `client_max_body_size 0`) and
+decompression without a size cap (zip bombs); uploads served back with the client's
+`Content-Type` or from the application's own origin; LLM calls without `max_tokens` (2.5
+LLM-005).
+
+**G6.7 Race conditions** (P2). Web 82; API 52. Check-then-act on a record without a transaction,
+lock or conditional update: read a balance/coupon/stock row, test it, then write it in separate
+statements (`if coupon.used: ...; coupon.used = True; save()`); recognise `select_for_update`,
+`SELECT ... FOR UPDATE`, `@Transactional(isolation=SERIALIZABLE)`, optimistic `@Version`,
+atomic `UPDATE ... WHERE used = false`. Medium confidence at best; report only when the
+read and the write are on the same model in one handler.
+
+**G6.8 SAML** (P1-P3). Web 95-97, 99, 100; API 19-22. Library settings that turn checks off:
+python3-saml/OneLogin `strict: false`, `wantAssertionsSigned`/`wantMessagesSigned: false`,
+`wantNameIdEncrypted` off; passport-saml / node-saml `wantAssertionsSigned: false`,
+`validateInResponseTo: false`, large `acceptedClockSkewMs`; ruby-saml `skip_*` options and
+`allowed_clock_drift`; Spring Security SAML / OpenSAML signature validation disabled; SHA-1
+fingerprints for the IdP certificate; unsigned logout accepted. Plus hand-rolled XML signature
+verification that reads the assertion with `getElementsByTagName` after verifying a different
+node (XML signature wrapping, CWE-347).
+
+**G6.9 JWT and OAuth** (P1-P3; extends 2.3 SAST-JWT). Web 101, 103, 105, 106, 108; API 13,
+15-18, 26-29, 34. `verify()`/`decode()` without an algorithm allow-list (algorithm confusion when
+the key is a public key); without `audience`/`issuer`; HMAC secrets that are short literals or
+read from a default; `kid`/`jku`/`x5u` from the token header used as a file path, in SQL or as
+the JWKS URL; password, hash or PII fields in `jwt.sign` payloads; very long `expiresIn`;
+OAuth server config with wildcard or prefix `redirect_uris`; OAuth clients with `state` or PKCE
+turned off (passport `state: false`, missing `code_challenge`), and implicit flow enabled.
+
+**G6.10 Exposed files** (P2-P3). Web 2, 3, 41. Static-file middleware that serves dotfiles or the
+project root (`express.static(".")`, `dotfiles: "allow"`, `app.UseStaticFiles` over the content
+root, nginx `root` on the repo); source maps (`*.map`, `devtool: "source-map"`,
+`productionBrowserSourceMaps: true`) in production builds; developer comments with credentials,
+internal hostnames or TODO-security notes in templates shipped to the client (low).
+
+Suggested order inside Part 6: G6.1 (it is most of the P1 gap and 2.3 needs it anyway), G6.9,
+G6.8, G6.2, G6.3, G6.6, G6.4, G6.5, G6.10, G6.7.
+
+## Suggested order for the next run
+
+1. Part 1.1, 1.2, 1.7 (stale text, dead code, lambdas for C#/Java), 1.4 with the owner.
+2. Part 2.1 (OWASP 2025 mapping) and 2.2 items 1-4 (web-standard Request, ORMs, minimal
+   APIs, Laravel), with the Appendix A probe turned into tests.
+3. Part 2.3 route inventory and SAST-AUTHZ-001/003, then CSRF.
+4. Part 2.5 LLM-001 (model output as a source) and LLM-003.
+5. Part 1.6 worklist summaries and `--jobs`.
+6. Part 4 evaluation of the review agent.
+7. Part 6 in its own order (G6.1 and G6.9 largely done; the `checklist` field is in): next
+   G6.8 SAML, G6.2 headers and platform config, G6.3 session hygiene, then the rest of G6.1
+   (ids in the body, tenant isolation, CSRF-001) with access-control labels for the benchmark apps.
+Leave new languages (Part 3.7) until their benchmarks exist.
+
+---
+
+## Appendix A. The probe (11 November 2026)
+
+Seven files, one commented line per expected finding. Results with 0.9.0:
+
+- `next_route.ts` (Next.js route handler: Prisma `$queryRawUnsafe`, `fetch(url)`,
+  `NextResponse.redirect`, `exec`, `Object.assign(config, body)`, HTML `Response`): **0 of 6**.
+- `Min.cs` (ASP.NET minimal API: `FromSqlRaw`, `ExecuteSqlRaw`, `Process.Start`,
+  `Results.Redirect`): **0 of 4**.
+- `lara.php` (Laravel: `DB::select`, `whereRaw`, `User::create($request->all())`,
+  `unserialize`, `redirect`): mass assignment and unserialize only, **2 of 5**.
+- `Spring.java`: SQLi, deserialisation, path, command, SpEL found; `RestTemplate` SSRF,
+  Log4j log injection, `repo.save(@RequestBody)` and returned HTML missed, **5 of 8**.
+- `fast.py` (FastAPI): SQLi, command, SSTI, YAML, pickle, JWT, tar slip, MD5, path and the
+  three model-output sinks found; `httpx.AsyncClient().get(q)` and the unauthenticated
+  `DELETE /admin/users/{uid}` missed.
+- `misc.js` (Express): JWT `none`, `jwt.decode`, ReDoS, NoSQL, path, postMessage found;
+  `_.merge({}, req.body)`, `res.cookie` without flags, `res.render('page', req.body)` and
+  `cors({origin: true, credentials: true})` missed.
+- `main.go` (regex engine): 6 of 6.
+
+Recreate these as `tests/probes/modern/` with a safe twin for each, and assert line by line.
+
+## Appendix B. Robustness inputs
+
+1. `deep.js`: `x = ((((...1...))));` with 3,000 nested parentheses.
+2. `min.js`: `var a = req.query.a + req.query.a + ...` 20,000 terms, then `eval(a)`.
+3. `big.js`: 4,000 chained `const vN = vN-1 + 'a'` declarations.
+Today the three together make the run report `recursion limit hit during javascript analysis`
+for the whole project and return one finding.
+
+## Sources for the 2025 lists
+
+- OWASP Top 10:2025: https://top10.owasp.org/2025/0x00_2025-Introduction/
+- 2025 CWE Top 25: https://cwe.mitre.org/top25/archive/2025/2025_cwe_top25
+- OWASP Top 10 for LLM Applications 2025 (OWASP GenAI Security Project)

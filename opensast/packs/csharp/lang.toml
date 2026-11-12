@@ -1,0 +1,80 @@
+# OpenSAST model pack (C#): values that keep or lose taint. Follows GitHub CodeQL's C#
+# models-as-data for System and System.Text (MIT licence, csharp/ql/lib/ext).
+
+[pack]
+name = "lang"
+language = "csharp"
+description = "System.String, StringBuilder, Convert, Encoding, Regex, Path, collections; number parsing and path/HTML sanitisers."
+
+[[propagator]]
+types = ["System.String"]
+methods = ["Format", "Concat", "Join", "Substring", "Trim", "TrimStart", "TrimEnd", "ToLower", "ToUpper",
+           "ToLowerInvariant", "ToUpperInvariant", "Replace", "Insert", "Remove", "PadLeft", "PadRight", "Split",
+           "ToCharArray", "ToString", "Normalize", "<init>", "Copy", "Clone"]
+
+[[propagator]]
+types = ["System.Text.StringBuilder"]
+methods = ["<init>", "Append", "AppendLine", "AppendFormat", "Insert", "Replace", "ToString"]
+
+[[propagator]]
+types = ["System.Convert"]
+methods = ["ToBase64String", "FromBase64String", "ToString", "ToChar"]
+
+[[propagator]]
+types = ["System.Text.Encoding", "System.Text.UTF8Encoding", "System.Text.ASCIIEncoding", "System.Text.UnicodeEncoding"]
+methods = ["GetString", "GetBytes", "GetChars"]
+
+[[propagator]]
+types = ["System.IO.Path"]
+methods = ["Combine", "Join", "GetFullPath", "GetDirectoryName", "ChangeExtension"]
+
+[[propagator]]
+types = ["System.Text.RegularExpressions.Regex"]
+methods = ["Replace", "Split", "Escape", "Unescape"]
+
+[[propagator]]
+types = ["System.Collections.Generic.List", "System.Collections.Generic.IList", "System.Collections.Generic.Dictionary",
+         "System.Collections.Generic.IDictionary", "System.Collections.ArrayList", "System.Collections.Hashtable",
+         "System.Linq.Enumerable"]
+methods = ["Add", "Insert", "AddRange", "ToArray", "ToList", "First", "FirstOrDefault", "Last", "Single", "ElementAt",
+           "Where", "Select", "Concat", "Aggregate", "TryGetValue", "[]"]
+
+[[returns]]
+types = ["System.Text.StringBuilder", "System.Object", "System.String"]
+methods = ["ToString"]
+returns = "System.String"
+
+[[returns]]
+types = ["System.String"]
+methods = ["Length"]
+returns = "System.Int32"
+
+[[returns]]
+types = ["System.Collections.Generic.List", "System.Collections.Generic.ICollection", "System.Collections.ArrayList",
+         "System.Collections.Generic.Dictionary"]
+methods = ["Count"]
+returns = "System.Int32"
+
+# numbers carry no injection
+[[sanitizer]]
+types = ["System.Int32", "System.Int64", "System.Int16", "System.UInt32", "System.UInt64", "System.Double",
+         "System.Decimal", "System.Single", "System.Byte", "System.Boolean", "System.Guid", "System.DateTime"]
+methods = ["Parse", "TryParse"]
+safe_for = "all"
+numeric = true
+
+[[sanitizer]]
+types = ["System.Convert"]
+methods = ["ToInt32", "ToInt64", "ToInt16", "ToDouble", "ToDecimal", "ToBoolean", "ToByte", "ToUInt32", "ToDateTime"]
+safe_for = "all"
+numeric = true
+
+[[sanitizer]]
+types = ["System.IO.Path"]
+methods = ["GetFileName", "GetFileNameWithoutExtension", "GetExtension", "GetRandomFileName"]
+safe_for = ["path"]
+
+[[sanitizer]]
+types = ["System.Security.SecurityElement"]
+methods = ["Escape"]
+safe_for = ["xss", "xpath"]

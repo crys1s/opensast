@@ -1,0 +1,255 @@
+# OpenSAST model pack (C#). Format: docs/MODELS.md, "Java and C# packs".
+# Sources and sinks follow GitHub CodeQL's C# libraries (MIT licence, github.com/github/codeql,
+# csharp/ql/lib: security/dataflow/flowsources/Remote.qll, XSSSinks.qll, UrlRedirectQuery.qll,
+# frameworks/system/Web.qll and the Microsoft.AspNetCore models-as-data).
+
+[pack]
+name = "aspnet"
+language = "csharp"
+description = "ASP.NET (System.Web, MVC, Web API, WebForms) and ASP.NET Core: request data, response output, redirects, headers."
+
+[[source]]
+types = ["System.Web.HttpRequest", "System.Web.HttpRequestBase", "System.Web.HttpRequestWrapper",
+         "System.Net.HttpListenerRequest"]
+methods = ["QueryString", "Form", "Params", "Headers", "Cookies", "RawUrl", "Url", "Path", "PathInfo",
+           "ServerVariables", "Files", "InputStream", "UserAgent", "UrlReferrer", "[]", "Unvalidated",
+           "QueryStringValues", "ContentType"]
+label = "HTTP request data (Request.{method})"
+
+[[source]]
+types = ["System.Web.UnvalidatedRequestValues", "System.Web.UnvalidatedRequestValuesBase"]
+methods = ["QueryString", "Form", "Headers", "Cookies", "Path", "PathInfo", "RawUrl", "Url", "Files", "[]"]
+label = "HTTP request data (Request.Unvalidated.{method})"
+
+[[source]]
+types = ["Microsoft.AspNetCore.Http.HttpRequest"]
+methods = ["Query", "Form", "Headers", "Cookies", "Path", "PathBase", "QueryString", "Body", "RouteValues",
+           "Host", "ContentType"]
+label = "HTTP request data (Request.{method})"
+
+[[source]]
+types = ["System.Web.UI.WebControls.TextBox", "System.Web.UI.HtmlControls.HtmlInputText",
+         "System.Web.UI.WebControls.HiddenField"]
+methods = ["Text", "Value"]
+label = "WebForms user input ({method})"
+
+[[param_source]]
+# ASP.NET Core / Web API model binding
+annotations = ["FromQuery", "FromBody", "FromForm", "FromRoute", "FromHeader", "FromUri", "FromServices"]
+label = "HTTP request data ([{annotation}] parameter '{param}')"
+
+# ---- members whose type the engine needs -----------------------------------------------------
+
+[[returns]]
+types = ["System.Web.UI.Page", "System.Web.UI.UserControl", "System.Web.UI.Control", "System.Web.Mvc.Controller",
+         "System.Web.Mvc.ControllerBase", "System.Web.Http.ApiController", "System.Web.HttpContext",
+         "System.Web.HttpContextBase", "System.Web.Mvc.WebViewPage", "System.Web.WebPages.WebPageBase"]
+method = "Request"
+returns = "System.Web.HttpRequest"
+
+[[returns]]
+types = ["System.Web.UI.Page", "System.Web.UI.UserControl", "System.Web.UI.Control", "System.Web.Mvc.Controller",
+         "System.Web.Mvc.ControllerBase", "System.Web.Http.ApiController", "System.Web.HttpContext",
+         "System.Web.HttpContextBase", "System.Web.Mvc.WebViewPage", "System.Web.WebPages.WebPageBase"]
+method = "Response"
+returns = "System.Web.HttpResponse"
+
+[[returns]]
+types = ["System.Web.HttpContext"]
+method = "Current"
+returns = "System.Web.HttpContext"
+
+[[returns]]
+types = ["Microsoft.AspNetCore.Mvc.ControllerBase", "Microsoft.AspNetCore.Mvc.Controller",
+         "Microsoft.AspNetCore.Http.HttpContext", "Microsoft.AspNetCore.Mvc.RazorPages.PageModel"]
+method = "Request"
+returns = "Microsoft.AspNetCore.Http.HttpRequest"
+
+[[returns]]
+types = ["Microsoft.AspNetCore.Mvc.ControllerBase", "Microsoft.AspNetCore.Mvc.Controller",
+         "Microsoft.AspNetCore.Http.HttpContext", "Microsoft.AspNetCore.Mvc.RazorPages.PageModel"]
+method = "Response"
+returns = "Microsoft.AspNetCore.Http.HttpResponse"
+
+[[returns]]
+types = ["Microsoft.AspNetCore.Mvc.ControllerBase", "Microsoft.AspNetCore.Mvc.Controller"]
+method = "HttpContext"
+returns = "Microsoft.AspNetCore.Http.HttpContext"
+
+[[returns]]
+types = ["System.Web.HttpRequest"]
+method = "Unvalidated"
+returns = "System.Web.UnvalidatedRequestValues"
+
+[[returns]]
+types = ["System.Web.HttpResponse", "System.Web.HttpResponseBase"]
+method = "Output"
+returns = "System.IO.TextWriter"
+
+# ---- sinks ------------------------------------------------------------------------------------
+
+[[sink]]
+types = ["System.Web.HttpResponse", "System.Web.HttpResponseBase", "System.Web.HttpResponseWrapper"]
+methods = ["Write", "BinaryWrite", "TransmitFile", "WriteFile"]
+args = [0]
+category = "xss"
+label = "HTTP response body (Response.{method}())"
+
+[[sink]]
+types = ["Microsoft.AspNetCore.Http.HttpResponse"]
+methods = ["WriteAsync"]
+args = [0]
+category = "xss"
+label = "HTTP response body (Response.WriteAsync())"
+
+[[sink]]
+types = ["System.Web.HtmlString", "Microsoft.AspNetCore.Html.HtmlString", "System.Web.Mvc.MvcHtmlString"]
+methods = ["<init>", "Create"]
+args = [0]
+category = "xss"
+label = "raw HTML ({type})"
+
+[[sink]]
+types = ["System.Web.Mvc.HtmlHelper", "Microsoft.AspNetCore.Mvc.Rendering.IHtmlHelper"]
+methods = ["Raw"]
+args = [0]
+category = "xss"
+label = "Html.Raw()"
+
+[[sink]]
+types = ["System.Web.UI.WebControls.Literal", "System.Web.UI.WebControls.Label", "System.Web.UI.HtmlControls.HtmlGenericControl",
+         "System.Web.UI.WebControls.HyperLink"]
+methods = ["Text", "InnerHtml", "NavigateUrl"]
+args = [0]
+category = "xss"
+label = "WebForms control ({type}.{method})"
+
+[[sink]]
+types = ["System.Web.HttpResponse", "System.Web.HttpResponseBase", "Microsoft.AspNetCore.Http.HttpResponse"]
+methods = ["Redirect", "RedirectPermanent", "RedirectToRoute"]
+args = [0]
+category = "redirect"
+label = "Response.{method}()"
+
+[[sink]]
+types = ["System.Web.Mvc.Controller", "Microsoft.AspNetCore.Mvc.ControllerBase", "System.Web.Http.ApiController"]
+methods = ["Redirect", "RedirectPermanent"]
+args = [0]
+category = "redirect"
+label = "Controller.{method}()"
+
+[[sink]]
+# return Content(html): a string result rendered as the response body
+types = ["Microsoft.AspNetCore.Mvc.ControllerBase", "System.Web.Mvc.Controller"]
+methods = ["Content"]
+args = [0]
+category = "xss"
+label = "Controller.Content()"
+
+[[sink]]
+types = ["Microsoft.AspNetCore.Http.IHeaderDictionary"]
+methods = ["Add", "Append", "TryAdd"]
+args = [1]
+category = "header"
+label = "Response.Headers.{method}()"
+
+[[returns]]
+types = ["Microsoft.AspNetCore.Http.HttpResponse"]
+method = "Headers"
+returns = "Microsoft.AspNetCore.Http.IHeaderDictionary"
+
+[[sink]]
+types = ["System.Web.HttpResponse", "System.Web.HttpResponseBase"]
+methods = ["AppendHeader", "AddHeader"]
+args = "all"
+category = "header"
+label = "Response.{method}()"
+
+[[sink]]
+types = ["System.Web.HttpRequest", "System.Web.HttpServerUtility", "System.Web.HttpServerUtilityBase"]
+methods = ["MapPath"]
+args = [0]
+category = "path"
+label = "{type}.MapPath()"
+
+[[sanitizer]]
+types = ["System.Web.HttpUtility", "System.Net.WebUtility", "System.Web.HttpServerUtility",
+         "System.Web.HttpServerUtilityBase", "System.Text.Encodings.Web.HtmlEncoder",
+         "Microsoft.Security.Application.Encoder", "Microsoft.Security.Application.AntiXss",
+         "System.Web.Security.AntiXss.AntiXssEncoder"]
+methods = ["HtmlEncode", "HtmlAttributeEncode", "Encode", "HtmlFormUrlEncode", "XmlEncode", "XmlAttributeEncode"]
+safe_for = ["xss", "header"]
+
+[[sanitizer]]
+types = ["System.Web.HttpUtility", "System.Net.WebUtility", "System.Web.HttpServerUtility", "System.Uri",
+         "System.Text.Encodings.Web.UrlEncoder", "Microsoft.Security.Application.Encoder"]
+methods = ["UrlEncode", "UrlPathEncode", "EscapeDataString", "EscapeUriString", "UrlEncodeToBytes"]
+safe_for = ["xss", "header", "path", "cmd", "sql", "ldap", "xpath"]
+
+[[sanitizer]]
+types = ["System.Web.HttpUtility", "System.Text.Encodings.Web.JavaScriptEncoder", "Microsoft.Security.Application.Encoder"]
+methods = ["JavaScriptStringEncode", "JavaScriptEncode"]
+safe_for = ["xss"]
+
+[[propagator]]
+types = ["System.Collections.Specialized.NameValueCollection", "Microsoft.AspNetCore.Http.IQueryCollection",
+         "Microsoft.AspNetCore.Http.IFormCollection", "Microsoft.AspNetCore.Http.IHeaderDictionary",
+         "Microsoft.AspNetCore.Http.IRequestCookieCollection", "System.Web.HttpCookieCollection"]
+methods = ["Get", "GetValues", "[]", "TryGetValue", "ToString"]
+
+[subtypes]
+"System.Web.HttpRequestWrapper" = ["System.Web.HttpRequestBase"]
+"System.Web.HttpResponseWrapper" = ["System.Web.HttpResponseBase"]
+"System.Web.Mvc.Controller" = ["System.Web.Mvc.ControllerBase"]
+"Microsoft.AspNetCore.Mvc.Controller" = ["Microsoft.AspNetCore.Mvc.ControllerBase"]
+"System.Web.UI.Page" = ["System.Web.UI.TemplateControl"]
+"System.Web.UI.UserControl" = ["System.Web.UI.TemplateControl"]
+"System.Web.UI.TemplateControl" = ["System.Web.UI.Control"]
+
+[[sink]]
+# the status line's text is sent to the client (Juliet CWE-81)
+types = ["System.Web.HttpResponse", "System.Web.HttpResponseBase"]
+methods = ["StatusDescription"]
+args = [0]
+category = "xss"
+label = "HttpResponse.StatusDescription"
+
+[[sink]]
+types = ["System.Web.HttpResponse", "System.Web.HttpResponseBase"]
+methods = ["AppendCookie", "SetCookie"]
+args = [0]
+category = "header"
+label = "HttpResponse.{method}()"
+
+# -- ASP.NET Core minimal APIs: Results / TypedResults (Microsoft.AspNetCore.Http) ------------
+
+[[sink]]
+types = ["Microsoft.AspNetCore.Http.Results", "Microsoft.AspNetCore.Http.TypedResults"]
+methods = ["Redirect", "RedirectPermanent"]
+args = [0]
+category = "redirect"
+label = "Results.{method}()"
+
+[[sink]]
+# Results.Content(body, "text/html") and Results.Text(...): written as-is
+types = ["Microsoft.AspNetCore.Http.Results", "Microsoft.AspNetCore.Http.TypedResults"]
+methods = ["Content", "Text"]
+args = [0]
+category = "xss"
+label = "Results.{method}()"
+
+[[sink]]
+types = ["Microsoft.AspNetCore.Http.Results", "Microsoft.AspNetCore.Http.TypedResults"]
+methods = ["File", "PhysicalFile"]
+args = [0]
+category = "path"
+label = "Results.{method}()"
+
+[[sink]]
+# HttpClient with a URL from the request: server-side request forgery
+types = ["System.Net.Http.HttpClient"]
+methods = ["GetAsync", "GetStringAsync", "GetStreamAsync", "GetByteArrayAsync", "PostAsync", "PutAsync",
+           "DeleteAsync", "PatchAsync", "SendAsync", "GetFromJsonAsync", "PostAsJsonAsync"]
+args = [0]
+category = "ssrf"
+label = "HttpClient.{method}()"

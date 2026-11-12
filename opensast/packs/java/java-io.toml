@@ -1,0 +1,58 @@
+# OpenSAST model pack (Java). Sinks follow GitHub CodeQL's path-injection models for
+# java.io and java.nio.file (MIT licence).
+
+[pack]
+name = "java-io"
+language = "java"
+description = "Files: java.io streams, readers and writers, java.nio.file paths and Files, commons-io."
+
+[[sink]]
+types = ["java.io.File"]
+methods = ["<init>"]
+args = "all"           # new File(dir, name): either part can escape the directory
+category = "path"
+label = "new File()"
+
+[[sink]]
+types = ["java.io.FileInputStream", "java.io.FileOutputStream", "java.io.FileReader", "java.io.FileWriter",
+         "java.io.RandomAccessFile", "java.io.PrintStream", "java.util.zip.ZipFile", "java.util.jar.JarFile"]
+methods = ["<init>"]
+category = "path"
+label = "new {type}()"
+
+[[sink]]
+types = ["java.nio.file.Paths", "java.nio.file.Path"]
+methods = ["get", "of"]
+args = "all"
+category = "path"
+label = "{type}.{method}()"
+
+[[sink]]
+types = ["java.nio.file.Files"]
+methods = ["newInputStream", "newOutputStream", "newBufferedReader", "newBufferedWriter", "readAllBytes",
+           "readAllLines", "readString", "lines", "write", "writeString", "delete", "deleteIfExists", "copy",
+           "move", "createFile", "createDirectory", "createDirectories", "newByteChannel"]
+category = "path"
+label = "Files.{method}()"
+
+[[sink]]
+types = ["org.apache.commons.io.FileUtils"]
+methods = ["readFileToString", "readFileToByteArray", "readLines", "writeStringToFile", "write", "openInputStream",
+           "openOutputStream", "forceDelete", "copyFile", "deleteDirectory"]
+category = "path"
+label = "FileUtils.{method}()"
+
+[[sanitizer]]
+types = ["org.apache.commons.io.FilenameUtils"]
+methods = ["getName", "getBaseName"]
+safe_for = ["path"]
+
+[[propagator]]
+types = ["java.io.File", "java.nio.file.Path", "java.net.URI"]
+methods = ["<init>", "getPath", "getAbsolutePath", "toPath", "toFile", "toString", "resolve", "toURI", "getParent",
+           "getParentFile", "create"]
+
+[[returns]]
+types = ["java.nio.file.Paths", "java.nio.file.Path"]
+methods = ["get", "of", "resolve", "getParent", "normalize", "toAbsolutePath"]
+returns = "java.nio.file.Path"

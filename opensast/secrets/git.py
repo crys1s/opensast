@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -137,4 +138,14 @@ def open_repo(target: str) -> Tuple[str, Optional[str]]:
 
 def cleanup(tmp: Optional[str]) -> None:
     if tmp:
-        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(tmp, onerror=_force_remove)
+
+
+def _force_remove(func, path, _exc):
+    """git's object files are read-only on Windows: clear the flag and retry, so temporary
+    clones do not pile up in %TEMP%. Anything still failing is left behind, never raised."""
+    try:
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    except OSError:
+        pass

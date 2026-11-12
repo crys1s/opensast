@@ -1,0 +1,331 @@
+{
+ "scope": "line",
+ "tolerance": 1,
+ "note": "OWASP Juice Shop (MIT): the server's injection-class challenges, from the vuln-code-snippet markers and the challenge solutions. Findings elsewhere in these files count as false positives.",
+ "files": [
+  "frontend/src/app/search-result/search-result.component.ts",
+  "lib/accuracy.ts",
+  "lib/antiCheat.ts",
+  "lib/challengeUtils.ts",
+  "lib/codingChallenges.ts",
+  "lib/colors.ts",
+  "lib/config.schema.ts",
+  "lib/insecurity.ts",
+  "lib/is-docker.ts",
+  "lib/is-heroku.ts",
+  "lib/is-windows.ts",
+  "lib/logger.ts",
+  "lib/noUpdate.ts",
+  "lib/terraformCustomization.ts",
+  "lib/utils.ts",
+  "lib/webhook.ts",
+  "lib/xml.ts",
+  "routes/2fa.ts",
+  "routes/address.ts",
+  "routes/angular.ts",
+  "routes/appConfiguration.ts",
+  "routes/appVersion.ts",
+  "routes/authenticatedUsers.ts",
+  "routes/b2bOrder.ts",
+  "routes/basket.ts",
+  "routes/basketItems.ts",
+  "routes/captcha.ts",
+  "routes/changePassword.ts",
+  "routes/chat.ts",
+  "routes/checkKeys.ts",
+  "routes/continueCode.ts",
+  "routes/countryMapping.ts",
+  "routes/coupon.ts",
+  "routes/createProductReviews.ts",
+  "routes/currentUser.ts",
+  "routes/dataErasure.ts",
+  "routes/dataExport.ts",
+  "routes/delivery.ts",
+  "routes/deluxe.ts",
+  "routes/easterEgg.ts",
+  "routes/fileServer.ts",
+  "routes/fileUpload.ts",
+  "routes/imageCaptcha.ts",
+  "routes/keyServer.ts",
+  "routes/languages.ts",
+  "routes/likeProductReviews.ts",
+  "routes/logfileServer.ts",
+  "routes/login.ts",
+  "routes/memory.ts",
+  "routes/metrics.ts",
+  "routes/nftMint.ts",
+  "routes/order.ts",
+  "routes/orderHistory.ts",
+  "routes/passkey.ts",
+  "routes/payment.ts",
+  "routes/premiumReward.ts",
+  "routes/privacyPolicyProof.ts",
+  "routes/profileImageFileUpload.ts",
+  "routes/profileImageUrlUpload.ts",
+  "routes/quarantineServer.ts",
+  "routes/recycles.ts",
+  "routes/redirect.ts",
+  "routes/repeatNotification.ts",
+  "routes/resetPassword.ts",
+  "routes/restoreProgress.ts",
+  "routes/saveLoginIp.ts",
+  "routes/search.ts",
+  "routes/securityQuestion.ts",
+  "routes/showProductReviews.ts",
+  "routes/tags.ts",
+  "routes/trackOrder.ts",
+  "routes/updateProductReviews.ts",
+  "routes/updateUserProfile.ts",
+  "routes/userProfile.ts",
+  "routes/verify.ts",
+  "routes/videoHandler.ts",
+  "routes/vulnCodeFixes.ts",
+  "routes/vulnCodeSnippet.ts",
+  "routes/wallet.ts",
+  "routes/web3Wallet.ts",
+  "server.ts"
+ ],
+ "labels": [
+  {
+   "file": "routes/login.ts",
+   "line": 34,
+   "category": "sqli",
+   "cwes": [
+    89
+   ],
+   "real": true,
+   "note": "loginAdmin/loginBender/loginJim"
+  },
+  {
+   "file": "routes/search.ts",
+   "line": 23,
+   "category": "sqli",
+   "cwes": [
+    89
+   ],
+   "real": true,
+   "note": "unionSqlInjection, dbSchema"
+  },
+  {
+   "file": "routes/updateProductReviews.ts",
+   "line": 18,
+   "category": "nosql",
+   "cwes": [
+    943
+   ],
+   "real": true,
+   "note": "noSqlReviews: _id from req.body can be an operator object"
+  },
+  {
+   "file": "routes/likeProductReviews.ts",
+   "line": 25,
+   "category": "nosql",
+   "cwes": [
+    943
+   ],
+   "real": true,
+   "note": "same _id pattern as noSqlReviews"
+  },
+  {
+   "file": "routes/likeProductReviews.ts",
+   "line": 35,
+   "category": "nosql",
+   "cwes": [
+    943
+   ],
+   "real": true
+  },
+  {
+   "file": "routes/likeProductReviews.ts",
+   "line": 43,
+   "category": "nosql",
+   "cwes": [
+    943
+   ],
+   "real": true
+  },
+  {
+   "file": "routes/likeProductReviews.ts",
+   "line": 50,
+   "category": "nosql",
+   "cwes": [
+    943
+   ],
+   "real": true
+  },
+  {
+   "file": "routes/trackOrder.ts",
+   "line": 18,
+   "category": "nosql",
+   "cwes": [
+    943
+   ],
+   "real": true,
+   "note": "$where (reflectedXss/noSqlOrders)"
+  },
+  {
+   "file": "routes/showProductReviews.ts",
+   "line": 36,
+   "category": "nosql",
+   "cwes": [
+    943
+   ],
+   "real": true,
+   "note": "noSqlCommand: $where"
+  },
+  {
+   "file": "routes/redirect.ts",
+   "line": 18,
+   "category": "redirect",
+   "cwes": [
+    601
+   ],
+   "real": true,
+   "note": "redirect: allow-list checked with includes()"
+  },
+  {
+   "file": "routes/profileImageUrlUpload.ts",
+   "line": 24,
+   "category": "ssrf",
+   "cwes": [
+    918
+   ],
+   "real": true,
+   "note": "ssrf"
+  },
+  {
+   "file": "routes/fileUpload.ts",
+   "line": 34,
+   "category": "path",
+   "cwes": [
+    22
+   ],
+   "real": true,
+   "note": "fileWrite: zip slip"
+  },
+  {
+   "file": "routes/fileUpload.ts",
+   "line": 80,
+   "category": "xxe",
+   "cwes": [
+    611
+   ],
+   "real": true,
+   "note": "xxeFileDisclosure (through lib/xml.ts in a vm sandbox)"
+  },
+  {
+   "file": "routes/dataErasure.ts",
+   "line": 107,
+   "category": "path",
+   "cwes": [
+    22,
+    73
+   ],
+   "real": true,
+   "note": "lfr: layout option from req.body"
+  },
+  {
+   "file": "routes/b2bOrder.ts",
+   "line": 23,
+   "category": "code",
+   "cwes": [
+    94,
+    95
+   ],
+   "real": true,
+   "note": "rce: notevil in a vm sandbox"
+  },
+  {
+   "file": "routes/userProfile.ts",
+   "line": 65,
+   "category": "code",
+   "cwes": [
+    94,
+    95
+   ],
+   "real": true,
+   "note": "ssti: the username is evaluated"
+  },
+  {
+   "file": "routes/userProfile.ts",
+   "line": 90,
+   "category": "ssti",
+   "cwes": [
+    1336,
+    94
+   ],
+   "real": true,
+   "note": "ssti: the username in a pug template"
+  },
+  {
+   "file": "routes/userProfile.ts",
+   "line": 101,
+   "category": "xss",
+   "cwes": [
+    79
+   ],
+   "real": true,
+   "note": "usernameXss"
+  },
+  {
+   "file": "frontend/src/app/search-result/search-result.component.ts",
+   "line": 146,
+   "category": "xss",
+   "cwes": [
+    79
+   ],
+   "real": true,
+   "note": "localXss, xssBonus"
+  },
+  {
+   "file": "routes/keyServer.ts",
+   "line": 14,
+   "category": "path",
+   "cwes": [
+    22
+   ],
+   "real": false,
+   "note": "names with '/' are rejected"
+  },
+  {
+   "file": "routes/quarantineServer.ts",
+   "line": 14,
+   "category": "path",
+   "cwes": [
+    22
+   ],
+   "real": false,
+   "note": "names with '/' are rejected"
+  },
+  {
+   "file": "routes/logfileServer.ts",
+   "line": 14,
+   "category": "path",
+   "cwes": [
+    22
+   ],
+   "real": false,
+   "note": "names with '/' are rejected"
+  }
+ ],
+ "unlabelled_cwes": [
+  22,
+  73,
+  78,
+  79,
+  89,
+  90,
+  91,
+  94,
+  95,
+  113,
+  117,
+  502,
+  601,
+  611,
+  643,
+  918,
+  943,
+  1336
+ ]
+}

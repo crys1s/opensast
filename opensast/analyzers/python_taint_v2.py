@@ -14,6 +14,14 @@ function, and do any reach a sink) but computes it differently:
 3. One final pass over the blocks, each from its fixpoint in-state, reports sink hits and
    the return value. Reporting only then means each hit is seen once, with final facts.
 
+While it solves taint, the same pass also propagates **constants** (``num = 86``,
+``guess = "ABC"[1]``) and uses them to decide conditions. A branch whose condition is a
+known constant (``if 7 * 42 - num > 200``, ``match guess: case 'A'``) only follows the edge
+that can be taken, so code on the other side is never analysed. Edges also carry what a
+check proves: past ``if "../" in name: return`` the name is safe for file paths. Containers
+are tracked per constant key (``d["safe"]`` stays clean when ``d["user"]`` is tainted), and
+lists of known length per index.
+
 What that buys over v1:
 
 * loops run to a real fixpoint (v1 walks a loop body twice);
@@ -31,13 +39,94 @@ from __future__ import annotations
 
 import ast
 import heapq
-from typing import Dict, Optional
+import operator
+import re
+from typing import Dict, Optional, Tuple
 
 from ..ir import il
 from ..ir.lower_python import lower_body
-from .python_analyzer import Env, FunctionAnalysis, Taint, is_string_building, merge, resolve
+from dataclasses import replace
+
+from .. import rules
+from ..models import Confidence
+from .python_analyzer import (UNRESOLVED, Env, FunctionAnalysis, Taint, dotted, is_string_building, merge,
+                              resolve)
 
 MAX_VISITS_PER_BLOCK = 60     # safety net; the join is monotone, so real code converges far sooner
+MAX_CONST_LEN = 10_000        # longest string or sequence the constant folder will build
+
+_NO = object()                # "not a known constant"
+
+
+# Sinks whose result is still the input text (a format string, a logged value, a regex
+# pattern), or a number. A call matching any other sink returns its own output.
+PASS_THROUGH_SINKS = {"fmt", "log", "header", "regex", "dos", "alloc", "xss", "redirect"}
+
+
+class _Response:
+    """Marks a variable that holds a framework response object (make_response(), Response(),
+    redirect()): returning it from a view is not returning an HTML string. Kept with the
+    constants so it follows the same paths and joins."""
+    def __repr__(self):
+        return "<response object>"
+
+
+RESPONSE = _Response()
+_BINOPS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv,
+           "//": operator.floordiv, "%": operator.mod, "**": operator.pow, "|": operator.or_,
+           "&": operator.and_, "^": operator.xor, "<<": operator.lshift, ">>": operator.rshift}
+_CMPS = {"==": operator.eq, "!=": operator.ne, "<": operator.lt, "<=": operator.le, ">": operator.gt,
+         ">=": operator.ge, "is": operator.is_, "is not": operator.is_not,
+         "in": lambda a, b: a in b, "not in": lambda a, b: a not in b}
+_CONST_TYPES = (str, bytes, int, float, bool, type(None), tuple)
+_PURE_CALLS = {"len": len, "str": str, "int": int, "bool": bool, "abs": abs}
+_PURE_METHODS = {"lower", "upper", "strip", "lstrip", "rstrip", "startswith", "endswith", "replace",
+                 "find", "count", "isdigit", "isalnum", "title"}
+
+# Substrings whose absence, once checked, makes a value safe for these sink categories.
+GUARD_SUBSTRINGS = {"..": {"path"}, "../": {"path"}, "..\\": {"path"}, "'": {"xpath"}, '"': {"xpath"}}
+NORMALISING_CALLS = ("resolve", "realpath", "abspath", "normpath")
+CONTAINMENT_CHECKS = ("startswith", "is_relative_to")
+NORMALISING_TEXT = ("lower", "upper", "strip", "casefold")      # x.lower() is still "about" x
+CHARCLASS_CHECKS = ("isalnum", "isdigit", "isdecimal", "isnumeric", "isalpha")
+# Methods that put their argument into the object they are called on.
+MUTATORS = {"append", "appendleft", "extend", "insert", "add", "update", "setdefault", "write", "writelines"}
+# Outbound HTTP clients: a local `req = requests.get(...)` is a response, not the user's request.
+CLIENT_PREFIXES = ("requests.", "httpx.", "urllib.request.", "urllib3.", "aiohttp.", "http.client.")
+CLIENT_RECEIVER = re.compile(r"(?:^|\.)(?:\w*session|\w*client|http\w*|s)$", re.I)
+CLIENT_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "request", "send", "urlopen", "fetch"}
+
+
+def _same(a, b) -> bool:
+    return type(a) is type(b) and a == b
+
+
+def _fold(fn, *args):
+    try:
+        v = fn(*args)
+    except Exception:
+        return _NO
+    if not isinstance(v, _CONST_TYPES) or (isinstance(v, (str, bytes, tuple)) and len(v) > MAX_CONST_LEN):
+        return _NO
+    return v
+
+
+def _safe_binop(op, a, b):
+    if op == "**" and not (isinstance(b, int) and 0 <= b <= 64 and isinstance(a, (int, float)) and abs(a) < 2 ** 32):
+        return _NO
+    if op == "*" and isinstance(a, (str, bytes, tuple)) and isinstance(b, int) and len(a) * b > MAX_CONST_LEN:
+        return _NO
+    if op == "*" and isinstance(b, (str, bytes, tuple)) and isinstance(a, int) and len(b) * a > MAX_CONST_LEN:
+        return _NO
+    if op in ("<<",) and isinstance(b, int) and b > 64:
+        return _NO
+    f = _BINOPS.get(op)
+    return _fold(f, a, b) if f else _NO
+
+
+def key_name(path: str, key: tuple) -> str:
+    """Env key of one constant-keyed slot of a container: ``d[('user',)]``."""
+    return f"{path}[{key!r}]"
 
 
 def _sig(t: Optional[Taint]):
@@ -72,14 +161,27 @@ def join_into(states: Dict[int, Env], block: il.BasicBlock, out: Env) -> bool:
                 changed = True
         elif a is not None:
             new[k] = a
-        elif "." in k:
-            changed = True            # the known-clean fact about an attribute is lost
+        elif "." in k or "[" in k:
+            changed = True            # the known-clean fact about an attribute or key is lost
     for k, v in out.items():
         if k not in old and v is not None:
             new[k] = v
             changed = True
     states[id(block)] = new
     return changed
+
+
+def join_consts(cstates: Dict[int, dict], block: il.BasicBlock, out: dict) -> bool:
+    """A variable stays a constant after a join only if it has the same value on both paths."""
+    old = cstates.get(id(block))
+    if old is None:
+        cstates[id(block)] = dict(out)
+        return True
+    new = {k: v for k, v in old.items() if k in out and _same(out[k], v)}
+    if len(new) != len(old):
+        cstates[id(block)] = new
+        return True
+    return False
 
 
 class FunctionAnalysisV2(FunctionAnalysis):
@@ -93,17 +195,31 @@ class FunctionAnalysisV2(FunctionAnalysis):
         self.reporting = False
         self.fn: Optional[il.FunctionIL] = None
         self.converged = True
+        self.cur: Optional[il.Instr] = None      # the call instruction being applied
+        self.exit_env: Env = {}                  # the state when the function returns
+        # True once a field of an object is tracked; until then assignments skip the field copy
+        self.has_fields = any("." in k for k in env)
+        self.has_keys = False                    # True once a container slot is tracked
+        self.consts: dict = {}                   # variable -> known constant value
+        self.obj_class: Dict[str, str] = {}      # variable -> client class it was built from (requests.Session)
+        self.not_request: set = set()            # local names that hold an outbound HTTP response
+        self.normalised: set = set()             # local names that only hold resolve()d / realpath()s
 
     # -- driver ------------------------------------------------------------------------------
 
-    def run(self):
+    def lower(self) -> il.FunctionIL:
+        """This function's IL (lowered once per body and cached on the project)."""
         cache = self.p._il_cache
         fn = cache.get(id(self.body))
         if fn is None:
             fn = cache[id(self.body)] = lower_body(self.name, self.body)
-        self.fn = fn
+        return fn
 
+    def run(self):
+        fn = self.fn = self.lower()
+        self.scan_locals()
         states: Dict[int, Env] = {id(fn.entry): dict(self.env)}
+        cstates: Dict[int, dict] = {id(fn.entry): dict(getattr(self, "initial_consts", {}))}
         by_id = {b.id: b for b in fn.blocks}
         work, queued = [fn.entry.id], {fn.entry.id}
         visits: Dict[int, int] = {}
@@ -114,22 +230,185 @@ class FunctionAnalysisV2(FunctionAnalysis):
             if visits[b.id] > MAX_VISITS_PER_BLOCK:
                 self.converged = False
                 continue
-            self.env = dict(states[id(b)])
+            self.env, self.consts = dict(states[id(b)]), dict(cstates[id(b)])
             for ins in b.instrs:
                 self.transfer(ins)
-            for s in b.succs:
-                if join_into(states, s, self.env) and s.id not in queued:
+            for s, env, consts in self.out_edges(b):
+                changed = join_into(states, s, env)
+                changed = join_consts(cstates, s, consts) or changed
+                if changed and s.id not in queued:
                     queued.add(s.id)
                     heapq.heappush(work, s.id)
 
+        self.exit_env = states.get(id(fn.exit), {})
         self.reporting = True
         self.return_taint = None
         for b in fn.blocks:
             if id(b) in states:
-                self.env = dict(states[id(b)])
+                self.env, self.consts = dict(states[id(b)]), dict(cstates[id(b)])
                 for ins in b.instrs:
                     self.transfer(ins)
         return self
+
+    # -- edges -------------------------------------------------------------------------------
+
+    def out_edges(self, b: il.BasicBlock):
+        """(successor, state on that edge, constants on that edge) for each edge that can be
+        taken. A branch on a known constant takes one side only; a branch on a check refines
+        the state on the side where the check passed."""
+        last = b.instrs[-1] if b.instrs else None
+        if not isinstance(last, il.Branch) or (last.on_true is None and last.on_false is None):
+            for s in b.succs:
+                yield s, self.env, self.consts
+            return
+        known = self.cval(last.cond)
+        for s in b.succs:
+            sides = [side for side, target in ((True, last.on_true), (False, last.on_false)) if target is s]
+            if not sides or len(sides) == 2:     # handler edge, or both sides lead here
+                yield s, self.env, self.consts
+                continue
+            side = sides[0]
+            if known is not _NO and bool(known) != side:
+                continue                         # this side is never taken
+            env, consts = self.env, self.consts
+            for good_side, var, action in self.guard_facts(last.cond):
+                if good_side != side:
+                    continue
+                if env is self.env:
+                    env, consts = dict(env), dict(consts)
+                kind, arg = action
+                if kind == "sanitize" and env.get(var) is not None:
+                    env[var] = env[var].sanitize(arg)
+                elif kind == "const":
+                    env[var] = None
+                    consts[var] = arg
+                elif kind == "clean":
+                    env[var] = None
+            yield s, env, consts
+
+    def root(self, op) -> Optional[str]:
+        """The source variable a check is about: ``x`` for ``x``, ``str(x)`` or ``x.lower()``."""
+        for _ in range(4):
+            if not isinstance(op, il.Var):
+                return None
+            if not op.is_temp:
+                return op.name
+            d = self.fn.defs.get(op.name)
+            if isinstance(d, il.Call) and d.name in ("str", "os.fspath") and len(d.args) == 1:
+                op = d.args[0]
+            elif isinstance(d, il.Call) and d.receiver is not None and not d.args and \
+                    d.method in NORMALISING_TEXT:
+                op = d.receiver
+            else:
+                return None
+        return None
+
+    def guard_facts(self, cond, good: bool = True):
+        """What a condition proves on the side where it holds (``good=True``) or fails:
+        a list of (side, variable, action)."""
+        if not isinstance(cond, il.Var) or not cond.is_temp:
+            return []
+        d = self.fn.defs.get(cond.name)
+        if isinstance(d, il.UnaryOp) and d.op == "not":
+            return [(not side, v, a) for side, v, a in self.guard_facts(d.operand)]
+        if isinstance(d, il.Build) and d.kind in ("or", "and"):
+            # `a or b` is false only if both are; `a and b` is true only if both are
+            side = d.kind == "and"
+            return [f for part in d.parts for f in self.guard_facts(part) if f[0] == side]
+        out = []
+        if isinstance(d, il.Compare) and len(d.ops) == 1:
+            op, (a, b) = d.ops[0], d.operands
+            ca, cb = self.cval(a), self.cval(b)
+            host = self.url_part(a)
+            if host is not None and ((op in ("in", "not in") and cb is not _NO and not isinstance(cb, str)) or
+                                     (op in ("==", "!=") and isinstance(cb, str))):
+                # urlparse(u).netloc in allowed_hosts: u is safe to redirect to or fetch
+                out.append((op in ("in", "=="), host, ("sanitize", {"redirect", "ssrf"})))
+            elif op in ("in", "not in") and isinstance(ca, str) and ca in GUARD_SUBSTRINGS:
+                var = self.root(b)
+                if var:                          # `".." in x`: safe where it is false
+                    out.append((op == "not in", var, ("sanitize", GUARD_SUBSTRINGS[ca])))
+            elif op in ("in", "not in") and isinstance(a, il.Var) and not a.is_temp and \
+                    ((cb is not _NO and not isinstance(cb, str)) or (cb is _NO and isinstance(b, il.Var) and self.val(b) is None)):
+                # allow-list: `x in ("a", "b")`, or `x in KNOWN_USERS` for any collection that holds
+                # no untrusted data. Where it holds, x equals one of the collection's own values.
+                out.append((op == "in", a.name, ("clean", None)))
+            elif op in ("==", "!="):
+                var, value = (a.name, cb) if isinstance(a, il.Var) and not a.is_temp and cb is not _NO else \
+                    ((b.name, ca) if isinstance(b, il.Var) and not b.is_temp and ca is not _NO else (None, None))
+                if var:
+                    out.append((op == "==", var, ("const", value)))
+        elif isinstance(d, il.Call) and d.receiver is not None and d.method:
+            method = d.method
+            var = self.root(d.receiver)
+            if var and method in CONTAINMENT_CHECKS and var in self.normalised and d.args and \
+                    all(self.val(x) is None for x in d.args):
+                out.append((True, var, ("sanitize", {"path"})))
+            elif var and method in CHARCLASS_CHECKS and not d.args:
+                out.append((True, var, ("sanitize", set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"})))
+        return out
+
+    def url_part(self, op) -> Optional[str]:
+        """For ``<parsed>.netloc`` / ``.hostname`` where ``parsed = urlparse(u)``: the name u."""
+        d = self.fn.defs.get(op.name) if isinstance(op, il.Var) and op.is_temp else None
+        if not isinstance(d, il.LoadAttr) or d.attr not in ("netloc", "hostname") or not isinstance(d.obj, il.Var):
+            return None
+        parsed = d.obj
+        if not parsed.is_temp:                   # parsed = urlparse(u) earlier in the function
+            calls = [self.fn.defs.get(i.src.name) for i in self.fn.instructions()
+                     if isinstance(i, il.Assign) and i.dst == parsed.name and isinstance(i.src, il.Var)]
+            if len(calls) != 1:
+                return None
+            call = calls[0]
+        else:
+            call = self.fn.defs.get(parsed.name)
+        if isinstance(call, il.Call) and (resolve(call.name, self.m.aliases) or "").endswith(("urlparse", "urlsplit")) \
+                and call.args:
+            return self.root(call.args[0])
+        return None
+
+    def scan_locals(self):
+        """Facts about local names that hold for the whole function."""
+        assigned: Dict[str, list] = {}
+        for ins in self.fn.instructions():
+            if isinstance(ins, il.Assign):
+                assigned.setdefault(ins.dst, []).append(self.fn.defs.get(ins.src.name) if isinstance(ins.src, il.Var) else None)
+        for name, defs in assigned.items():
+            calls = [d for d in defs if isinstance(d, il.Call)]
+            if calls and len(calls) == len(defs):
+                if all(self.is_outbound(d) for d in calls):
+                    self.not_request.add(name)
+                if all(d.method in NORMALISING_CALLS or
+                       (d.name or "").rsplit(".", 1)[-1] in NORMALISING_CALLS for d in calls):
+                    self.normalised.add(name)
+
+    def is_outbound(self, d: il.Call) -> bool:
+        q = resolve(d.name, self.m.aliases) or ""
+        if q.startswith(CLIENT_PREFIXES):
+            return True
+        f = d.node.func
+        return d.method in CLIENT_METHODS and isinstance(f, ast.Attribute) and \
+            bool(CLIENT_RECEIVER.search(dotted(f.value) or ""))
+
+    def source_for_name(self, qualified: str):
+        parts = qualified.split(".")
+        # the object is the second-to-last name, as the shared check reads it; a local of that
+        # name shadows the imported flask.request
+        if len(parts) >= 2 and parts[-2] in self.p.model.REQUEST_OBJECT_NAMES:
+            if parts[-2] in self.not_request:
+                return None                      # probe 6.1: an outbound response named `req`
+            # `req` is also the usual name for an outbound request or response, so it is taken for
+            # the web request only in a module that imports a web framework (the packs' web_modules).
+            # `request` always is: views modules often get it as a parameter without an import.
+            if parts[-2] != "request" and not self.is_web_module():
+                return None                      # probe 6.1: a `req` in code with no web framework
+        return super().source_for_name(qualified)
+
+    def is_web_module(self) -> bool:
+        cache = self.p.__dict__.setdefault("_web_modules", {})
+        if self.m.path not in cache:
+            cache[self.m.path] = any(v.split(".")[0] in self.p.model.WEB_MODULES for v in self.m.aliases.values())
+        return cache[self.m.path]
 
     def report(self, t, hit):
         if self.reporting:
@@ -138,7 +417,31 @@ class FunctionAnalysisV2(FunctionAnalysis):
     # -- values ------------------------------------------------------------------------------
 
     def val(self, op) -> Optional[Taint]:
-        return self.env.get(op.name) if isinstance(op, il.Var) else None
+        """Taint of an operand. For a container, slots stored under a constant key count too."""
+        if not isinstance(op, il.Var):
+            return None
+        t = self.env.get(op.name)
+        if self.has_keys and not op.is_temp:
+            prefix = op.name + "["
+            slots = [v for k, v in self.env.items() if v is not None and k.startswith(prefix)]
+            if slots:
+                return merge(t, *slots)
+        return t
+
+    def cval(self, op):
+        """The constant value of an operand, or _NO."""
+        if isinstance(op, il.Const):
+            return op.value if isinstance(op.value, _CONST_TYPES) else _NO
+        if isinstance(op, il.Var):
+            v = self.consts.get(op.name, _NO)
+            return _NO if v is RESPONSE else v
+        return _NO
+
+    def set_const(self, name: str, value):
+        if value is _NO:
+            self.consts.pop(name, None)
+        else:
+            self.consts[name] = value
 
     def expr(self, e):
         """Taint of a syntax node that was already lowered (the shared sink checks ask for it)."""
@@ -153,53 +456,127 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 self.env[name] = t
             return
         self.env[name] = t
-        # Re-assigning `x` invalidates facts about `x.attr`.
-        prefix = name + "."
-        for k in [k for k in self.env if k.startswith(prefix)]:
+        # Re-assigning `x` invalidates facts about `x.attr`, `x[key]` and its length.
+        dot, sub = name + ".", name + "["
+        for k in [k for k in self.env if k.startswith(dot) or k.startswith(sub)]:
             del self.env[k]
+        self.consts.pop(name + "#len", None)
 
     # -- transfer function -------------------------------------------------------------------
 
     def transfer(self, ins: il.Instr):
+        dst = ins.defines()
+        if dst is not None:
+            self.consts.pop(dst, None)
         if isinstance(ins, il.Call):
             c = ins.node
             q = resolve(ins.name, self.m.aliases) or ""
+            if ins.receiver is not None and isinstance(ins.receiver, il.Var) and ins.method and \
+                    ins.receiver.name in self.obj_class:
+                q = f"{self.obj_class[ins.receiver.name]}.{ins.method}"     # s.get(url), Session().get(url)
+            if q in self.p.client_classes:
+                self.obj_class[ins.dst] = q
             receiver = self.val(ins.receiver) if ins.receiver is not None else None
-            arg_t = [self.val(a) for a in ins.args]
-            kw_t = {k: self.val(v) for k, v in ins.kwargs}
-            self.bind(ins.dst, self.call_effect(c, q, receiver, arg_t, kw_t))
+            arg_t = [self.deep(a) for a in ins.args]
+            kw_t = {k: self.deep(v) for k, v in ins.kwargs}
+            if q.endswith("make_response") and ins.args:
+                # make_response((body, headers)): only the body is HTML
+                d = self.fn.defs.get(ins.args[0].name) if isinstance(ins.args[0], il.Var) else None
+                if isinstance(d, il.Build) and d.kind == "tuple" and d.parts:
+                    arg_t[0] = self.deep(d.parts[0])
+            handled, result = self.container_call(ins, arg_t)
+            if not handled:
+                self.cur = ins
+                result = self.call_effect(c, q, receiver, arg_t, kw_t)
+                self.cur = None
+                self.keeps_on_self(ins, q, arg_t, kw_t)
+            if result is not None:
+                result = self.escaping(ins, result)
+            self.bind(ins.dst, result)
+            self.set_const(ins.dst, self.fold_call(ins, q))
+            if self.p.model.HTML_ROUTE_MODULES:
+                if q in self.p.model.RESPONSE_CALLS or \
+                        any(s.category in ("xss", "redirect") and self.sink_applies(s, c) for s in self.p.sinks_for(q, c)):
+                    self.consts[ins.dst] = RESPONSE  # a response object, not a string for the view to return
+                elif result is not None and not handled and ins.args and any(
+                        s.category == "regex" and self.sink_applies(s, c) for s in self.p.sinks_for(q, c)):
+                    # re.search(pattern, text): the result is made of the text, not of the pattern
+                    rest = [t for t in arg_t[1:]] + [t for k, t in kw_t.items() if k != "pattern"]
+                    self.env[ins.dst] = merge(*rest)
+                    if self.env[ins.dst] is None:
+                        del self.env[ins.dst]
+                elif result is not None and not handled and any(
+                        s.category not in PASS_THROUGH_SINKS and self.sink_applies(s, c) for s in self.p.sinks_for(q, c)):
+                    # a command, query, eval, fetch or file read: what it returns is its output, not
+                    # the request echoed back (an injection into the call is reported at the call)
+                    self.env[ins.dst] = result.sanitize({"xss"})
         elif isinstance(ins, il.Assign):
+            if isinstance(ins.src, il.Var) and ins.src.name in self.obj_class:
+                self.obj_class[ins.dst] = self.obj_class[ins.src.name]
             t = self.val(ins.src)
             if t is not None and not ins.quiet:
                 t = t.step(self.ts(ins.node, f"assigned to '{ins.label or ins.dst}'"))
             self.bind(ins.dst, t)
+            self.copy_fields(ins.src, ins.dst)
+            if isinstance(ins.src, il.Var) and self.consts.get(ins.src.name) is RESPONSE:
+                self.consts[ins.dst] = RESPONSE
+            else:
+                self.set_const(ins.dst, self.cval(ins.src))
+            self.copy_shape(ins.src, ins.dst)
         elif isinstance(ins, il.LoadAttr):
             self.bind(ins.dst, self.load_attr(ins))
         elif isinstance(ins, il.StoreAttr):
             if ins.path:
+                self.has_fields = True
                 t = self.val(ins.src)
                 if t is not None:
                     t = t.step(self.ts(ins.node, f"assigned to '{ins.label or ins.path}'"))
                 self.bind(ins.path, t)
+                self.copy_fields(ins.src, ins.path)
         elif isinstance(ins, il.LoadSub):
-            self.bind(ins.dst, self.val(ins.obj))
+            self.bind(ins.dst, self.load_sub(ins))
+            self.set_const(ins.dst, _fold(lambda a, i: a[i], self.cval(ins.obj), self.cval(ins.index))
+                           if self.cval(ins.obj) is not _NO and self.cval(ins.index) is not _NO else _NO)
         elif isinstance(ins, il.StoreSub):
             t = self.val(ins.src)
-            if ins.path and t is not None:
-                name = ins.label or ins.path
-                # d["k"] = tainted  ->  the container is now tainted too
-                if (name == "headers" or name.endswith(".headers")) and "header" not in t.sanitized:
-                    self.sink_reached(t, "header", f"{name}[...] (HTTP response header)", ins.node)
-                self.env[ins.path] = merge(self.env.get(ins.path),
-                                           t.step(self.ts(ins.node, f"stored into {name}[...]")))
+            name = ins.label or ins.path or ""
+            if ins.path and t is not None and (name == "headers" or name.endswith(".headers")) \
+                    and "header" not in t.sanitized:
+                self.sink_reached(t, "header", f"{name}[...] (HTTP response header)", ins.node)
+            if ins.path and self.p.model.STORE_SINKS:
+                self.store_sinks(ins, name, t)
+            if ins.path:
+                if t is not None:
+                    t = t.step(self.ts(ins.node, f"stored into {name}[...]"))
+                key = self.cval(ins.index)
+                if key is not _NO and isinstance(key, (str, int, bytes, bool, type(None))):
+                    self.store_slot(ins.path, (key,), t)
+                elif t is not None:
+                    self.flatten(ins.path, t)
         elif isinstance(ins, il.BinOp):
             self.bind(ins.dst, merge(self.val(ins.left), self.val(ins.right)))
+            a, b = self.cval(ins.left), self.cval(ins.right)
+            self.set_const(ins.dst, _safe_binop(ins.op, a, b) if a is not _NO and b is not _NO else _NO)
         elif isinstance(ins, il.Build):
-            self.bind(ins.dst, merge(*[self.val(p) for p in ins.parts]))
+            self.build(ins)
         elif isinstance(ins, il.UnaryOp):
             self.bind(ins.dst, None if ins.op == "not" else self.val(ins.operand))
+            v = self.cval(ins.operand)
+            if v is not _NO:
+                f = {"not": operator.not_, "-": operator.neg, "+": operator.pos, "~": operator.invert}.get(ins.op)
+                self.set_const(ins.dst, _fold(f, v) if f else _NO)
         elif isinstance(ins, il.Compare):
             self.bind(ins.dst, None)             # a boolean is not attacker-controlled text
+            vals = [self.cval(o) for o in ins.operands]
+            if all(v is not _NO for v in vals) and all(op in _CMPS for op in ins.ops):
+                result = True
+                for op, a, b in zip(ins.ops, vals, vals[1:]):
+                    r = _fold(_CMPS[op], a, b)
+                    if r is _NO:
+                        result = _NO
+                        break
+                    result = result and bool(r)
+                self.set_const(ins.dst, result)
         elif isinstance(ins, il.Return):
             t = self.val(ins.src)
             self.return_taint = merge(self.return_taint, t)
@@ -207,7 +584,191 @@ class FunctionAnalysisV2(FunctionAnalysis):
             if self.is_route and t is not None and "xss" not in t.sanitized and \
                     isinstance(value, ast.expr) and is_string_building(value):
                 self.sink_reached(t, "xss", "HTTP response body (route return value)", ins.node)
+            elif self.is_route and self.p.model.HTML_ROUTE_MODULES and self.imports_any(self.p.model.HTML_ROUTE_MODULES):
+                body = self.response_body(ins.src)
+                bt = self.val(body) if body is not None else None
+                if bt is not None and "xss" not in bt.sanitized:
+                    self.sink_reached(bt, "xss", "HTTP response body (string returned from a view)", ins.node)
         # Branch and Raise carry no data flow
+
+    # -- constants and containers ------------------------------------------------------------
+
+    def build(self, ins: il.Build):
+        if ins.kind == "select" and ins.cond is not None:
+            c = self.cval(ins.cond)
+            if c is not _NO:                     # `a if <constant> else b` is one of them, statically
+                chosen = ins.parts[0] if c else ins.parts[1]
+                self.bind(ins.dst, self.val(chosen))
+                self.set_const(ins.dst, self.cval(chosen))
+                return
+        self.bind(ins.dst, merge(*[self.val(p) for p in ins.parts]))
+        if ins.kind in ("tuple", "list", "set"):
+            vals = [self.cval(p) for p in ins.parts]
+            if all(v is not _NO for v in vals) and len(vals) < 256:
+                self.set_const(ins.dst, tuple(vals))
+
+    def shape(self, op) -> Optional[Tuple[str, Optional[tuple], Optional[list]]]:
+        """For a temporary built by a list or dict display with constant keys: (kind, keys,
+        values) so the slots can be tracked once it is assigned to a variable."""
+        d = self.fn.defs.get(op.name) if isinstance(op, il.Var) and op.is_temp else None
+        if not isinstance(d, il.Build):
+            return None
+        if d.kind == "list" and isinstance(d.node, ast.List) and not any(isinstance(e, ast.Starred) for e in d.node.elts):
+            return "list", tuple((i,) for i in range(len(d.parts))), list(d.parts)
+        if d.kind == "dict" and isinstance(d.node, ast.Dict) and None not in d.node.keys:
+            n = len(d.node.keys)
+            keys = [self.cval(k) for k in d.parts[:n]]
+            if all(k is not _NO and isinstance(k, (str, int, bytes, bool)) for k in keys):
+                return "dict", tuple((k,) for k in keys), list(d.parts[n:])
+        return None
+
+    def copy_shape(self, src, dst: str):
+        sh = self.shape(src)
+        if sh is not None:
+            kind, keys, values = sh
+            self.env[dst] = None
+            for key, v in zip(keys, values):
+                self.store_slot(dst, key, self.val(v))
+            if kind == "list":
+                self.consts[dst + "#len"] = len(keys)
+        elif isinstance(src, il.Var) and not src.is_temp and self.has_keys:
+            prefix = src.name + "["              # an alias: same slots
+            for k in [k for k in self.env if k.startswith(prefix)]:
+                self.env[dst + k[len(src.name):]] = self.env[k]
+            n = self.consts.get(src.name + "#len")
+            if n is not None:
+                self.consts[dst + "#len"] = n
+
+    def store_slot(self, path: str, key: tuple, t: Optional[Taint]):
+        self.env[key_name(path, key)] = t
+        self.has_keys = True
+        n = self.consts.get(path + "#len")
+        if n is not None and not (len(key) == 1 and isinstance(key[0], int) and 0 <= key[0] < n):
+            self.consts.pop(path + "#len", None)  # not a list index we know: no longer a known list
+
+    def slots(self, path: str) -> Dict[tuple, Optional[Taint]]:
+        prefix = path + "["
+        out = {}
+        for k, v in self.env.items():
+            if k.startswith(prefix) and k.endswith("]"):
+                try:
+                    out[ast.literal_eval(k[len(prefix):-1])] = v
+                except (ValueError, SyntaxError):
+                    pass
+        return out
+
+    def flatten(self, path: str, extra: Optional[Taint] = None):
+        """Forget the per-key slots of a container: everything goes into the whole value."""
+        slots = self.slots(path)
+        for key in slots:
+            del self.env[key_name(path, key)]
+        self.consts.pop(path + "#len", None)
+        whole = merge(self.env.get(path), extra, *slots.values())
+        self.env[path] = whole
+
+    def slot_path(self, op) -> Optional[str]:
+        if not isinstance(op, il.Var):
+            return None
+        return self.p.cg.path_of(self.fn, op) if self.p.cg is not None else (None if op.is_temp else op.name)
+
+    def load_sub(self, ins: il.LoadSub) -> Optional[Taint]:
+        whole = self.val(ins.obj)
+        path = self.slot_path(ins.obj)
+        if path and self.has_keys:
+            slots = self.slots(path)
+            if not slots:
+                return whole
+            if path in self.env:
+                whole = self.env[path]
+            key = self.cval(ins.index)
+            if isinstance(key, int) and key < 0 and path + "#len" in self.consts:
+                key = key + self.consts[path + "#len"]
+            if key is not _NO and (key,) in slots:
+                return slots[(key,)]
+            return merge(whole, *slots.values()) if key is _NO else whole
+        return whole
+
+    def container_call(self, ins: il.Call, arg_t) -> Tuple[bool, Optional[Taint]]:
+        """Methods that read or write a container slot under a constant key, and methods that
+        put a value into the object they are called on. Returns (handled, result)."""
+        if ins.receiver is None or not ins.method:
+            return False, None
+        method, path = ins.method, self.slot_path(ins.receiver)
+        if not path or (self.p.cg is not None and id(ins) in self.p.cg.calls):
+            return False, None
+        consts = [self.cval(a) for a in ins.args]
+        n = self.consts.get(path + "#len")
+        if method == "get" and 1 <= len(ins.args) <= 2 and consts[0] is not _NO:
+            slots = self.slots(path)
+            key = tuple(consts) if len(ins.args) == 2 and tuple(consts) in slots else (consts[0],)
+            if key in slots:                     # d.get("k", default) / config.get(section, option)
+                default = arg_t[1] if len(arg_t) == 2 and key == (consts[0],) else None
+                return True, merge(slots[key], default)
+        if method == "set" and len(ins.args) == 3 and consts[0] is not _NO and consts[1] is not _NO:
+            t = arg_t[2]
+            if t is not None:
+                t = t.step(self.ts(ins.node, f"stored into {path}[...]"))
+            self.store_slot(path, (consts[0], consts[1]), t)   # configparser.set(section, option, value)
+            return True, None
+        if n is not None and method == "append" and len(ins.args) == 1:
+            self.store_slot(path, (n,), arg_t[0])
+            self.consts[path + "#len"] = n + 1
+            return True, None
+        if n is not None and method == "pop" and len(ins.args) <= 1 and (not ins.args or isinstance(consts[0], int)):
+            i = consts[0] if ins.args else n - 1
+            i = i + n if i < 0 else i
+            if 0 <= i < n:
+                slots = self.slots(path)
+                result = slots.get((i,))
+                for j in range(i, n):
+                    self.env.pop(key_name(path, (j,)), None)
+                for j in range(i + 1, n):
+                    if (j,) in slots:
+                        self.env[key_name(path, (j - 1,))] = slots[(j,)]
+                self.consts[path + "#len"] = n - 1
+                return True, result
+        if n is not None and method == "insert" and len(ins.args) == 2 and isinstance(consts[0], int) and 0 <= consts[0] <= n:
+            i, slots = consts[0], self.slots(path)
+            for j in range(i, n):
+                self.env.pop(key_name(path, (j,)), None)
+            for j in range(i, n):
+                if (j,) in slots:
+                    self.env[key_name(path, (j + 1,))] = slots[(j,)]
+            self.store_slot(path, (i,), arg_t[1])
+            self.consts[path + "#len"] = n + 1
+            return True, None
+        if method in MUTATORS or (n is not None and method in ("remove", "sort", "reverse", "clear", "pop", "insert")):
+            kept = merge(*arg_t)
+            if kept is not None:
+                kept = kept.step(self.ts(ins.node, f"added to {path}"))
+            if self.slots(path) or n is not None or kept is not None:
+                self.flatten(path, kept)
+        return False, None
+
+    def escaping(self, ins: il.Call, t: Taint) -> Taint:
+        """``s.replace("'", "&apos;")`` (or doubling the quote) leaves no way to end a quoted
+        XPath string. Not counted for SQL: a numeric context (``WHERE id = 1 OR 1=1``) needs
+        no quote at all."""
+        if ins.method == "replace" and len(ins.args) == 2:
+            old, new = self.cval(ins.args[0]), self.cval(ins.args[1])
+            if old in ("'", '"') and isinstance(new, str) and (old not in new or new == old * 2):
+                return t.sanitize({"xpath"})
+        return t
+
+    # constant folding of str methods: name -> lambda receiver: bound method
+    pure_methods = {m: (lambda r, _m=m: getattr(r, _m)) for m in _PURE_METHODS}
+
+    def fold_call(self, ins: il.Call, q: str):
+        vals = [self.cval(a) for a in ins.args]
+        if ins.kwargs or any(v is _NO for v in vals):
+            return _NO
+        if q in _PURE_CALLS and ins.receiver is None:
+            return _fold(_PURE_CALLS[q], *vals)
+        if ins.receiver is not None and ins.method in self.pure_methods:
+            r = self.cval(ins.receiver)
+            if isinstance(r, (str, bytes)):
+                return _fold(self.pure_methods[ins.method](r), *vals)
+        return _NO
 
     def load_attr(self, ins: il.LoadAttr) -> Optional[Taint]:
         if ins.path:
@@ -218,3 +779,150 @@ class FunctionAnalysisV2(FunctionAnalysis):
             if ins.env_path in self.env:
                 return self.env[ins.env_path]
         return self.val(ins.obj)
+
+    # -- objects and calls to project functions ----------------------------------------------
+
+    def copy_fields(self, src, dst: str):
+        """``dst = src``: what is known about the fields of ``src`` now holds for ``dst`` too."""
+        if not isinstance(src, il.Var) or not self.has_fields:
+            return
+        name = self.p.cg.path_of(self.fn, src) if self.p.cg is not None else src.name
+        prefix = name + "."
+        for k in [k for k in self.env if k.startswith(prefix)]:
+            self.env[dst + k[len(name):]] = self.env[k]
+
+    def deep(self, op) -> Optional[Taint]:
+        """Taint of an argument: the value itself or, for an object, any tainted field of it."""
+        t = self.val(op)
+        if t is None and isinstance(op, il.Var) and self.has_fields and self.p.cg is not None:
+            prefix = self.p.cg.path_of(self.fn, op) + "."
+            for k, v in self.env.items():
+                if v is not None and k.startswith(prefix):
+                    return v.weaken()
+        return t
+
+    def summary_call(self, c, receiver, arg_t, kw_t):
+        """Apply the callee's summary: sinks its inputs reach, what it returns, and which
+        fields of the receiver (or of the object being constructed) it taints."""
+        ins, cg = self.cur, self.p.cg
+        q = resolve(ins.name, self.m.aliases) if ins is not None and ins.name else None
+        if q and self.declared_sanitizer(q):
+            return UNRESOLVED                          # a pack says what this function does: trust it
+        r = cg.calls.get(id(ins)) if ins is not None and cg is not None else None
+        summary = self.p.summaries.get(id(r.callee.node)) if r is not None else None
+        if summary is None:
+            return UNRESOLVED
+        callee, ctor = r.callee, r.kind == "ctor"
+        params = callee.params
+        fname = (callee.cls or callee.node.name) if ctor else callee.node.name
+        offset = 1 if r.kind != "function" or callee.is_method else 0
+        target = ins.dst if ctor else r.recv           # whose fields the callee's `self` is
+
+        inputs = []                                    # (summary key, taint, trace message)
+        for i, a in enumerate(ins.args):
+            idx = i + offset
+            pname = params[idx] if idx < len(params) else f"arg{idx}"
+            inputs.append((idx, self.deep(a), f"passed as '{pname}' to {fname}()"))
+        for k, a in ins.kwargs:
+            if k in params:
+                inputs.append((params.index(k), self.deep(a), f"passed as '{k}' to {fname}()"))
+        if r.kind == "method" and r.recv:
+            for key in {k for k in list(summary.returns) + list(summary.sinks) + list(summary.stores)
+                        if isinstance(k, str)}:
+                t = self.env.get(f"{r.recv}.{key[5:]}")
+                if t is None:
+                    t = receiver                       # the object as a whole is tainted
+                inputs.append((key, t, f"'{key[5:]}' of the object used by {fname}()"))
+
+        result = None
+        for key, t, why in inputs:
+            if t is None:
+                continue
+            entered = t.step(self.ts(c, why))
+            for hit in summary.sinks.get(key, []):
+                if hit.category not in t.sanitized:
+                    self.report(replace(entered, steps=entered.steps + hit.steps,
+                                        confidence=min(t.confidence, hit.confidence)), hit)
+            if key in summary.returns and not ctor:
+                result = merge(result, entered.sanitize(summary.returns[key])
+                               .step(self.ts(c, f"returned from {fname}()")))
+            stored = summary.stores.get(key, {})
+            if target:
+                for attr, cats in stored.items():
+                    if attr != "*":
+                        self.set_field(target, attr, entered.sanitize(cats)
+                                       .step(self.ts(c, f"stored in '{attr}' by {fname}()")))
+            if "*" in stored:                          # kept somewhere on the object as a whole
+                whole = entered.sanitize(stored["*"]).weaken().step(self.ts(c, f"through {fname}()"))
+                if ctor:
+                    result = merge(result, whole)
+                elif target:
+                    self.env[target] = merge(self.env.get(target), whole)
+
+        if not self.summary_mode:                      # untrusted data the callee reads by itself
+            if summary.source_return is not None and not ctor:
+                result = merge(result, summary.source_return.step(self.ts(c, f"returned from {fname}()")))
+            if target:
+                for attr, t in summary.source_stores.items():
+                    self.set_field(target, attr, t.step(self.ts(c, f"stored in '{attr}' by {fname}()")))
+        return result
+
+    def store_sinks(self, ins: il.StoreSub, name: str, t: Optional[Taint]):
+        """``session[key] = value`` and other stores the packs declare as sinks."""
+        last = name.rsplit(".", 1)[-1]
+        key_t = self.val(ins.index)
+        for s in self.p.model.STORE_SINKS:
+            if last != s.target or (s.requires_import and not self.imports_any(s.requires_import)):
+                continue
+            for flag, taint, what in ((s.value, t, "value"), (s.key, key_t, "key")):
+                # only the request data itself: a value that went through an unknown call (an ORM
+                # lookup by user name, say) is derived from it, and storing that is the normal case
+                if flag and taint is not None and s.category not in taint.sanitized and taint.confidence == Confidence.HIGH:
+                    self.sink_reached(taint, s.category, f"{s.describe()} ({what})", ins.node)
+                    return
+
+    def response_body(self, op) -> Optional[il.Operand]:
+        """What a view's return value sends as HTML: the value itself, or the first item of a
+        (body, status, headers) tuple. None for a response object, or for a dict or list,
+        which the framework sends as JSON."""
+        if not isinstance(op, il.Var):
+            return None
+        d = self.fn.defs.get(op.name) if op.is_temp else None
+        if isinstance(d, il.Build) and d.kind == "tuple" and d.parts:
+            return self.response_body(d.parts[0])
+        if isinstance(d, il.Build) and d.kind in ("dict", "list"):
+            return None
+        if self.consts.get(op.name) is RESPONSE:
+            return None
+        if not op.is_temp and (self.slots(op.name) or self.consts.get(op.name + "#len") is not None):
+            return None                              # a container built in the view: JSON
+        return op
+
+    def keeps_on_self(self, ins: il.Call, q: str, arg_t, kw_t):
+        """Ways a method keeps a value on its object that field tracking cannot see: handing
+        it to a base class outside the project (``super().__init__(msg)``), ``setattr(self,
+        ...)`` and ``self.__dict__.update(...)``. The object as a whole then carries it."""
+        if self.cls is None or id(ins) in self.p.cg.calls:
+            return
+        kept = None
+        if isinstance(ins.receiver, il.Var):
+            d = self.fn.defs.get(ins.receiver.name)
+            if (isinstance(d, il.Call) and d.name == "super") or \
+                    (isinstance(d, il.LoadAttr) and d.path == "self.__dict__"):
+                kept = merge(*arg_t, *kw_t.values())
+        elif q == "setattr" and len(ins.args) == 3 and ins.args[0] == il.Var("self"):
+            kept = arg_t[2]
+        if kept is not None:
+            self.env["self"] = merge(self.env.get("self"), kept.step(self.ts(ins.node, "kept on the object")))
+
+    def declared_sanitizer(self, q: str) -> bool:
+        """A sanitiser named in full in a pack (``helpers.utils.escape_for_html``), so the
+        pack overrides what the engine would infer from the function's own code."""
+        m = self.p.model
+        return any(q == n or q.endswith("." + n) for n in m.SANITIZERS if "." in n) or \
+            any(q == n or q.endswith("." + n) for n in m.SANITIZE_ALL if "." in n)
+
+    def set_field(self, obj: str, attr: str, t: Taint):
+        path = f"{obj}.{attr}"
+        self.env[path] = merge(self.env.get(path), t)
+        self.has_fields = True

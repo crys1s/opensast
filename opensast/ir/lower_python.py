@@ -143,13 +143,20 @@ class _Lowerer:
                     s = b.succs[0]
                     s.preds.remove(b)
                     for p in b.preds:
+                        last = p.instrs[-1] if p.instrs else None
+                        if isinstance(last, Branch):
+                            if last.on_true is b:
+                                last.on_true = s
+                            if last.on_false is b:
+                                last.on_false = s
                         p.succs = [s if x is b else x for x in p.succs]
                         p.succs = [x for i, x in enumerate(p.succs) if x not in p.succs[:i]]
                         if p not in s.preds:
                             s.preds.append(p)
                     b.preds, b.succs = [], []
                     changed = True
-                elif len(b.preds) == 1 and b.preds[0].succs == [b] and b.preds[0] is not b:
+                elif len(b.preds) == 1 and b.preds[0].succs == [b] and b.preds[0] is not b and \
+                        not (b.preds[0].instrs and isinstance(b.preds[0].instrs[-1], Branch)):
                     p = b.preds[0]
                     p.instrs.extend(b.instrs)
                     p.succs = b.succs
@@ -250,8 +257,9 @@ class _Lowerer:
                     self.expr(child)
 
     def if_(self, s: ast.If):
-        self.emit(Branch(self.expr(s.test)), s.test)
+        br = self.emit(Branch(self.expr(s.test)), s.test)
         then, els, after = self.block("then"), self.block("else"), self.block()
+        br.on_true, br.on_false = then, els
         self.edge(self.cur, then)
         self.edge(self.cur, els)
         self.cur = then
@@ -266,10 +274,12 @@ class _Lowerer:
         header, body, els, after = self.block("loop header"), self.block("loop body"), self.block("loop else"), self.block()
         self.edge(self.cur, header)
         self.cur = header
-        self.emit(Branch(self.expr(s.test)), s.test)
+        br = self.emit(Branch(self.expr(s.test)), s.test)
         self.edge(self.cur, body)
+        br.on_true = body
         if not _is_truthy_constant(s.test):      # `while True` only leaves through break
             self.edge(self.cur, els)
+            br.on_false = els
         self.loop_stack.append((header, after))
         self.cur = body
         self.suite(s.body)
@@ -323,21 +333,74 @@ class _Lowerer:
         self.suite(s.finalbody)
 
     def match_(self, s):
+        """Cases are tried in order: each gets a test block that either enters the case or
+        falls through to the next test. A literal pattern (``case 'A'``, ``case 1 | 2``)
+        becomes a comparison the solver can decide when the subject is a constant."""
         subject = self.expr(s.subject)
-        start, after = self.cur, self.block()
-        self.edge(start, after)                  # no case matched
+        after = self.block()
         for case in s.cases:
-            cb = self.block("case")
-            self.edge(start, cb)
-            self.cur = cb
+            test = self.pattern_test(subject, case.pattern)
+            body, nxt = self.block("case"), self.block("next case")
+            if test is None:                     # irrefutable: `case _` or `case x`
+                self.edge(self.cur, body)
+            else:
+                br = self.emit(Branch(test), case.pattern)
+                br.on_true, br.on_false = body, nxt
+                self.edge(self.cur, body)
+                self.edge(self.cur, nxt)
+            self.cur = body
             for n in ast.walk(case.pattern):
                 if isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name:
                     self.emit(Assign(self.rename(n.name), subject, label=n.name, quiet=True), case.pattern)
             if case.guard is not None:
-                self.expr(case.guard)
+                gb, skip = self.block("case body"), self.block("guard failed")
+                br = self.emit(Branch(self.expr(case.guard)), case.guard)
+                br.on_true, br.on_false = gb, skip
+                self.edge(self.cur, gb)
+                self.edge(self.cur, skip)
+                self.cur = skip
+                self.edge(self.cur, nxt)
+                self.cur = gb
             self.suite(case.body)
             self.edge(self.cur, after)
+            self.cur = nxt
+            if test is None and case.guard is None:
+                self.dead()                      # nothing after an irrefutable case is tried
+        self.edge(self.cur, after)               # no case matched
         self.cur = after
+
+    def pattern_test(self, subject: Operand, pat) -> Optional[Operand]:
+        """An operand that is true when ``pat`` matches, or None if it always matches."""
+        if isinstance(pat, ast.MatchAs) and pat.pattern is None:
+            return None
+        values = self.literal_values(pat)
+        t = self.temp()
+        if values is not None:
+            if len(values) == 1:
+                self.emit(Compare(t, ("==",), (subject, Const(values[0]))), pat)
+            else:
+                self.emit(Compare(t, ("in",), (subject, Const(tuple(values)))), pat)
+        else:                                    # class, sequence, mapping patterns: unknown
+            self.emit(Build(t, "pattern", (subject,)), pat)
+        return Var(t)
+
+    @staticmethod
+    def literal_values(pat) -> Optional[list]:
+        if isinstance(pat, ast.MatchValue) and isinstance(pat.value, ast.Constant):
+            return [pat.value.value]
+        if isinstance(pat, ast.MatchSingleton):
+            return [pat.value]
+        if isinstance(pat, ast.MatchOr):
+            out = []
+            for p in pat.patterns:
+                v = _Lowerer.literal_values(p)
+                if v is None:
+                    return None
+                out += v
+            return out
+        if isinstance(pat, ast.MatchAs) and pat.pattern is not None and pat.name:
+            return _Lowerer.literal_values(pat.pattern)
+        return None
 
     def store(self, target: ast.expr, src: Operand, at: ast.AST):
         if isinstance(target, (ast.Tuple, ast.List)):
@@ -395,8 +458,8 @@ class _Lowerer:
             t = self.temp()
             self.emit(BinOp(t, _BINOPS.get(type(e.op), "?"), left, right), e)
             return Var(t)
-        if isinstance(e, ast.BoolOp):
-            return self.build("select", [self.expr(v) for v in e.values], e)
+        if isinstance(e, ast.BoolOp):            # the value is one of the operands
+            return self.build("or" if isinstance(e.op, ast.Or) else "and", [self.expr(v) for v in e.values], e)
         if isinstance(e, ast.Compare):
             operands = [self.expr(e.left)] + [self.expr(c) for c in e.comparators]
             t = self.temp()
@@ -408,8 +471,11 @@ class _Lowerer:
             self.emit(UnaryOp(t, _UNARY.get(type(e.op), "?"), v), e)
             return Var(t)
         if isinstance(e, ast.IfExp):
-            self.expr(e.test)
-            return self.build("select", [self.expr(e.body), self.expr(e.orelse)], e)
+            cond = self.expr(e.test)
+            body, orelse = self.expr(e.body), self.expr(e.orelse)
+            t = self.temp()
+            self.emit(Build(t, "select", (body, orelse), cond=cond), e)
+            return Var(t)
         if isinstance(e, (ast.List, ast.Tuple, ast.Set)):
             kind = {ast.List: "list", ast.Tuple: "tuple", ast.Set: "set"}[type(e)]
             return self.build(kind, [self.expr(x) for x in e.elts], e)
@@ -447,7 +513,8 @@ class _Lowerer:
         args = tuple(self.expr(a) for a in e.args)
         kwargs = tuple((kw.arg, self.expr(kw.value)) for kw in e.keywords)
         t = self.temp()
-        self.emit(Call(t, dotted(f), args, kwargs, receiver=receiver, func=func), e)
+        self.emit(Call(t, dotted(f), args, kwargs, receiver=receiver, func=func,
+                       method=f.attr if isinstance(f, ast.Attribute) else None), e)
         return Var(t)
 
     def comprehension(self, e) -> Operand:

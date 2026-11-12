@@ -1,0 +1,25 @@
+# OpenSAST model pack. Format: docs/MODELS.md
+
+[pack]
+name = "templates"
+language = "python"
+description = "Template engines and HTML markup: Jinja2, Mako, MarkupSafe."
+
+[[sink]]
+name = "jinja2.Template"
+category = "ssti"
+kwargs = ["source"]
+
+[[sink]]
+name = "mako.template.Template"
+category = "ssti"
+kwargs = ["text"]
+
+[[sink]]
+name = "markupsafe.Markup"
+category = "xss"
+kwargs = ["response", "content"]
+
+[[sanitizer]]
+name = "markupsafe.escape"
+safe_for = ["xss"]

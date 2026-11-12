@@ -1,0 +1,71 @@
+{
+ "tool": "opensast",
+ "targets": {
+  "SARD-CSharp": {
+   "commit": "3b19ead3fa49a1d0fed88724ee0fd1f05652e97d",
+   "scores": {
+    "CWE-22": {
+     "TP": 1068,
+     "FP": 300,
+     "FN": 24,
+     "TN": 472,
+     "recall": 0.978,
+     "precision": 0.781,
+     "fpr": 0.389,
+     "youden": 0.589
+    },
+    "CWE-78": {
+     "TP": 945,
+     "FP": 150,
+     "FN": 21,
+     "TN": 376,
+     "recall": 0.978,
+     "precision": 0.863,
+     "fpr": 0.285,
+     "youden": 0.693
+    },
+    "CWE-89": {
+     "TP": 9450,
+     "FP": 1500,
+     "FN": 210,
+     "TN": 5252,
+     "recall": 0.978,
+     "precision": 0.863,
+     "fpr": 0.222,
+     "youden": 0.756
+    },
+    "CWE-90": {
+     "TP": 945,
+     "FP": 150,
+     "FN": 21,
+     "TN": 376,
+     "recall": 0.978,
+     "precision": 0.863,
+     "fpr": 0.285,
+     "youden": 0.693
+    },
+    "CWE-91": {
+     "TP": 1890,
+     "FP": 300,
+     "FN": 42,
+     "TN": 2244,
+     "recall": 0.978,
+     "precision": 0.863,
+     "fpr": 0.118,
+     "youden": 0.86
+    },
+    "_overall": {
+     "TP": 14298,
+     "FP": 2400,
+     "FN": 318,
+     "TN": 8720,
+     "recall": 0.978,
+     "precision": 0.856,
+     "fpr": 0.216,
+     "youden": 0.762
+    },
+    "_avg_youden": 0.718
+   }
+  }
+ }
+}

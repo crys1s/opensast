@@ -23,7 +23,9 @@ RUN --mount=type=secret,id=ca,required=false \
     fi; \
     useradd --create-home --uid 10001 opensast
 COPY --from=build /dist/*.whl /tmp/
-RUN pip install --no-cache-dir /tmp/*.whl && rm /tmp/*.whl
+RUN --mount=type=secret,id=ca,required=false \
+    if [ -f /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca; fi; \
+    pip install --no-cache-dir /tmp/*.whl && rm /tmp/*.whl   # pulls in tree-sitter and its grammars
 
 # Benchmark image: the runtime plus the harness, Semgrep and the test suite.
 #   docker build --target bench -t opensast-bench .

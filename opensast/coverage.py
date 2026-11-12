@@ -234,10 +234,10 @@ def render_markdown() -> str:
     return "\n".join(out) + "\n"
 
 
-def owasp_table() -> List[dict]:
+def owasp_table(year: int = 2021) -> List[dict]:
     out = []
-    groups = rules.by_owasp()
-    for code, title in rules.OWASP_TOP10.items():
+    groups = rules.by_owasp(year)
+    for code, title in (rules.OWASP_TOP10_2025 if year == 2025 else rules.OWASP_TOP10).items():
         rs = groups[code]
         out.append({"code": code, "title": title, "rules": [r.id for r in rs],
                     "cwes": sorted({c for r in rs for c in r.all_cwes})})

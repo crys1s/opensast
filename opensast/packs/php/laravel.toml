@@ -1,0 +1,87 @@
+# OpenSAST model pack (PHP): Laravel and Symfony. Request data, the query builder's raw-SQL
+# methods, Eloquent mass assignment, redirects and responses. Follows the Laravel 11 and Symfony 7
+# APIs and Psalm's Laravel plugin stubs (MIT).
+
+[pack]
+name = "laravel"
+language = "php"
+description = "Laravel (Illuminate) and Symfony HttpFoundation: requests, DB raw SQL, redirects, responses."
+
+[subtypes]
+"illuminate\\http\\request" = ["symfony\\component\\httpfoundation\\request"]
+"illuminate\\foundation\\http\\formrequest" = ["illuminate\\http\\request"]
+
+[[source]]
+types = ["illuminate\\http\\request"]
+methods = ["input", "query", "post", "get", "all", "only", "except", "cookie", "header", "file", "allfiles",
+           "route", "json", "string", "str", "collect", "keys", "getcontent", "fullurl", "url", "path",
+           "server", "validated", "safe", "integer__never", "{property}"]
+label = "HTTP request data ($request->{method})"
+
+[[source]]
+# Symfony: $request->query->get('x'), $request->request->all(), headers, cookies, files
+types = ["symfony\\component\\httpfoundation\\request"]
+methods = ["query", "request", "cookies", "headers", "files", "attributes", "getcontent", "getrequesturi",
+           "getpathinfo", "getquerystring", "get", "getpayload", "toarray"]
+label = "HTTP request data ($request->{method})"
+
+[[source]]
+# the request() helper: request('name'), request()->input('name')
+functions = ["request"]
+label = "HTTP request data (request())"
+
+[[returns]]
+functions = ["request"]
+returns = "illuminate\\http\\request"
+
+[[sink]]
+types = ["illuminate\\support\\facades\\db", "illuminate\\database\\connection", "illuminate\\database\\databasemanager"]
+methods = ["select", "selectone", "insert", "update", "delete", "statement", "unprepared", "affectingstatement",
+           "raw", "cursor", "scalar"]
+args = [0]
+category = "sql"
+label = "DB::{method}()"
+
+[[sink]]
+# the query builder and Eloquent: raw fragments (Model::whereRaw(...), $q->orderByRaw(...))
+types = ["illuminate\\database\\query\\builder", "illuminate\\database\\eloquent\\builder",
+         "illuminate\\database\\eloquent\\model"]
+methods = ["whereraw", "orwhereraw", "havingraw", "orhavingraw", "orderbyraw", "selectraw", "groupbyraw",
+           "fromraw", "joinraw__never"]
+args = [0]
+category = "sql"
+label = "{method}()"
+
+[[sink]]
+functions = ["redirect"]
+args = [0]
+category = "redirect"
+label = "redirect()"
+
+[[sink]]
+types = ["illuminate\\support\\facades\\redirect", "illuminate\\routing\\redirector"]
+methods = ["to", "away"]
+args = [0]
+category = "redirect"
+label = "Redirect::{method}()"
+
+[[sink]]
+types = ["symfony\\component\\httpfoundation\\redirectresponse"]
+methods = ["<init>"]
+args = [0]
+category = "redirect"
+label = "new RedirectResponse()"
+
+[[sink]]
+# response($html) / new Response($html): written as-is (text/html by default)
+functions = ["response"]
+args = [0]
+category = "xss"
+label = "response()"
+
+[[sink]]
+types = ["symfony\\component\\httpfoundation\\response", "illuminate\\http\\response"]
+methods = ["<init>", "setcontent"]
+args = [0]
+category = "xss"
+label = "Response {method}"

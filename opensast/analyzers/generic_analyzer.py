@@ -34,6 +34,7 @@ class Sink:
     category: str
     label: str
     kind: str = "call"                 # call: (args) | stmt: rest of statement | index: [expr]
+                                       # | receiver: the expression the method is called on
     # category "none" marks an entry that only propagates taint (see taints_first_arg)
     fallback: Optional[str] = None     # rule id when args are dynamic but not tainted
     require: Optional[Pattern] = None  # args must also match this for a taint finding
@@ -272,9 +273,16 @@ class GenericAnalyzer:
                     args_masked = balanced_args(masked, m.end() - 1)
                 elif sink.kind == "index":
                     args_masked = _matching_bracket(masked, m.end() - 1)
+                elif sink.kind == "receiver":            # params[:type].classify.constantize
+                    j = m.start()
+                    while j > 0 and (masked[j - 1].isalnum() or masked[j - 1] in "_.[]:@?!\"' "):
+                        if masked[j - 1] == " " and not masked[j - 2:j - 1] in (",", "["):
+                            break
+                        j -= 1
+                    args_masked = masked[j:m.start()]
                 else:
                     args_masked = statement_from(masked, m.end())
-                arg_offset = m.end()
+                arg_offset = m.start() - len(args_masked) if sink.kind == "receiver" else m.end()
                 if sink.arg is not None:
                     pm = split_args(args_masked)
                     arg_offset += sum(len(x) + 1 for x in pm[:sink.arg])

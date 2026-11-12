@@ -375,7 +375,7 @@ RUBY = LangSpec(
         Sink(rx(r"(?<![\w.:])(?:system|exec|spawn|syscall)\s*\(|\bIO\.popen\s*\(|\bOpen3\.\w+\s*\(|\bKernel\.(?:system|exec|spawn)\s*\("),
              "cmd", "OS command", fallback="SAST-CMDI-002"),
         Sink(rx(r"(?<![\w.:])(?:system|exec|spawn)\s+(?=[\"'%\w])"), "cmd", "OS command", kind="stmt", fallback="SAST-CMDI-002"),
-        Sink(rx(r"(?<![\w.])(?:eval|instance_eval|class_eval|module_eval)\s*[( ]|\.(?:send|public_send|constantize)\b"),
+        Sink(rx(r"(?<![\w.])(?:eval|instance_eval|class_eval|module_eval)\s*[( ]|\.(?:send|public_send)\b"),
              "code", "dynamic code evaluation", kind="stmt"),
         Sink(rx(r"\.(?:where|find_by_sql|order|group|having|select|joins|pluck|from|exists\?|execute|exec_query|select_all|select_value|count_by_sql)\s*\("),
              "sql", "ActiveRecord / SQL query", fallback="SAST-SQLI-002", require=_RUBY_SQL_UNSAFE, arg=0),
@@ -530,6 +530,16 @@ JAVASCRIPT.patterns += _common_patterns("\"'`") + [
     P(rx(r"\b(?:new\s+\w+|\.create|\.insertOne|\.insertMany|\.update|\.updateOne|\.findByIdAndUpdate|\.findOneAndUpdate|Object\.assign|\.build|\.set)\s*\([^)\n]*\breq\.body\s*[,)]|\.\.\.req\.body\b"),
       "SAST-INTEG-004", "The whole request body is bound to a model.", C.MEDIUM),
     P(rx(r"\bignoreExpiration\s*:\s*true"), "SAST-AUTH-001", "JWT expiry is not checked.", C.MEDIUM),
+    # Express res.cookie(name, value) with no options object: no Secure, HttpOnly or SameSite
+    P(rx(r"\bres\.cookie\(\s*['\"`](?P<at>[^'\"`]*(?:sess|sid|token|auth|jwt|login|remember)[^'\"`]*)['\"`]\s*,"
+         r"(?:[^,()]|\([^()]*\))+\)", I),
+      "SAST-CONF-004", "A session cookie is set without options: no Secure, HttpOnly or SameSite flag.", C.MEDIUM),
+    # CORS that reflects any origin and allows credentials: any site can make credentialed requests
+    P(rx(r"(?:\bcors|\brequire\(\s*['\"]cors['\"]\s*\))\(\s*\{(?=[^}]*\bcredentials\s*:\s*true)(?=[^}]*\borigin\s*:\s*(?:true\b|\(|function\b|\w+\s*=>|"
+         r"\[?\s*/\.\*/))[^}]*\}"),
+      "SAST-CONF-003", "CORS reflects any origin and allows credentials, so any site can read authenticated responses."),
+    P(rx(r"Access-Control-Allow-Origin['\"]\s*,\s*(?:req|request)\.(?:headers\.origin|header\(\s*['\"]origin)", I),
+      "SAST-CONF-003", "The request's Origin is echoed in Access-Control-Allow-Origin.", C.MEDIUM),
     P(rx(r"\bjwt\.decode\s*\("), "SAST-AUTH-001", "jwt.decode() does not verify the signature; use jwt.verify().", C.LOW,
       S.MEDIUM, view="masked"),
     P(rx(r"\b(?:console|logger|log)\.\w+\([^;\n]*\b\w*(?:password|passwd|secret|token|apiKey|api_key)\w*\b", I), "SAST-LOG-002",
@@ -746,7 +756,7 @@ CSHARP_EXTRA_PATTERNS = [
       "SAST-DOS-001", "Request size limit removed."),
     P(rx(r"\b(?:ValidateIssuerSigningKey|RequireSignedTokens|ValidateLifetime|RequireExpirationTime)\s*=\s*false\b"), "SAST-AUTH-001",
       "JWT validation is weakened."),
-    P(rx(r"\b(?:ValidateAudience|ValidateIssuer)\s*=\s*false\b"), "SAST-AUTH-001", "JWT audience/issuer is not checked.", C.MEDIUM, S.MEDIUM),
+    P(rx(r"\b(?:ValidateAudience|ValidateIssuer)\s*=\s*false\b"), "SAST-JWT-005", "JWT audience/issuer is not checked.", C.MEDIUM),
     P(rx(r"\bAddJavascriptInterface\s*\("), "SAST-MOBILE-002", "A .NET object is exposed to WebView JavaScript."),
 ] + _common_patterns("\"")
 CSHARP.sinks += CSHARP_EXTRA_SINKS
@@ -899,7 +909,8 @@ RUBY.sinks += [
     Sink(rx(r"\b(?:Rails\.)?logger\.(?:info|debug|warn|error|fatal)\b|\blogger\.\w+\s*\("), "log", "logger call", kind="stmt"),
     Sink(rx(r"\bRegexp\.new\s*\(|\bRegexp\.compile\s*\("), "regex", "Regexp.new()", arg=0),
     Sink(rx(r"\bsession\s*\[[^\]\n]+\]\s*=(?!=)"), "session", "session assignment", kind="stmt"),
-    Sink(rx(r"\b(?:Object\.)?const_get\s*\(|\.safe_constantize\b|\bObject\.const_get\b"), "reflection", "const_get()", kind="stmt"),
+    Sink(rx(r"\b(?:Object\.)?const_get\s*\(|\bObject\.const_get\b"), "reflection", "const_get()", kind="stmt"),
+    Sink(rx(r"\.(?:safe_)?constantize\b"), "reflection", "constantize", kind="receiver"),
     Sink(rx(r"\bERB\.new\s*\(|\bLiquid::Template\.parse\s*\(|\bHaml::Engine\.new\s*\(|\bSlim::Template\.new\s*\("), "ssti",
          "template compiled from a string", arg=0),
     Sink(rx(r"(?<![\w.])sleep\s*\("), "dos", "sleep()"),
@@ -986,7 +997,7 @@ C_CPP.patterns += [
       "SAST-MEM-008", "Pointer freed twice.", C.MEDIUM),
     P(rx(rf"\bdelete\s+(?:\[\]\s*)?([A-Za-z_]\w*)\s*;(?:(?!{_C_STOP})[\s\S]){{0,800}}?(?P<at>\bdelete\s+(?:\[\]\s*)?\1\s*;)", M),
       "SAST-MEM-008", "Object deleted twice.", C.MEDIUM),
-    P(rx(rf"\b(?:free\s*\(\s*([A-Za-z_]\w*)\s*\)|delete\s+(?:\[\]\s*)?([A-Za-z_]\w*))\s*;(?:(?!\b(?:\1|\2)\s*=[^=]|^\}}|\}}[ \t]*\n[ \t]*\n|\breturn\b|\bgoto\b|\bbreak\b|\bcontinue\b|\belse\b|\bexit\s*\(|\babort\s*\()[\s\S]){{0,800}}?(?P<at>\b(?:\1|\2)\s*(?:->|\[)|\b(?:str\w+|mem\w+|printf|puts|fputs|fprintf|sprintf|snprintf|fwrite)\s*\([^;]*\b(?:\1|\2)\b)", M),
+    P(rx(r"\b(?:free\s*\(\s*([A-Za-z_]\w*)\s*\)|delete\s+(?:\[\]\s*)?([A-Za-z_]\w*))\s*;(?:(?!\b(?:\1|\2)\s*=[^=]|^\}|\}[ \t]*\n[ \t]*\n|\breturn\b|\bgoto\b|\bbreak\b|\bcontinue\b|\belse\b|\bexit\s*\(|\babort\s*\()[\s\S]){0,800}?(?P<at>\b(?:\1|\2)\s*(?:->|\[)|\b(?:str\w+|mem\w+|printf|puts|fputs|fprintf|sprintf|snprintf|fwrite)\s*\([^;]*\b(?:\1|\2)\b)", M),
       "SAST-MEM-009", "Pointer used after free/delete.", C.MEDIUM),
     P(rx(r"\b(\w+)\s*\[\s*sizeof\s*\(?\s*\1\s*\)?\s*\]\s*=(?!=)"), "SAST-MEM-011", "Write one past the end of the buffer (index == size)."),
     P(rx(r"\b(\w+)\s*\[\s*sizeof\s*\(?\s*\1\s*\)?\s*\](?!\s*=(?!=))"), "SAST-MEM-010", "Read one past the end of the buffer (index == size)."),
@@ -1243,3 +1254,80 @@ VBNET = LangSpec(
 
 ALL = [JAVASCRIPT, JAVA, CSHARP, PHP, GO, RUBY, C_CPP, RUST, ASPX, VBNET]
 BY_EXTENSION = {ext: spec for spec in ALL for ext in spec.extensions}
+
+
+# ----------------------------------------------------------------------------------------------
+# JWT and OAuth (plan G6.9): signing keys, algorithms, claims, lifetimes, state/PKCE, redirect URIs
+# ----------------------------------------------------------------------------------------------
+_SENSITIVE_CLAIM = r"(?:password|passwd|pwd|password_?hash|passwordHash|hash|salt|ssn|social_?security|credit_?card|card_?number|cardNumber|cvv|pin|secret|api_?key|apiKey)"
+_LONG_DAYS = r"(?:[3-9]\d|\d{3,})\s*(?:d|days?)|\d+\s*(?:y|yrs?|years?)|(?:[5-9]|\d{2,})\s*(?:w|weeks?)|(?:[7-9]\d{2}|\d{4,})\s*(?:h|hrs?|hours?)"
+_WILDCARD_REDIRECT = r"redirect[_-]?ur[il]s?['\"]?\s*[:=]\s*\[?[^\]\n;]*['\"`][a-z][\w+.-]*://[^'\"`\n]*\*"
+_OAUTH_COMMON = [
+    P(rx(_WILDCARD_REDIRECT, I), "SAST-OAUTH-002", "An OAuth redirect URI contains a wildcard.", C.MEDIUM, view="code"),
+]
+JAVASCRIPT.patterns += _OAUTH_COMMON + [
+    P(rx(r"\bjwt\.verify\s*\((?![^;]{0,400}\balgorithms\b)"), "SAST-JWT-001",
+      "jwt.verify() is called without an algorithms list.", C.LOW, view="code"),
+    P(rx(r"\balgorithms\s*:\s*\[(?=[^\]]*['\"`]HS\d{3}['\"`])(?=[^\]]*['\"`](?:RS|ES|PS)\d{3}['\"`])[^\]]*\]"), "SAST-JWT-001",
+      "The allowed JWT algorithms mix HMAC and public-key algorithms (algorithm confusion).", C.HIGH, view="code"),
+    P(rx(r"\bjwt\.(?:sign|verify)\s*\(\s*(?:\{[^{}]*\}|[^,;()]+(?:\([^()]*\))?)\s*,\s*['\"`][^'\"`\n]{1,64}['\"`]"), "SAST-JWT-002",
+      "The JWT key is a string literal.", C.HIGH, view="code"),
+    P(rx(r"\bprocess\.env\.\w*(?:JWT|TOKEN|SECRET|SIGNING)\w*\s*(?:\|\||\?\?)\s*['\"`]", I), "SAST-JWT-002",
+      "The JWT secret falls back to a literal when the variable is unset.", C.MEDIUM, view="code"),
+    P(rx(r"\bnew\s+SignJWT\b[\s\S]{0,300}?\.sign\s*\(\s*new\s+TextEncoder\(\)\.encode\s*\(\s*['\"`]"), "SAST-JWT-002",
+      "The JWT key is a string literal.", C.HIGH, view="code"),
+    P(rx(rf"\bjwt\.sign\s*\(\s*\{{[^}}]{{0,400}}?\b{_SENSITIVE_CLAIM}\b\s*[:,}}]", I), "SAST-JWT-003",
+      "A sensitive field is put into the JWT payload.", C.MEDIUM, view="masked"),
+    P(rx(r"\bjwt\.sign\s*\(\s*(?:user|account|profile|member|customer)(?:\.(?:toJSON|get|dataValues|_doc)(?:\(\s*\))?)?\s*,", I),
+      "SAST-JWT-003", "A whole user object, which may include the password hash, is put into the JWT payload.", C.LOW,
+      view="masked"),
+    P(rx(rf"\bexpiresIn\s*:\s*(?:['\"`]\s*(?:{_LONG_DAYS})\s*['\"`]|(?:\d{{8,}}|[3-9]\d{{6}})\b)", I), "SAST-JWT-004",
+      "The token lifetime is longer than 30 days.", C.HIGH, view="code"),
+    P(rx(r"\b(?:passport\.use|new\s+\w*Strategy)\b[\s\S]{0,600}?\bstate\s*:\s*false\b"), "SAST-OAUTH-001",
+      "The OAuth state check is disabled.", C.HIGH, view="code"),
+    P(rx(r"\bpkce\s*:\s*false\b|\bcode_?[cC]hallenge_?[mM]ethod\s*:\s*['\"`]plain['\"`]"), "SAST-OAUTH-001",
+      "PKCE is disabled or uses the plain method.", C.HIGH, view="code"),
+    P(rx(r"\bresponse_?[tT]ype\s*:\s*['\"`](?:id_token\s+)?token(?:\s+id_token)?['\"`]"), "SAST-OAUTH-001",
+      "The OAuth implicit flow returns tokens in the URL fragment.", C.MEDIUM, S.LOW, view="code"),
+]
+JAVA.patterns += _OAUTH_COMMON + [
+    P(rx(r"\b(?:Keys\.hmacShaKeyFor|Algorithm\.HMAC(?:256|384|512))\s*\(\s*\"[^\"]*\""), "SAST-JWT-002",
+      "The JWT key is a string literal.", C.HIGH, view="code"),
+    P(rx(r"\.(?:signWith|setSigningKey|verifyWith)\s*\((?:\s*SignatureAlgorithm\.\w+\s*,)?\s*\"[^\"]*\"(?:\.getBytes\([^)]*\))?\s*\)"),
+      "SAST-JWT-002", "The JWT key is a string literal.", C.HIGH, view="code"),
+    P(rx(r"@Value\s*\(\s*\"\$\{\s*[\w.-]*(?:jwt|token|secret|signing)[\w.-]*\s*:\s*[^}\"]{4,}\}\"\s*\)", I), "SAST-JWT-002",
+      "The JWT secret property has a literal default value.", C.MEDIUM, view="code"),
+    P(rx(rf"\.(?:claim|withClaim)\s*\(\s*\"{_SENSITIVE_CLAIM}\"", I), "SAST-JWT-003",
+      "A sensitive value is put into a JWT claim.", C.MEDIUM, view="code"),
+    P(rx(r"AuthorizationGrantType\.IMPLICIT\b"), "SAST-OAUTH-001", "The OAuth implicit flow is enabled.", C.MEDIUM, S.LOW),
+]
+CSHARP.patterns += _OAUTH_COMMON + [
+    P(rx(r"\bnew\s+SymmetricSecurityKey\s*\(\s*Encoding\.\w+\.GetBytes\s*\(\s*\"[^\"]*\"\s*\)"), "SAST-JWT-002",
+      "The JWT key is a string literal.", C.HIGH, view="code"),
+    P(rx(rf"\bnew\s+Claim\s*\(\s*\"{_SENSITIVE_CLAIM}\"", I), "SAST-JWT-003", "A sensitive value is put into a JWT claim.",
+      C.MEDIUM, view="code"),
+    P(rx(r"\bExpires\s*=\s*DateTime(?:Offset)?\.(?:Utc)?Now\s*\.\s*Add(?:Days\s*\(\s*(?:[3-9]\d|\d{3,})|Years\s*\(|"
+         r"Months\s*\(\s*(?:[2-9]|\d{2,})|Hours\s*\(\s*(?:[7-9]\d{2}|\d{4,}))"), "SAST-JWT-004",
+      "The token lifetime is longer than 30 days.", C.HIGH),
+    P(rx(r"\bClockSkew\s*=\s*TimeSpan\.From(?:Days|Hours)\s*\("), "SAST-JWT-004", "Token clock skew of an hour or more.", C.MEDIUM),
+    P(rx(r"\bUsePkce\s*=\s*false\b"), "SAST-OAUTH-001", "PKCE is disabled.", C.HIGH),
+    P(rx(r"\bResponseType\s*=\s*(?:OpenIdConnectResponseType\.(?:IdToken|IdTokenToken)\b|\"(?:id_token(?:\s+token)?|token)\")"),
+      "SAST-OAUTH-001", "The OpenID Connect implicit flow is used.", C.MEDIUM, S.LOW, view="code"),
+]
+PHP.patterns += _OAUTH_COMMON + [
+    P(rx(r"\bJWT::(?:encode|decode)\s*\([^,;]+,\s*['\"][^'\"\n]{1,64}['\"]|\bnew\s+Key\s*\(\s*['\"][^'\"\n]{1,64}['\"]"),
+      "SAST-JWT-002", "The JWT key is a string literal.", C.HIGH, view="code"),
+    P(rx(rf"\bJWT::encode\s*\(\s*\[[^\]]{{0,400}}?['\"]{_SENSITIVE_CLAIM}['\"]\s*=>", I), "SAST-JWT-003",
+      "A sensitive field is put into the JWT payload.", C.MEDIUM, view="code"),
+]
+GO.patterns += _OAUTH_COMMON + [
+    P(rx(r"\bjwt\.Parse(?:WithClaims)?\s*\((?![\s\S]{0,600}?(?:\.Method\b|WithValidMethods|SigningMethodHMAC|SigningMethodRSA|SigningMethodECDSA))"),
+      "SAST-JWT-001", "The key function does not check the token's signing method.", C.LOW, view="code"),
+    P(rx(r"\.SignedString\s*\(\s*\[\]byte\s*\(\s*\"[^\"]*\"\s*\)|return\s+\[\]byte\s*\(\s*\"[^\"]+\"\s*\)\s*,\s*nil"),
+      "SAST-JWT-002", "The JWT key is a string literal.", C.HIGH, view="code"),
+]
+RUBY.patterns += _OAUTH_COMMON + [
+    P(rx(r"\bJWT\.(?:encode|decode)\s*\(?\s*[^,\n]+,\s*['\"][^'\"\n]{1,64}['\"]"), "SAST-JWT-002", "The JWT key is a string literal.",
+      C.HIGH, view="code"),
+    P(rx(r"\bJWT\.decode\s*\(?\s*[^,\n]+,\s*[^,\n]+,\s*false\b"), "SAST-AUTH-001", "JWT.decode() with verification off.", C.HIGH),
+]

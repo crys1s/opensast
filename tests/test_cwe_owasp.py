@@ -208,7 +208,7 @@ class NewLanguages(unittest.TestCase):
     def scan_snippet(self, name, text):
         d = tempfile.mkdtemp()
         try:
-            with open(os.path.join(d, name), "w") as fh:
+            with open(os.path.join(d, name), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
             return {(f.rule.id, f.line) for f in scan(d, ScanOptions()).findings}
         finally:

@@ -1,0 +1,15 @@
+# OpenSAST model pack. Format: docs/MODELS.md
+
+[pack]
+name = "pymongo"
+language = "python"
+description = "MongoDB (PyMongo) queries that accept a whole filter document."
+
+[[sink]]
+methods = [
+    "find", "find_one", "find_one_and_update", "find_one_and_delete", "update_one",
+    "update_many", "delete_one", "delete_many", "count_documents", "aggregate", "distinct",
+]
+category = "nosql"
+kwargs = ["filter"]
+condition = "mongo"

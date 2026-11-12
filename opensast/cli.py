@@ -7,6 +7,7 @@
     opensast owasp            OWASP Top 10 (2021) categories and the rules in each
     opensast cwe              CWE coverage per language against the Mend SAST CWE list
     opensast il FILE.py       print the intermediate language and control-flow graph of a Python file
+    opensast packs            list the model packs (sources, sinks, sanitisers) the Python engine loads
 """
 from __future__ import annotations
 
@@ -25,24 +26,40 @@ EXIT_OK, EXIT_FINDINGS, EXIT_ERROR = 0, 1, 2
 
 
 def _common(s: argparse.ArgumentParser, fail_default: str = "high", confidence_default: str = "low"):
-    s.add_argument("-f", "--format", choices=sorted(RENDERERS), default="text")
-    s.add_argument("-o", "--output", help="write the report to this file instead of stdout")
-    s.add_argument("--min-severity", default="low", type=str.upper, choices=[x.name for x in Severity],
-                   help="hide findings below this severity (default: low)")
-    s.add_argument("--min-confidence", default=confidence_default, type=str.upper,
-                   choices=[x.name for x in Confidence],
-                   help=f"hide findings below this confidence (default: {confidence_default})")
-    s.add_argument("--fail-on", default=fail_default, type=str.upper, choices=[x.name for x in Severity] + ["NEVER"],
-                   help=f"exit with code 1 if a finding at or above this severity remains (default: {fail_default})")
-    s.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB",
-                   help="exclude files or directories matching GLOB (repeatable)")
-    s.add_argument("--no-default-excludes", action="store_true", help="also scan node_modules, venv, build, ...")
-    s.add_argument("--baseline", help="JSON report from an earlier scan; its findings are not reported again")
-    s.add_argument("--write-baseline", metavar="FILE", help="write the current findings as a baseline and exit 0")
-    s.add_argument("--show-suppressed", action="store_true", help="include findings suppressed inline")
-    s.add_argument("--color", choices=["auto", "always", "never"], default="auto")
-    s.add_argument("--owasp", metavar="CODES", help="only report these OWASP Top 10 categories, e.g. A01,A03")
-    s.add_argument("--cwe", metavar="IDS", help="only report findings mapped to these CWEs, e.g. 79,89,CWE-22")
+    out = s.add_argument_group("report")
+    out.add_argument("-f", "--format", choices=sorted(RENDERERS), default="text",
+                     help="text (terminal, the default), html (a page to open or share), markdown (pull requests, wikis), json, or sarif (GitHub code scanning, IDEs)")
+    out.add_argument("-o", "--output", help="write the report to this file instead of stdout")
+    out.add_argument("--color", choices=["auto", "always", "never"], default="auto")
+    out.add_argument("--show-suppressed", action="store_true", help="include findings suppressed inline")
+    flt = s.add_argument_group("which findings to report")
+    flt.add_argument("--min-severity", default="low", type=str.upper, choices=[x.name for x in Severity],
+                     help="hide findings below this severity (default: low)")
+    flt.add_argument("--min-confidence", default=confidence_default, type=str.upper,
+                     choices=[x.name for x in Confidence],
+                     help=f"hide findings below this confidence (default: {confidence_default})")
+    flt.add_argument("--owasp", metavar="CODES", help="only report these OWASP Top 10 categories: A01,A03 (2021) "
+                     "or 2025:A01,2025:A10 (2025)")
+    flt.add_argument("--cwe", metavar="IDS", help="only report findings mapped to these CWEs, e.g. 79,89,CWE-22")
+    flt.add_argument("--checklist", metavar="IDS", help="only report findings for these pentest checklist items: wstg, "
+                     "api2023, WSTG-ATHZ-04, API1 (see opensast checklist)")
+    fs = s.add_argument_group("which files to scan")
+    fs.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB",
+                    help="exclude files or directories matching GLOB (repeatable)")
+    fs.add_argument("--no-default-excludes", action="store_true", help="also scan node_modules, venv, build, ...")
+    fs.add_argument("--include-minified", action="store_true",
+                    help="analyse minified or bundled JavaScript too (skipped by default; still checked for secrets)")
+    fs.add_argument("--no-routes", action="store_true",
+                    help="skip the route inventory and its access-control checks (SAST-ACL-*, SAST-RATE-001)")
+    ci = s.add_argument_group("CI and baselines")
+    ci.add_argument("--fail-on", default=fail_default, type=str.upper, choices=[x.name for x in Severity] + ["NEVER"],
+                    help=f"exit with code 1 if a finding at or above this severity remains (default: {fail_default})")
+    ci.add_argument("--baseline", help="JSON report from an earlier scan; its findings are not reported again")
+    ci.add_argument("--write-baseline", metavar="FILE", help="write the current findings as a baseline and exit 0")
+    s._report_group = out
+    s.add_argument("--config", metavar="FILE",
+                   help="settings file (default: .opensast.toml in the current directory, if there is one); "
+                        "command-line options override it")
 
 
 def _secret_options(s: argparse.ArgumentParser, flag: str = "--verify"):
@@ -58,33 +75,135 @@ def _secret_options(s: argparse.ArgumentParser, flag: str = "--verify"):
     g.add_argument("--detectors-config", metavar="FILE", help="JSON file with custom detectors")
 
 
+SCAN_EXAMPLES = """\
+examples:
+  opensast scan .                                  scan the current directory, text report
+  opensast scan src -f sarif -o opensast.sarif     SARIF for GitHub code scanning or an IDE
+  opensast scan . -f html -o report.html           a report to open in a browser or attach to a ticket
+  opensast scan . -f markdown -o report.md         a report for a pull-request comment or a wiki
+  opensast scan . --min-severity high --fail-on critical
+  opensast scan . --owasp A03 --cwe 89,79          only injection, SQLi and XSS findings
+  opensast scan . -e "tests/**" -e "vendor/**"     skip paths
+  opensast scan . --local-sources                  CLI tools and jobs: argv, stdin, files are untrusted
+  opensast scan . --engine python=v1 --compare     what the old Python engine reports differently
+  opensast scan . --models my-packs/               add your framework's or project's sources and sinks
+  opensast scan . --baseline old.json              only findings that are new since old.json
+  opensast scan . --review                         an LLM agent (Amazon Bedrock) checks each finding
+  opensast scan . --review-hunt --review-provider anthropic --review-dry-run
+
+settings file: put options you always use in .opensast.toml (or pass --config FILE); the
+command line overrides it. Keys are the long option names:
+
+  [scan]
+  exclude = ["tests/**", "vendor/**"]
+  min-severity = "medium"
+  engine = ["python=v2"]
+  local-sources = false
+  models = ["opensast-packs/"]
+
+see also: opensast engines, opensast rules, opensast packs, opensast owasp, opensast cwe, opensast checklist,
+opensast routes
+"""
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="opensast", description="Static application security testing scanner.")
     p.add_argument("--version", action="version", version=f"opensast {__version__}")
     sub = p.add_subparsers(dest="command")
 
-    s = sub.add_parser("scan", help="scan a file or directory with SAST rules and secret detectors")
-    s.add_argument("path", nargs="?", default=".")
+    s = sub.add_parser("scan", help="scan a file or directory with SAST rules and secret detectors",
+                       description="Scan a file or directory: taint tracking, pattern rules, config and "
+                                   "dependency checks, and secret detection.",
+                       epilog=SCAN_EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)
+    s.add_argument("path", nargs="?", default=".", help="file or directory to scan (default: .)")
     _common(s)
-    s.add_argument("--rule", action="append", default=[], metavar="ID", help="only run these rules")
-    s.add_argument("--disable", action="append", default=[], metavar="ID", help="disable a rule")
-    s.add_argument("--no-secrets", action="store_true", help="skip hard-coded secret detection")
-    s.add_argument("--local-sources", action="store_true",
-                   help="threat model: also treat command-line args, stdin and input() as untrusted "
-                        "(always on for C/C++)")
-    s.add_argument("--no-trace", action="store_true", help="do not print data-flow traces in text output")
-    s.add_argument("--osv", action="store_true",
-                   help="also look up every pinned dependency in the OSV.dev vulnerability database (sends package "
-                        "names and versions to api.osv.dev)")
-    s.add_argument("--engine", action="append", default=[], metavar="LANG=VERSION",
-                   help="use another analysis engine for a language, e.g. python=v2 (the IL and "
-                        "control-flow-graph taint solver); the default is v1")
-    s.add_argument("--compare", action="store_true",
-                   help="with --engine: scan with the default and the selected engine and print only the "
-                        "findings that differ; exits 1 if there are any")
+    an = s.add_argument_group("analysis: engines, threat model, models")
+    an.add_argument("--engine", action="append", default=[], metavar="LANG=ENGINE",
+                    help="pick the engine for a language (repeatable, or comma-separated): python=v2 (default) "
+                         "or python=v1 (the 0.4 engine, kept for one release); java, csharp, php and javascript "
+                         "have one engine, treesitter. `opensast engines` lists them")
+    an.add_argument("--compare", action="store_true",
+                    help="with --engine: scan with the default and the selected engine and print only the "
+                         "findings that differ; exits 1 if there are any")
+    an.add_argument("--local-sources", action="store_true",
+                    help="threat model: also treat command-line arguments, stdin, files, the environment and "
+                         "command output as untrusted (always on for C/C++)")
+    an.add_argument("--models", action="append", default=[], metavar="PATH",
+                    help="extra model pack (sources, sinks, sanitisers): a .toml file or a folder (repeatable); "
+                         "packs of every language can be mixed; see docs/MODELS.md and `opensast packs`")
+    an.add_argument("--no-builtin-models", action="store_true",
+                    help="load only the packs given with --models (to test a pack on its own)")
+    ru = s.add_argument_group("rules and checks")
+    ru.add_argument("--rule", action="append", default=[], metavar="ID", help="only run these rules (see `opensast rules`)")
+    ru.add_argument("--disable", action="append", default=[], metavar="ID", help="disable a rule (repeatable)")
+    ru.add_argument("--no-secrets", action="store_true", help="skip hard-coded secret detection")
+    ru.add_argument("--osv", action="store_true",
+                    help="also look up every pinned dependency in the OSV.dev vulnerability database (sends "
+                         "package names and versions to api.osv.dev)")
+    ai = s.add_argument_group(
+        "AI helper (optional; sends small code snippets to a model)",
+        "Explains findings and suggests fixes (--ai-explain) and summarises the report (--ai-summary) with a "
+        "model on Amazon Bedrock or the Anthropic API. Each explanation sends the finding and about 17 lines "
+        "around it; the summary sends the findings list, no code. Secrets are never sent.")
+    ai.add_argument("--ai-explain", action="store_true", help="explain each finding and suggest a fix")
+    ai.add_argument("--ai-summary", action="store_true", help="write a short summary at the top of the report")
+    ai.add_argument("--ai-provider", choices=["bedrock", "anthropic"], default="bedrock",
+                    help="bedrock (default: your AWS credentials, needs boto3) or anthropic (ANTHROPIC_API_KEY); "
+                         "also the default for --review")
+    ai.add_argument("--ai-model", metavar="ID",
+                    help="model or inference profile id (default: us.anthropic.claude-sonnet-5-5 on Bedrock)")
+    ai.add_argument("--ai-region", metavar="REGION", help="AWS Region for Bedrock (default: your AWS config)")
+    ai.add_argument("--ai-aws-profile", metavar="NAME", help="AWS profile for Bedrock")
+    ai.add_argument("--ai-max-findings", type=int, default=15, metavar="N",
+                    help="explain at most N findings, most severe first (default 15)")
+    ai.add_argument("--ai-min-severity", choices=[x.name for x in Severity], default="LOW",
+                    help="only explain findings of at least this severity (default LOW)")
+    ai.add_argument("--ai-context-lines", type=int, default=8, metavar="N",
+                    help="lines of code sent on each side of a finding (default 8)")
+    ai.add_argument("--ai-max-tokens", type=int, default=400_000, metavar="N",
+                    help="stop after N tokens in and out in total (default 400,000)")
+    ai.add_argument("--ai-cache", metavar="FILE", help="reuse answers kept in FILE while the code is unchanged")
+    ai.add_argument("--ai-dry-run", action="store_true",
+                    help="print exactly what would be sent, without calling a model")
+    rv = s.add_argument_group(
+        "agentic review (optional; sends findings and the code the agent reads to a model)",
+        "A language model checks each finding against the code and adds a verdict, its reasoning and a fix; "
+        "no finding is removed. Read-only tools, confined to the scanned folder; secrets are never sent.")
+    rv.add_argument("--review", action="store_true", help="review the findings with an LLM agent")
+    rv.add_argument("--review-hunt", action="store_true",
+                    help="also let the agent look for vulnerabilities the scanner missed in the files with the "
+                         "most findings (reported as SAST-AI-001, unverified); implies --review")
+    rv.add_argument("--review-provider", choices=["bedrock", "anthropic"], default=None,
+                    help="bedrock or anthropic (default: --ai-provider, which defaults to bedrock)")
+    rv.add_argument("--review-model", metavar="ID",
+                    help="model or inference profile id (default: --ai-model, or us.anthropic.claude-sonnet-5-5 "
+                         "on Bedrock and claude-sonnet-5-5 on the Anthropic API)")
+    rv.add_argument("--review-region", metavar="REGION", help="AWS Region for Bedrock (default: --ai-region)")
+    rv.add_argument("--review-aws-profile", metavar="NAME", help="AWS profile for Bedrock (default: --ai-aws-profile)")
+    rv.add_argument("--review-max-findings", type=int, default=25, metavar="N",
+                    help="review at most N findings, most severe first (default 25)")
+    rv.add_argument("--review-min-severity", choices=[x.name for x in Severity], default="LOW",
+                    help="only review findings of at least this severity (default LOW)")
+    rv.add_argument("--review-hunt-files", type=int, default=8, metavar="N",
+                    help="with --review-hunt: how many files the agent reviews (default 8)")
+    rv.add_argument("--review-max-calls", type=int, default=300, metavar="N",
+                    help="stop after N model calls in total (default 300)")
+    rv.add_argument("--review-max-tokens", type=int, default=3_000_000, metavar="N",
+                    help="stop after N tokens in and out in total (default 3,000,000)")
+    rv.add_argument("--review-workers", type=int, default=4, metavar="N", help="findings reviewed in parallel (default 4)")
+    rv.add_argument("--review-cache", metavar="FILE",
+                    help="keep verdicts in FILE and reuse them while the finding, model and file are unchanged")
+    rv.add_argument("--review-dry-run", action="store_true",
+                    help="show what would be sent to the model, without calling it")
+    rv.add_argument("--review-gate", action="store_true",
+                    help="findings the agent judges false positive with high confidence do not count for "
+                         "--fail-on (they are still reported)")
+    s._report_group.add_argument("--no-trace", action="store_true", help="do not print data-flow traces in text output")
     _secret_options(s, "--verify-secrets")
 
+    p._subs = {"scan": s}
     g = sub.add_parser("secrets", help="find secrets in a directory or in a git repository's history")
+    p._subs["secrets"] = g
     g.add_argument("target", nargs="?", default=".", help="directory, git repository path, or git URL")
     g.add_argument("--git", action="store_true",
                    help="scan every commit on every branch (finds secrets that were later deleted)")
@@ -95,19 +214,87 @@ def _parser() -> argparse.ArgumentParser:
     _common(g, fail_default="high", confidence_default="medium")
     _secret_options(g)
 
+    sub.add_parser("engines", help="which engine analyses each language, the default, and how to switch")
     r = sub.add_parser("rules", help="list SAST rules")
     r.add_argument("--owasp", metavar="CODES", help="only rules in these OWASP categories")
     r.add_argument("--cwe", metavar="IDS", help="only rules mapped to these CWEs")
+    r.add_argument("--checklist", metavar="IDS", help="only rules for these checklist items (wstg, api2023, WSTG-ATHZ-04)")
     sub.add_parser("detectors", help="list secret detectors")
-    o = sub.add_parser("owasp", help="OWASP Top 10 (2021) coverage")
+    o = sub.add_parser("owasp", help="OWASP Top 10 coverage (2021, or --year 2025)")
     o.add_argument("-f", "--format", choices=["text", "json"], default="text")
-    i = sub.add_parser("il", help="print the IL and control-flow graph of a Python file (what engine v2 analyses)")
+    o.add_argument("--year", type=int, choices=[2021, 2025], default=2021)
+    i = sub.add_parser("il", help="print the IL and control-flow graph of a Python file (what the Python engine analyses)")
     i.add_argument("file")
     i.add_argument("--function", metavar="NAME", help="only this function (use Class.method for methods)")
+    pk = sub.add_parser("packs", help="list the model packs an engine loads, and validate extra ones")
+    pk.add_argument("--models", action="append", default=[], metavar="PATH", help="also load these packs")
+    pk.add_argument("--language", choices=["python", "java", "csharp", "php", "javascript"], default="python",
+                    help="which engine's packs (java, csharp, php: the tree-sitter engines)")
+    pk.add_argument("-v", "--verbose", action="store_true", help="list every source, sink and sanitiser")
+    ck = sub.add_parser("checklist", help="which rules cover each OWASP WSTG test and API Top 10 2023 risk")
+    ck.add_argument("--family", choices=["all", "wstg", "api2023"], default="all")
+    ck.add_argument("-f", "--format", choices=["text", "json", "markdown"], default="text")
+    ck.add_argument("--all", action="store_true", help="also list items no rule covers")
+    rt = sub.add_parser("routes", help="list the HTTP routes of an application with the guards that protect them",
+                        description="Route inventory: method, path, handler and the authentication or authorisation "
+                                    "guards that apply, for Flask, FastAPI, Django/DRF, Express, NestJS, Next.js, Spring, "
+                                    "JAX-RS, servlets, ASP.NET Core, Laravel, Symfony, Slim, Rails and Go routers.")
+    rt.add_argument("path", nargs="?", default=".")
+    rt.add_argument("-f", "--format", choices=["text", "json", "csv"], default="text")
+    rt.add_argument("-o", "--output", help="write to this file instead of stdout")
+    rt.add_argument("--unguarded", action="store_true", help="only routes with no guard and not marked public")
+    rt.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB", help="exclude files matching GLOB")
     c = sub.add_parser("cwe", help="CWE coverage per language against the Mend SAST CWE list")
     c.add_argument("-f", "--format", choices=["text", "json", "markdown"], default="text")
     c.add_argument("--language", help="show one language's covered and missing CWEs")
     return p
+
+
+def _print_routes(args) -> int:
+    import csv
+    import io
+    from . import routes
+    from .engine import ScanOptions, discover, read_text
+    if not os.path.exists(args.path):
+        print(f"error: {args.path} does not exist", file=sys.stderr)
+        return EXIT_ERROR
+    root = os.path.abspath(args.path)
+    base = root if os.path.isdir(root) else os.path.dirname(root)
+    src, cfg = {}, {}
+    files = discover(root, ScanOptions(excludes=args.exclude))
+    for full in files:
+        rel = os.path.relpath(full, base).replace(os.sep, "/")
+        text = read_text(full)
+        if text is not None and routes.wanted(rel, text):
+            (cfg if not rel.lower().endswith(routes.ROUTE_EXTS) else src)[rel] = text
+    inv = routes.build(src, cfg, routes.app_roots(os.path.relpath(f, base).replace(os.sep, "/") for f in files))
+    rows = [r for r in inv.routes if not args.unguarded or (not r.guards and not r.public)]
+    if args.format == "json":
+        text = json.dumps({"routes": [r.to_dict() for r in rows], "global_guards": inv.global_guards,
+                           "rate_limiter": inv.limiter or None}, indent=2)
+    elif args.format == "csv":
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["method", "path", "file", "line", "framework", "handler", "guards", "public"])
+        for r in rows:
+            w.writerow([r.method, r.path, r.file, r.line, r.framework, r.handler, "; ".join(r.guards), r.public])
+        text = buf.getvalue()
+    else:
+        out = []
+        for r in rows:
+            guard = "; ".join(r.guards) if r.guards else (f"public: {r.public}" if r.public else "NO GUARD")
+            out.append(f"{r.method:<7} {r.path:<45} {guard:<40} {r.file}:{r.line}  {r.framework} {r.handler}")
+        n_open = sum(1 for r in inv.routes if not r.guards and not r.public)
+        out.append(f"\n{len(inv.routes)} routes, {n_open} with no guard"
+                   + (f"; global: {'; '.join(inv.global_guards.values())}" if inv.global_guards else "")
+                   + (f"; rate limiter: {inv.limiter}" if inv.limiter else "; no rate limiter found"))
+        text = "\n".join(out)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text + ("" if text.endswith("\n") else "\n"))
+    else:
+        print(text)
+    return EXIT_OK
 
 
 def _detectors(args):
@@ -135,14 +322,46 @@ def _results(args):
 
 
 def _owasp_codes(value):
+    """'A01,A03' (2021 categories), '2025:A01' or 'A01:2025' (2025 categories)."""
     if not value:
         return None
-    codes = {x.strip().upper().split(":")[0] for x in value.split(",") if x.strip()}
-    codes = {c if c.startswith("A") else f"A{int(c):02d}" for c in codes}
-    bad = codes - set(rules.OWASP_TOP10)
-    if bad:
-        raise ValueError(f"unknown OWASP category: {', '.join(sorted(bad))} (use A01..A10)")
+    codes = set()
+    for raw in (x.strip().upper() for x in value.split(",") if x.strip()):
+        parts = raw.split(":")
+        year = "2025" if "2025" in parts else ""
+        code = next((p for p in parts if p and p not in ("2021", "2025")), "")
+        code = code if code.startswith("A") else (f"A{int(code):02d}" if code.isdigit() else code)
+        if code not in rules.OWASP_TOP10:
+            raise ValueError(f"unknown OWASP category: {raw} (use A01..A10, or 2025:A01..2025:A10)")
+        codes.add(f"2025:{code}" if year else code)
     return codes
+
+
+def _checklist_ids(value):
+    if not value:
+        return None
+    return {x.strip() for x in value.split(",") if x.strip()}
+
+
+def _print_checklist(args) -> int:
+    from . import checklists
+    rows = [r for r in checklists.table(rules.RULES.values())
+            if args.family in ("all", r["family"]) and (args.all or r["rules"])]
+    if args.format == "json":
+        print(json.dumps(rows, indent=2))
+        return EXIT_OK
+    if args.format == "markdown":
+        print("| Checklist item | Title | OpenSAST rules |\n|---|---|---|")
+        for r in rows:
+            print(f"| {r['id']} | {r['title']} | {', '.join(r['rules']) or '-'} |")
+        return EXIT_OK
+    for r in rows:
+        print(f"{r['id']:<13} {r['title']:<62} {', '.join(r['rules']) or '-'}")
+    covered = sum(1 for r in checklists.table(rules.RULES.values()) if r["rules"])
+    print(f"\n{covered} of {len(checklists.WSTG_TITLES) + len(checklists.API_TITLES)} checklist items have at least one rule. "
+          "Items a static scanner cannot test (TLS server setup, request smuggling, business flows) are not listed; "
+          "see docs/CHECKLIST_COVERAGE.md.")
+    return EXIT_OK
 
 
 def _cwe_ids(value):
@@ -200,10 +419,74 @@ def _print_il(args) -> int:
     return EXIT_OK
 
 
+def _print_java_packs(args) -> int:
+    from .packs import ModelError, java_model, js_model, php_model
+    try:
+        if args.language == "php":
+            model = php_model.load(args.models)
+        elif args.language == "javascript":
+            model = js_model.load(args.models)
+        else:
+            model = java_model.load(args.models, language=args.language)
+    except ModelError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    sinks = [s for ss in model.sinks.values() for s in ss]
+    count = {}
+    for s in {id(s): s for s in sinks}.values():
+        count[s.pack] = count.get(s.pack, 0) + 1
+    for label in model.packs:
+        name = label.split(" (")[0]
+        print(f"{label:<34} {count.get(name, 0):>4} sink rule(s)")
+    print(f"\n{len(model.packs)} pack(s): {len(model.sinks)} sink methods, {len(model.sources)} source methods, "
+          f"{len(model.param_sources)} source annotations, {len(model.sanitizers)} sanitisers, "
+          f"{len(model.propagators)} propagators, {sum(map(len, model.value_checks.values()))} value checks, "
+          f"{len(model.name_sinks)} name sinks")
+    if args.verbose:
+        for (t, m), ss in sorted(model.sinks.items()):
+            for s in ss:
+                print(f"  sink      {s.category:<10} {t}.{m}  args={s.args}  [{s.pack}]")
+        for (t, m), label in sorted(model.sources.items()):
+            print(f"  source    {t}.{m}  ({label})")
+        for (t, m), cats in sorted(model.sanitizers.items()):
+            print(f"  sanitiser {','.join(sorted(cats)).replace('*', 'all'):<10} {t}.{m}")
+    return EXIT_OK
+
+
+def _print_packs(args) -> int:
+    from . import packs
+    if getattr(args, "language", "python") != "python":
+        return _print_java_packs(args)
+    try:
+        model = packs.load(args.models)
+    except packs.ModelError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    files = packs.pack_files([packs.PACK_DIR]) + packs.pack_files(args.models)
+    count = {}
+    for s in model.SINKS:
+        count[s.pack] = count.get(s.pack, 0) + 1
+    for label in model.packs:
+        name = label.split(" (")[0]
+        print(f"{label:<34} {count.get(name, 0):>4} sink(s)")
+    print(f"\n{len(files)} pack(s): {len(model.SINKS)} sinks, {len(model.STORE_SINKS)} store sinks, "
+          f"{len(model.SANITIZERS) + len(model.SANITIZE_ALL)} sanitisers, {len(model.REQUEST_ATTRS)} request attributes")
+    if args.verbose:
+        for s in model.SINKS:
+            print(f"  sink      {s.category:<10} {s.name:<44} [{s.pack}]")
+        for s in model.STORE_SINKS:
+            print(f"  store     {s.category:<10} {s.target + '[...]':<44} [{s.pack}]")
+        for n, cats in sorted(model.SANITIZERS.items()):
+            print(f"  sanitiser {','.join(sorted(cats)):<10} {n}")
+        for n in sorted(model.SANITIZE_ALL):
+            print(f"  sanitiser {'all':<10} {n}")
+    return EXIT_OK
+
+
 def _print_compare(diff: dict) -> int:
     label = ", ".join(f"{k}={v}" for k, v in diff["engines"].items())
-    for title, items in ((f"only with the default engine (lost by {label})", diff["only_default"]),
-                         (f"only with {label} (new)", diff["only_selected"])):
+    for title, items in ((f"only with the default engine (not reported by {label})", diff["only_default"]),
+                         (f"only with {label}", diff["only_selected"])):
         print(f"{title}: {len(items)}")
         for f in items:
             print(f"  {f.file}:{f.line}  {f.rule.id} {f.rule.name} ({f.rule.cwe_id}, {f.confidence.name.lower()})")
@@ -217,8 +500,80 @@ def _print_compare(diff: dict) -> int:
     return EXIT_FINDINGS if diff["only_default"] or diff["only_selected"] else EXIT_OK
 
 
+def _print_engines() -> int:
+    from importlib import util
+    from .engine import ENGINES, TREE_SITTER_LANGS
+    grammars = {"java": ["tree_sitter_java"], "csharp": ["tree_sitter_c_sharp"], "php": ["tree_sitter_php"],
+                "javascript": ["tree_sitter_javascript", "tree_sitter_typescript"]}
+    print(f"{'language':<11} {'engines (default first)':<24} {'files':<36} status")
+    print(f"{'python':<11} {', '.join(ENGINES['python']):<24} {'.py':<36} built in (ast)")
+    for lang in TREE_SITTER_LANGS:
+        ok = util.find_spec("tree_sitter") is not None and all(util.find_spec(g) is not None for g in grammars[lang])
+        exts = TREE_SITTER_LANGS[lang]
+        shown = " ".join(exts) if len(" ".join(exts)) <= 36 else " ".join(exts[:6]) + " ..."
+        print(f"{lang:<11} {', '.join(ENGINES[lang]):<24} {shown:<36} "
+              f"{'tree-sitter grammar installed' if ok else 'grammar MISSING: pip install --force-reinstall opensast'}")
+    print(f"{'others':<11} {'pattern':<24} {'.vue .svelte .go .rb .kt .cshtml ...':<36} lexer + regex rule packs")
+    print()
+    print("switch with --engine LANG=ENGINE, e.g. opensast scan . --engine python=v1")
+    print("or in .opensast.toml:  [scan]  engine = [\"python=v1\"]")
+    print("pattern rules (weak crypto, cookie flags, ...) run beside every engine")
+    return EXIT_OK
+
+
+def _apply_config(parser, args, argv) -> None:
+    """Defaults from a settings file (``--config`` or ./.opensast.toml) for the options the
+    command line did not set. Keys are long option names, per command: ``[scan]``, ``[secrets]``."""
+    path = getattr(args, "config", None)
+    if path is None:
+        if not os.path.isfile(".opensast.toml"):
+            return
+        path = ".opensast.toml"
+    from .packs import toml_lite
+    try:
+        data, _reader = toml_lite.load_file(path)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{path}: {exc}")
+    section = data.get(args.command, {})
+    if not isinstance(section, dict):
+        raise ValueError(f"{path}: [{args.command}] must be a table")
+    sub = parser._subs[args.command]
+    actions = {a.option_strings[-1].lstrip("-"): a for a in sub._actions if a.option_strings}
+    defaults = vars(sub.parse_args([]))
+    for key, value in section.items():
+        a = actions.get(key)
+        if a is None or key in ("config", "help"):
+            known = ", ".join(sorted(k for k in actions if k not in ("help", "config")))
+            raise ValueError(f"{path}: [{args.command}] unknown option {key!r}; known: {known}")
+        current = getattr(args, a.dest)
+        if current != defaults.get(a.dest):
+            continue                                   # set on the command line: it wins
+        if isinstance(a, argparse._StoreTrueAction):
+            if not isinstance(value, bool):
+                raise ValueError(f"{path}: {key} must be true or false")
+        elif isinstance(a, argparse._AppendAction):
+            value = value if isinstance(value, list) else [value]
+            value = [str(v) for v in value]
+        else:
+            value = str(value)
+            if a.type is not None:
+                value = a.type(value)
+            if a.choices is not None and value not in a.choices:
+                raise ValueError(f"{path}: {key} must be one of {', '.join(map(str, a.choices))}")
+        setattr(args, a.dest, value)
+
+
 def main(argv=None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.command in ("scan", "secrets"):
+        try:
+            _apply_config(parser, args, argv)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_ERROR
+    if args.command == "engines":
+        return _print_engines()
     if args.command == "rules":
         try:
             owasp, cwes = _owasp_codes(args.owasp), _cwe_ids(args.cwe)
@@ -226,14 +581,18 @@ def main(argv=None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return EXIT_ERROR
         for r in sorted(rules.RULES.values(), key=lambda r: r.id):
-            if owasp and rules.owasp_code(r) not in owasp or cwes and not set(r.all_cwes) & cwes:
+            if owasp and not rules.owasp_matches(r, owasp) or cwes and not set(r.all_cwes) & cwes:
                 continue
+            if args.checklist:
+                from . import checklists
+                if not checklists.matches(r.checklist, _checklist_ids(args.checklist)):
+                    continue
             cwe = ",".join(str(c) for c in r.all_cwes)
             print(f"{r.id:<17} {r.severity.name:<8} CWE-{cwe:<12} {rules.owasp_code(r) or '-':<4} {r.name:<38} {r.description}")
         return EXIT_OK
     if args.command == "owasp":
         from . import coverage
-        table = coverage.owasp_table()
+        table = coverage.owasp_table(args.year)
         if args.format == "json":
             print(json.dumps(table, indent=2))
             return EXIT_OK
@@ -252,6 +611,12 @@ def main(argv=None) -> int:
         return EXIT_OK
     if args.command == "il":
         return _print_il(args)
+    if args.command == "packs":
+        return _print_packs(args)
+    if args.command == "routes":
+        return _print_routes(args)
+    if args.command == "checklist":
+        return _print_checklist(args)
     if args.command not in ("scan", "secrets"):
         _parser().print_help()
         return EXIT_ERROR
@@ -275,6 +640,7 @@ def main(argv=None) -> int:
             verify_secrets=args.verify,
             owasp=_owasp_codes(args.owasp),
             cwes=_cwe_ids(args.cwe),
+            checklist=_checklist_ids(getattr(args, "checklist", None)),
         )
         if args.command == "scan":
             opts.enabled_rules = set(args.rule) or None
@@ -283,17 +649,27 @@ def main(argv=None) -> int:
             opts.local_sources = args.local_sources
             opts.osv = args.osv
             opts.engines = parse_engines(args.engine)
+            opts.models = args.models
+            opts.builtin_models = not args.no_builtin_models
+            opts.include_minified = getattr(args, "include_minified", False)
+            opts.routes = not getattr(args, "no_routes", False)
             if args.compare:
                 if not opts.engines:
-                    raise ValueError("--compare needs --engine, e.g. --engine python=v2")
+                    raise ValueError("--compare needs --engine, e.g. --engine python=v1")
                 return _print_compare(compare_engines(target, opts, opts.engines))
+            review_opts, provider = _review_setup(args)      # fail before scanning on a bad setup
+            ai_opts, ai_provider = _ai_setup(args)
             result = scan(target, opts)
+            if review_opts is not None and not args.write_baseline:
+                _run_review(result, review_opts, provider)
+            if ai_opts is not None and not args.write_baseline:
+                _run_ai(result, ai_opts, ai_provider)
         elif git_mode:
             result = scan_git_history(target, opts, args.branch, args.since_commit, args.max_depth)
         else:
             opts.secrets_only = True
             result = scan(target, opts)
-    except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:   # packs.ModelError is a ValueError
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
     if git_mode and result.errors and not result.findings and result.files_scanned == 0:
@@ -317,9 +693,75 @@ def main(argv=None) -> int:
 
     if args.fail_on != "NEVER":
         threshold = Severity[args.fail_on]
-        if any(f.severity >= threshold and not f.suppressed for f in result.findings):
+        gate = getattr(args, "review_gate", False)
+        from .review import gated_out
+        if any(f.severity >= threshold and not f.suppressed and not (gate and gated_out(f)) for f in result.findings):
             return EXIT_FINDINGS
     return EXIT_OK
+
+
+def _review_setup(args):
+    """(ReviewOptions, provider) when --review or --review-hunt is on, else (None, None)."""
+    if not (getattr(args, "review", False) or getattr(args, "review_hunt", False)):
+        return None, None
+    from .review import ReviewOptions
+    from .review.providers import ProviderError, make_provider
+    ro = ReviewOptions(provider=args.review_provider or args.ai_provider, model=args.review_model or args.ai_model,
+                       region=args.review_region or args.ai_region,
+                       aws_profile=args.review_aws_profile or args.ai_aws_profile, hunt=args.review_hunt,
+                       max_findings=args.review_max_findings, hunt_files=args.review_hunt_files,
+                       min_severity=Severity[args.review_min_severity], max_calls=args.review_max_calls,
+                       max_tokens=args.review_max_tokens, workers=args.review_workers, cache=args.review_cache,
+                       dry_run=args.review_dry_run, gate=args.review_gate)
+    if ro.dry_run:
+        return ro, None
+    try:
+        provider = make_provider(ro.provider, ro.model, ro.region, ro.aws_profile)
+    except ProviderError as exc:
+        raise ValueError(f"--review: {exc}")
+    return ro, provider
+
+
+def _ai_setup(args):
+    if not (getattr(args, "ai_explain", False) or getattr(args, "ai_summary", False)):
+        return None, None
+    from .ai import AIOptions
+    from .review.providers import ProviderError, make_provider
+    o = AIOptions(explain=args.ai_explain, summary=args.ai_summary, provider=args.ai_provider, model=args.ai_model,
+                  region=args.ai_region, aws_profile=args.ai_aws_profile, max_findings=args.ai_max_findings,
+                  context_lines=args.ai_context_lines, min_severity=Severity[args.ai_min_severity],
+                  max_tokens=args.ai_max_tokens, cache=args.ai_cache, dry_run=args.ai_dry_run)
+    if o.dry_run:
+        return o, None
+    try:
+        return o, make_provider(o.provider, o.model, o.region, o.aws_profile)
+    except ProviderError as exc:
+        raise ValueError(f"--ai: {exc}")
+
+
+def _run_ai(result, o, provider):
+    from .ai import run_ai
+    rep = run_ai(result, o, provider)
+    result.ai = rep
+    print(rep.line(), file=sys.stderr)
+    for item in rep.dry_run or []:
+        print(f"\n--- would send for {item['finding']} ---\n{item['request']}", file=sys.stderr)
+    for e in rep.errors[:5]:
+        print(f"ai: {e}", file=sys.stderr)
+
+
+def _run_review(result, ro, provider):
+    from .review import run_review
+    summary = run_review(result, ro, provider)
+    result.review = summary
+    print(summary.line(), file=sys.stderr)
+    if summary.dry_run is not None:
+        for item in summary.dry_run["would_send"]:
+            print(f"  would review {item}", file=sys.stderr)
+        for path in summary.dry_run.get("hunt", []):
+            print(f"  would hunt in {path}", file=sys.stderr)
+    for e in summary.errors[:5]:
+        print(f"review: {e}", file=sys.stderr)
 
 
 if __name__ == "__main__":

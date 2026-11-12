@@ -1,0 +1,52 @@
+# OpenSAST model pack (Java). Sinks follow GitHub CodeQL's xpath-injection and
+# ldap-injection models (MIT licence).
+
+[pack]
+name = "xml-ldap"
+language = "java"
+description = "XPath queries (javax.xml.xpath) and LDAP searches (JNDI DirContext, Spring LdapTemplate)."
+
+[[sink]]
+types = ["javax.xml.xpath.XPath"]
+methods = ["compile", "evaluate", "evaluateExpression"]
+category = "xpath"
+label = "XPath.{method}()"
+
+[[sink]]
+# search(name, filter, ...): the 4-argument form with filter arguments ({0}) is the safe one,
+# so only the name and the filter count
+types = ["javax.naming.directory.DirContext", "javax.naming.directory.InitialDirContext",
+         "javax.naming.ldap.LdapContext", "javax.naming.ldap.InitialLdapContext"]
+methods = ["search"]
+args = [0, 1]
+category = "ldap"
+label = "DirContext.search()"
+
+[[sink]]
+types = ["org.springframework.ldap.core.LdapTemplate", "org.springframework.ldap.core.LdapOperations"]
+methods = ["search", "searchForObject", "authenticate", "find", "findOne"]
+args = [0, 1]
+category = "ldap"
+label = "LdapTemplate.{method}()"
+
+[[sink]]
+types = ["javax.naming.Context", "javax.naming.InitialContext"]
+methods = ["lookup", "lookupLink"]
+category = "jndi"
+label = "Context.{method}()"
+
+[[returns]]
+types = ["javax.xml.xpath.XPathFactory"]
+method = "newInstance"
+returns = "javax.xml.xpath.XPathFactory"
+
+[[returns]]
+types = ["javax.xml.xpath.XPathFactory"]
+method = "newXPath"
+returns = "javax.xml.xpath.XPath"
+
+[subtypes]
+"javax.naming.directory.InitialDirContext" = ["javax.naming.directory.DirContext", "javax.naming.Context"]
+"javax.naming.ldap.InitialLdapContext" = ["javax.naming.ldap.LdapContext", "javax.naming.directory.DirContext"]
+"javax.naming.ldap.LdapContext" = ["javax.naming.directory.DirContext"]
+"javax.naming.directory.DirContext" = ["javax.naming.Context"]

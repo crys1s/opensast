@@ -2,7 +2,9 @@
 
 scope=file : a label is hit when the tool reports one of its CWEs anywhere in that file.
 scope=line : a label is hit when the tool reports one of its CWEs within `tolerance` lines.
-For line scope, findings in the labelled files that match no label are counted as false positives.
+For line scope, findings in the labelled files that match no label are counted as false positives
+(only those with one of `unlabelled_cwes`, when the label set names them: a set that labels
+injection flaws does not count a weak-hash finding against the tool).
 """
 import json, re, sys, collections
 
@@ -39,7 +41,10 @@ def score(labels_file, report, root=""):
             hit = bool(idx)
         per[lab["category"]][("TP" if hit else "FN") if lab["real"] else ("FP" if hit else "TN")] += 1
     if spec["scope"] == "line":
+        only = set(spec["unlabelled_cwes"]) if spec.get("unlabelled_cwes") else None
         for i, (p, l, c) in enumerate(fs):
+            if only is not None and not c & only:
+                continue
             if i not in used and any(p.endswith(f) for f in spec["files"]):
                 per["_unlabelled_findings"]["FP"] += 1
     tot = collections.Counter()

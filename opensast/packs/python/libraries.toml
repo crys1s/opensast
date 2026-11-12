@@ -1,0 +1,65 @@
+# OpenSAST model pack. Format: docs/MODELS.md
+
+[pack]
+name = "libraries"
+language = "python"
+description = "Common third-party libraries: SQLAlchemy, pandas, NumPy, PyYAML, pickle-based loaders (dill, joblib, torch, jsonpickle), regex, bleach, aiofiles, memcache clients."
+
+[[sink]]
+name = "sqlalchemy.text"
+category = "sql"
+
+[[sink]]
+names = ["pandas.read_sql", "pandas.read_sql_query"]
+category = "sql"
+kwargs = ["sql"]
+
+[[sink]]
+name = "aiofiles.open"
+category = "path"
+kwargs = ["file", "path", "filename", "path_or_file", "src", "dst"]
+
+[[sink]]
+names = ["dill.loads", "dill.load"]
+category = "deser"
+kwargs = ["data", "file", "s"]
+
+[[sink]]
+name = "jsonpickle.decode"
+category = "deser"
+kwargs = ["data", "file", "s"]
+
+[[sink]]
+names = ["yaml.unsafe_load", "yaml.full_load", "pandas.read_pickle", "torch.load", "joblib.load"]
+category = "deser"
+kwargs = ["data", "file", "s"]
+
+[[sink]]
+names = ["yaml.load", "yaml.load_all"]
+category = "deser"
+kwargs = ["stream"]
+condition = "yaml_unsafe"
+
+[[sink]]
+names = ["regex.compile", "regex.match", "regex.search"]
+category = "regex"
+kwargs = ["pattern"]
+
+[[sink]]
+methods = [
+    "set", "get", "add", "replace", "delete", "incr", "decr", "append", "prepend", "get_multi",
+    "set_multi", "cas", "touch",
+]
+category = "memcache"
+kwargs = ["key"]
+condition = "memcache"
+
+[[sink]]
+names = ["numpy.zeros", "numpy.empty", "numpy.ones"]
+category = "alloc"
+kwargs = ["shape"]
+condition = "numeric"
+
+[[sanitizer]]
+name = "bleach.clean"
+safe_for = ["xss"]

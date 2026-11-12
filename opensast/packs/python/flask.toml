@@ -1,0 +1,71 @@
+# OpenSAST model pack. Format: docs/MODELS.md
+
+[pack]
+name = "flask"
+language = "python"
+description = "Flask, Werkzeug and Quart: request data, responses, redirects, send_file."
+web_modules = ["flask", "werkzeug", "quart"]
+
+[request]
+objects = ["req", "request"]
+attrs = [
+    "args", "form", "values", "json", "data", "cookies", "headers", "files", "get_json",
+    "get_data", "query_string", "view_args", "stream",
+]
+
+[routes]
+# decorators that make a function an HTTP handler, so its parameters are untrusted
+decorators = ["route", "get", "post", "put", "patch", "delete"]
+# a str returned from a view is the HTML response body (Flask's default mimetype is text/html);
+# dicts and lists are sent as JSON, and response objects are checked where they are built
+returns_html = true
+# calls that return a response object: returning one is not returning an HTML string
+response_calls = [
+    "flask.make_response", "flask.Response", "flask.redirect", "flask.jsonify", "flask.send_file",
+    "flask.send_from_directory", "flask.render_template", "flask.abort", "flask.stream_with_context",
+    "werkzeug.wrappers.Response", "werkzeug.utils.redirect", "quart.make_response", "quart.jsonify",
+]
+
+[[sink]]
+name = "flask.render_template_string"
+category = "ssti"
+kwargs = ["source"]
+
+[[sink]]
+name = "flask.send_file"
+category = "path"
+kwargs = ["file", "path", "filename", "path_or_file", "src", "dst"]
+
+[[sink]]
+name = "flask.redirect"
+category = "redirect"
+kwargs = ["location", "to", "url"]
+
+[[sink]]
+names = ["flask.make_response", "flask.Response"]
+category = "xss"
+kwargs = ["response", "content"]
+
+[[sink]]
+name = "flask.Markup"
+category = "xss"
+kwargs = ["response", "content"]
+
+[[sanitizer]]
+names = ["flask.escape", "flask.jsonify"]
+safe_for = ["xss"]
+
+[[sanitizer]]
+name = "flask.render_template"
+safe_for = ["ssti", "xss"]
+
+[[sanitizer]]
+names = ["werkzeug.utils.secure_filename", "werkzeug.secure_filename"]
+safe_for = ["path"]
+[[store_sink]]
+# CWE-501 trust boundary: request data written into the server-side session, where later code
+# treats it as trusted. A tainted key is as bad as a tainted value.
+target = "session"
+category = "session"
+label = "flask.session[...]"
+requires_import = ["flask", "quart"]

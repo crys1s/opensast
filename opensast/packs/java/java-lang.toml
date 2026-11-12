@@ -1,0 +1,167 @@
+# OpenSAST model pack (Java). Command sinks follow GitHub CodeQL's command-injection
+# models (MIT licence); propagators follow its java.lang summary models.
+
+[pack]
+name = "java-lang"
+language = "java"
+description = "java.lang and java.util: OS commands, scripting, strings, builders, number parsing, Base64, URL decoding."
+
+[[sink]]
+types = ["java.lang.Runtime"]
+methods = ["exec"]
+args = [0, 1]          # the command, and the environment (variables like LD_PRELOAD are a command)
+category = "cmd"
+label = "Runtime.exec()"
+
+[[sink]]
+types = ["java.lang.ProcessBuilder"]
+methods = ["<init>", "command"]
+args = "all"
+category = "cmd"
+label = "ProcessBuilder"
+
+[[sink]]
+types = ["javax.script.ScriptEngine"]
+methods = ["eval"]
+category = "code"
+label = "ScriptEngine.eval()"
+
+[[returns]]
+types = ["java.lang.Runtime"]
+method = "getRuntime"
+returns = "java.lang.Runtime"
+
+[[sanitizer]]
+types = ["java.lang.Integer", "java.lang.Long", "java.lang.Short", "java.lang.Byte", "java.lang.Double",
+         "java.lang.Float", "java.math.BigInteger", "java.math.BigDecimal"]
+methods = ["parseInt", "parseLong", "parseShort", "parseByte", "parseDouble", "parseFloat", "valueOf", "<init>"]
+safe_for = "all"
+numeric = true
+
+[[sanitizer]]
+types = ["java.lang.Boolean", "java.util.UUID"]
+methods = ["parseBoolean", "valueOf", "fromString"]
+safe_for = "all"
+
+[[sanitizer]]
+types = ["java.net.URLEncoder"]
+methods = ["encode"]
+safe_for = ["xss", "header"]
+
+[[propagator]]
+types = ["java.lang.String"]
+methods = [
+    "<init>", "concat", "copyValueOf", "format", "formatted", "getBytes", "getChars", "indent", "intern", "join",
+    "lines", "repeat", "replace", "replaceAll", "replaceFirst", "split", "strip", "stripIndent", "stripLeading",
+    "stripTrailing", "substring", "toCharArray", "toLowerCase", "toString", "toUpperCase", "trim", "valueOf",
+    "charAt", "subSequence", "chars",
+]
+
+[[propagator]]
+types = ["java.lang.StringBuilder", "java.lang.StringBuffer", "java.lang.CharSequence", "java.lang.Object"]
+methods = ["<init>", "append", "insert", "toString", "reverse", "replace", "substring", "subSequence"]
+
+[[propagator]]
+types = ["java.util.Base64$Encoder", "java.util.Base64$Decoder", "org.apache.commons.codec.binary.Base64"]
+methods = ["encode", "encodeToString", "decode", "encodeBase64", "decodeBase64", "encodeBase64String",
+           "encodeBase64URLSafeString"]
+
+[[propagator]]
+types = ["java.net.URLDecoder"]
+methods = ["decode"]
+
+[[propagator]]
+types = ["java.util.Enumeration", "java.util.Iterator", "java.util.Arrays", "java.util.Collections",
+         "java.util.List", "java.util.ArrayList", "java.util.LinkedList", "java.util.Map", "java.util.HashMap",
+         "java.util.TreeMap", "java.util.Set", "java.util.HashSet", "java.util.Collection", "java.util.Optional",
+         "java.util.Map$Entry"]
+methods = ["nextElement", "next", "asList", "copyOf", "copyOfRange", "get", "getOrDefault", "values", "keySet",
+           "entrySet", "getKey", "getValue", "toArray", "iterator", "elements", "orElse", "of", "singletonList"]
+
+[[returns]]
+types = ["java.util.Base64"]
+methods = ["getEncoder", "getUrlEncoder", "getMimeEncoder"]
+returns = "java.util.Base64$Encoder"
+
+[[returns]]
+types = ["java.util.Base64"]
+methods = ["getDecoder", "getUrlDecoder", "getMimeDecoder"]
+returns = "java.util.Base64$Decoder"
+
+[subtypes]
+"java.util.ArrayList" = ["java.util.List", "java.util.Collection"]
+"java.util.LinkedList" = ["java.util.List", "java.util.Collection"]
+"java.util.HashMap" = ["java.util.Map"]
+"java.util.TreeMap" = ["java.util.Map"]
+"java.util.LinkedHashMap" = ["java.util.HashMap", "java.util.Map"]
+"java.util.HashSet" = ["java.util.Set", "java.util.Collection"]
+"java.util.List" = ["java.util.Collection"]
+"java.util.Set" = ["java.util.Collection"]
+
+# -- format strings (CWE-134), configuration settings (CWE-15), reflection (CWE-470) ----------
+
+[[sink]]
+types = ["java.io.PrintStream", "java.io.PrintWriter", "java.util.Formatter"]
+methods = ["printf", "format"]
+args = [0]
+category = "fmt"
+label = "{type}.{method}() format string"
+
+[[sink]]
+types = ["java.lang.String"]
+methods = ["format", "formatted"]
+args = [0]
+category = "fmt"
+label = "String.{method}() format string"
+
+[[sink]]
+types = ["java.sql.Connection"]
+methods = ["setCatalog", "setSchema"]
+args = [0]
+category = "setting"
+label = "Connection.{method}()"
+
+[[sink]]
+types = ["java.lang.Class"]
+methods = ["forName"]
+args = [0]
+category = "reflection"
+label = "Class.forName()"
+
+[[sink]]
+types = ["java.lang.ClassLoader", "java.net.URLClassLoader"]
+methods = ["loadClass"]
+args = [0]
+category = "reflection"
+label = "ClassLoader.loadClass()"
+
+[[returns]]
+types = ["java.lang.System"]
+method = "out"
+returns = "java.io.PrintStream"
+
+[[returns]]
+types = ["java.lang.System"]
+method = "err"
+returns = "java.io.PrintStream"
+
+[[sink]]
+types = ["java.lang.System"]
+methods = ["setProperty"]
+args = "all"
+category = "setting"
+label = "System.setProperty()"
+
+[[sink]]
+types = ["java.text.MessageFormat"]
+methods = ["format"]
+args = [0]
+category = "fmt"
+label = "MessageFormat.format() pattern"
+
+[[sink]]
+types = ["java.lang.Class"]
+methods = ["getMethod", "getDeclaredMethod", "getField", "getDeclaredField"]
+args = [0]
+category = "reflection"
+label = "Class.{method}()"

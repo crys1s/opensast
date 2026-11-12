@@ -1,0 +1,146 @@
+# OpenSAST model pack (C#). SQL sinks follow GitHub CodeQL's C# models-as-data (MIT licence,
+# csharp/ql/lib/ext: System.Data.*, Microsoft.Data.SqlClient, MySql.Data, Dapper,
+# Microsoft.EntityFrameworkCore, NHibernate) and frameworks/Sql.qll.
+
+[pack]
+name = "ado"
+language = "csharp"
+description = "ADO.NET providers (SqlClient, Oracle, Npgsql, MySQL, SQLite, OleDb, Odbc), Entity Framework, Dapper, NHibernate."
+
+[[sink]]
+types = ["System.Data.SqlClient.SqlCommand", "Microsoft.Data.SqlClient.SqlCommand", "System.Data.OracleClient.OracleCommand",
+         "Oracle.ManagedDataAccess.Client.OracleCommand", "Oracle.DataAccess.Client.OracleCommand", "Npgsql.NpgsqlCommand",
+         "MySql.Data.MySqlClient.MySqlCommand", "MySqlConnector.MySqlCommand", "System.Data.SQLite.SQLiteCommand",
+         "Mono.Data.Sqlite.SqliteCommand", "Microsoft.Data.Sqlite.SqliteCommand", "System.Data.OleDb.OleDbCommand",
+         "System.Data.Odbc.OdbcCommand",
+         "System.Data.SqlClient.SqlDataAdapter", "Microsoft.Data.SqlClient.SqlDataAdapter",
+         "System.Data.OracleClient.OracleDataAdapter", "Npgsql.NpgsqlDataAdapter", "MySql.Data.MySqlClient.MySqlDataAdapter",
+         "System.Data.SQLite.SQLiteDataAdapter", "Mono.Data.Sqlite.SqliteDataAdapter", "System.Data.OleDb.OleDbDataAdapter",
+         "System.Data.Odbc.OdbcDataAdapter"]
+methods = ["<init>"]
+args = [0]
+category = "sql"
+label = "new {type}()"
+
+[[sink]]
+types = ["System.Data.IDbCommand", "System.Data.Common.DbCommand"]
+methods = ["CommandText"]
+args = [0]
+category = "sql"
+label = "{type}.CommandText"
+
+[[sink]]
+types = ["Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade", "System.Data.Entity.Database",
+         "Microsoft.EntityFrameworkCore.DbSet", "System.Data.Entity.DbSet", "Microsoft.EntityFrameworkCore.RelationalQueryableExtensions",
+         "Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions"]
+methods = ["ExecuteSqlRaw", "ExecuteSqlRawAsync", "ExecuteSqlCommand", "ExecuteSqlCommandAsync", "SqlQuery", "FromSqlRaw",
+           "SqlQueryRaw"]
+args = [0]
+category = "sql"
+label = "{type}.{method}()"
+
+[[sink]]
+types = ["System.Data.IDbConnection", "System.Data.Common.DbConnection", "Dapper.SqlMapper"]
+methods = ["Query", "QueryAsync", "QueryFirst", "QueryFirstOrDefault", "QuerySingle", "QuerySingleOrDefault",
+           "QueryMultiple", "Execute", "ExecuteAsync", "ExecuteScalar", "ExecuteReader"]
+args = [0]
+category = "sql"
+label = "Dapper {method}()"
+
+[[sink]]
+types = ["NHibernate.ISession", "NHibernate.IStatelessSession"]
+methods = ["CreateSQLQuery", "CreateQuery"]
+args = [0]
+category = "sql"
+label = "NHibernate {method}()"
+
+[[returns]]
+types = ["System.Data.SqlClient.SqlConnection"]
+method = "CreateCommand"
+returns = "System.Data.SqlClient.SqlCommand"
+
+[[returns]]
+types = ["Microsoft.Data.SqlClient.SqlConnection"]
+method = "CreateCommand"
+returns = "Microsoft.Data.SqlClient.SqlCommand"
+
+[[returns]]
+types = ["System.Data.OracleClient.OracleConnection"]
+method = "CreateCommand"
+returns = "System.Data.OracleClient.OracleCommand"
+
+[[returns]]
+types = ["Npgsql.NpgsqlConnection"]
+method = "CreateCommand"
+returns = "Npgsql.NpgsqlCommand"
+
+[[returns]]
+types = ["MySql.Data.MySqlClient.MySqlConnection"]
+method = "CreateCommand"
+returns = "MySql.Data.MySqlClient.MySqlCommand"
+
+[[returns]]
+types = ["System.Data.SQLite.SQLiteConnection"]
+method = "CreateCommand"
+returns = "System.Data.SQLite.SQLiteCommand"
+
+[[returns]]
+types = ["Mono.Data.Sqlite.SqliteConnection"]
+method = "CreateCommand"
+returns = "Mono.Data.Sqlite.SqliteCommand"
+
+[[returns]]
+types = ["Microsoft.Data.Sqlite.SqliteConnection"]
+method = "CreateCommand"
+returns = "Microsoft.Data.Sqlite.SqliteCommand"
+
+[[returns]]
+types = ["System.Data.OleDb.OleDbConnection"]
+method = "CreateCommand"
+returns = "System.Data.OleDb.OleDbCommand"
+
+[[returns]]
+types = ["System.Data.Odbc.OdbcConnection"]
+method = "CreateCommand"
+returns = "System.Data.Odbc.OdbcCommand"
+
+[[returns]]
+types = ["System.Data.IDbConnection", "System.Data.Common.DbConnection"]
+method = "CreateCommand"
+returns = "System.Data.IDbCommand"
+
+[[returns]]
+types = ["Microsoft.EntityFrameworkCore.DbContext", "System.Data.Entity.DbContext"]
+method = "Database"
+returns = "Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade"
+
+[[propagator]]
+types = ["System.Data.IDataParameterCollection", "System.Data.Common.DbParameterCollection"]
+methods = ["Add", "AddWithValue"]
+
+[subtypes]
+"System.Data.SqlClient.SqlCommand" = ["System.Data.Common.DbCommand"]
+"Microsoft.Data.SqlClient.SqlCommand" = ["System.Data.Common.DbCommand"]
+"System.Data.OracleClient.OracleCommand" = ["System.Data.Common.DbCommand"]
+"Oracle.ManagedDataAccess.Client.OracleCommand" = ["System.Data.Common.DbCommand"]
+"Oracle.DataAccess.Client.OracleCommand" = ["System.Data.Common.DbCommand"]
+"Npgsql.NpgsqlCommand" = ["System.Data.Common.DbCommand"]
+"MySql.Data.MySqlClient.MySqlCommand" = ["System.Data.Common.DbCommand"]
+"MySqlConnector.MySqlCommand" = ["System.Data.Common.DbCommand"]
+"System.Data.SQLite.SQLiteCommand" = ["System.Data.Common.DbCommand"]
+"Mono.Data.Sqlite.SqliteCommand" = ["System.Data.Common.DbCommand"]
+"Microsoft.Data.Sqlite.SqliteCommand" = ["System.Data.Common.DbCommand"]
+"System.Data.OleDb.OleDbCommand" = ["System.Data.Common.DbCommand"]
+"System.Data.Odbc.OdbcCommand" = ["System.Data.Common.DbCommand"]
+"System.Data.Common.DbCommand" = ["System.Data.IDbCommand"]
+"System.Data.SqlClient.SqlConnection" = ["System.Data.Common.DbConnection"]
+"Microsoft.Data.SqlClient.SqlConnection" = ["System.Data.Common.DbConnection"]
+"System.Data.OracleClient.OracleConnection" = ["System.Data.Common.DbConnection"]
+"Npgsql.NpgsqlConnection" = ["System.Data.Common.DbConnection"]
+"MySql.Data.MySqlClient.MySqlConnection" = ["System.Data.Common.DbConnection"]
+"System.Data.SQLite.SQLiteConnection" = ["System.Data.Common.DbConnection"]
+"Mono.Data.Sqlite.SqliteConnection" = ["System.Data.Common.DbConnection"]
+"Microsoft.Data.Sqlite.SqliteConnection" = ["System.Data.Common.DbConnection"]
+"System.Data.OleDb.OleDbConnection" = ["System.Data.Common.DbConnection"]
+"System.Data.Odbc.OdbcConnection" = ["System.Data.Common.DbConnection"]
+"System.Data.Common.DbConnection" = ["System.Data.IDbConnection"]

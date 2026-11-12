@@ -1,0 +1,59 @@
+# OpenSAST model pack (Java). Sinks follow the sql-injection models in GitHub CodeQL's
+# models-as-data (MIT licence) for java.sql, Spring JDBC, JPA and Hibernate.
+
+[pack]
+name = "jdbc"
+language = "java"
+description = "SQL: JDBC statements, Spring JdbcTemplate, JPA EntityManager, Hibernate sessions."
+
+[[sink]]
+types = ["java.sql.Statement"]
+methods = ["execute", "executeQuery", "executeUpdate", "executeLargeUpdate", "addBatch"]
+category = "sql"
+label = "Statement.{method}()"
+
+[[sink]]
+types = ["java.sql.Connection"]
+methods = ["prepareStatement", "prepareCall", "nativeSQL"]
+category = "sql"
+label = "Connection.{method}()"
+
+[[sink]]
+types = ["org.springframework.jdbc.core.JdbcTemplate", "org.springframework.jdbc.core.JdbcOperations",
+         "org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate"]
+methods = ["batchUpdate", "execute", "query", "queryForList", "queryForMap", "queryForObject", "queryForRowSet",
+           "queryForLong", "queryForInt", "queryForStream", "update"]
+category = "sql"
+label = "JdbcTemplate.{method}()"
+
+[[sink]]
+types = ["javax.persistence.EntityManager", "jakarta.persistence.EntityManager"]
+methods = ["createQuery", "createNativeQuery"]
+category = "sql"
+label = "EntityManager.{method}()"
+
+[[sink]]
+types = ["org.hibernate.Session", "org.hibernate.SharedSessionContract"]
+methods = ["createQuery", "createSQLQuery", "createNativeQuery"]
+category = "sql"
+label = "Hibernate Session.{method}()"
+
+[[returns]]
+types = ["java.sql.Connection"]
+method = "createStatement"
+returns = "java.sql.Statement"
+
+[[returns]]
+types = ["java.sql.Connection"]
+method = "prepareStatement"
+returns = "java.sql.PreparedStatement"
+
+[[returns]]
+types = ["java.sql.Connection"]
+method = "prepareCall"
+returns = "java.sql.CallableStatement"
+
+[subtypes]
+"java.sql.PreparedStatement" = ["java.sql.Statement"]
+"java.sql.CallableStatement" = ["java.sql.PreparedStatement", "java.sql.Statement"]
+"org.springframework.jdbc.core.JdbcTemplate" = ["org.springframework.jdbc.core.JdbcOperations"]

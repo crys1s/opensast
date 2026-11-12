@@ -1,0 +1,159 @@
+# OpenSAST model pack (JavaScript): web frameworks. Sources and sinks follow CodeQL's
+# Express, Koa, Fastify and Node.js http models (MIT licence, github.com/github/codeql).
+
+[pack]
+name = "express"
+language = "javascript"
+description = "Express, Node http, Koa: request data, responses, redirects, file sends."
+
+[[returns]]
+types = ["express"]
+method = "()"
+returns = "express.Application"
+
+[[returns]]
+types = ["express"]
+method = "Router"
+returns = "express.Router"
+
+[[param_type]]
+names = ["req", "request", "_req"]
+type = "express.Request"
+
+[[param_type]]
+names = ["res", "response", "_res"]
+type = "express.Response"
+
+[subtypes]
+"express.Request" = ["http.IncomingMessage"]
+"express.Response" = ["http.ServerResponse"]
+
+[[source]]
+types = ["express.Request"]
+methods = ["query", "body", "params", "cookies", "signedCookies", "headers", "files", "file", "originalUrl", "url",
+           "path", "baseUrl", "hostname", "host", "get", "header", "param", "rawHeaders", "fields"]
+label = "HTTP request data (req.{method})"
+
+[[source]]
+# req.on("data", chunk => ...): the request body
+types = ["http.IncomingMessage"]
+methods = ["on", "once", "read"]
+label = "HTTP request body"
+
+[[sink]]
+types = ["http.ServerResponse"]
+methods = ["send", "write", "end"]
+args = [0]
+category = "xss"
+label = "res.{method}()"
+
+[[sink]]
+types = ["express.Response"]
+methods = ["redirect"]
+args = "all"
+category = "redirect"
+label = "res.redirect()"
+
+[[sink]]
+types = ["express.Response"]
+methods = ["location"]
+args = [0]
+category = "redirect"
+label = "res.location()"
+
+[[sink]]
+types = ["express.Response"]
+methods = ["sendFile", "download", "sendfile", "attachment"]
+args = [0]
+category = "path"
+label = "res.{method}()"
+
+[[sink]]
+# the view to render: a name from the request picks any template on disk
+types = ["express.Response"]
+methods = ["render"]
+args = [0]
+category = "path"
+label = "res.render() view name"
+
+# -- Koa ------------------------------------------------------------------------------------
+
+[[param_type]]
+names = ["ctx", "context"]
+type = "koa.Context"
+
+[[source]]
+types = ["koa.Context"]
+methods = ["query", "querystring", "params", "headers", "header", "url", "originalUrl", "path", "href", "get",
+           "host", "hostname"]
+label = "HTTP request data (ctx.{method})"
+
+[[returns]]
+types = ["koa.Context"]
+method = "request"
+returns = "koa.Request"
+
+[[returns]]
+types = ["koa.Context"]
+method = "req"
+returns = "express.Request"
+
+[[returns]]
+types = ["koa.Context"]
+method = "res"
+returns = "http.ServerResponse"
+
+[[source]]
+types = ["koa.Request"]
+methods = ["query", "querystring", "body", "headers", "header", "url", "originalUrl", "path", "href", "get", "files"]
+label = "HTTP request data (ctx.request.{method})"
+
+[[returns]]
+types = ["koa.Context"]
+method = "cookies"
+returns = "koa.Cookies"
+
+[[source]]
+types = ["koa.Cookies"]
+methods = ["get"]
+label = "HTTP request data (ctx.cookies.get())"
+
+[[sink]]
+# ctx.body = "<p>" + x: the response body
+types = ["koa.Context"]
+methods = ["body"]
+args = [0]
+category = "xss"
+label = "ctx.body"
+
+[[sink]]
+types = ["koa.Context"]
+methods = ["redirect"]
+args = [0]
+category = "redirect"
+label = "ctx.redirect()"
+
+[[sink]]
+# header values: current Node.js rejects CR and LF (ERR_INVALID_CHAR), older runtimes and
+# other servers do not, so a value from the request is still reported
+types = ["http.ServerResponse", "express.Response"]
+methods = ["setHeader", "set", "header", "append"]
+args = [1]
+category = "header"
+label = "res.{method}() header value"
+
+[[sink]]
+types = ["koa.Context"]
+methods = ["set", "append"]
+args = [1]
+category = "header"
+label = "ctx.{method}() header value"
+
+[[sink]]
+# res.render(view, req.body): the locals object is the request, so a client sets view options
+# (hbs/ejs `layout`, `settings`, `outputFunctionName`) and can read files or run code (CWE-1336)
+types = ["express.Response"]
+methods = ["render"]
+args = [1]
+category = "ssti"
+label = "res.render() locals from the request"

@@ -18,7 +18,7 @@ class QuickWins(unittest.TestCase):
         for rel, text in files.items():
             path = os.path.join(self.dir, rel)
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w") as fh:
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
         return {(f.file, f.rule.id, f.line) for f in scan(self.dir, ScanOptions(scan_secrets=False)).findings}
 

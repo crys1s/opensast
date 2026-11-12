@@ -1,0 +1,222 @@
+# OpenSAST model pack (JavaScript): Node.js core modules and globals. Sinks and sources
+# follow the Node.js documentation and CodeQL's JavaScript models (MIT licence,
+# github.com/github/codeql, javascript/ql/lib/semmle/javascript/frameworks).
+
+[pack]
+name = "node"
+language = "javascript"
+description = "child_process, fs, vm, http(s), path, process; eval, Function, setTimeout(string)."
+
+[[sink]]
+types = ["child_process"]
+methods = ["exec", "execSync"]
+args = [0]
+category = "cmd"
+label = "child_process.{method}()"
+
+[[sink]]
+# the program to run; its arguments are passed without a shell
+types = ["child_process"]
+methods = ["spawn", "spawnSync", "execFile", "execFileSync", "fork"]
+args = [0]
+category = "cmd"
+label = "child_process.{method}()"
+
+[[sink]]
+types = ["fs", "fs/promises", "fs-extra"]
+methods = ["readFile", "readFileSync", "writeFile", "writeFileSync", "appendFile", "appendFileSync",
+           "createReadStream", "createWriteStream", "unlink", "unlinkSync", "rm", "rmSync", "rmdir", "rmdirSync",
+           "readdir", "readdirSync", "open", "openSync", "mkdir", "mkdirSync", "access", "accessSync",
+           "stat", "statSync", "lstat", "lstatSync", "readlink", "readlinkSync", "chmod", "chmodSync",
+           "existsSync", "truncate", "truncateSync", "opendir", "opendirSync", "remove", "removeSync",
+           "outputFile", "outputFileSync", "readJson", "readJsonSync", "writeJson", "writeJsonSync"]
+args = [0]
+category = "path"
+label = "fs.{method}()"
+
+[[sink]]
+types = ["fs", "fs/promises", "fs-extra"]
+methods = ["rename", "renameSync", "copyFile", "copyFileSync", "symlink", "symlinkSync", "link", "linkSync",
+           "cp", "cpSync", "copy", "copySync", "move", "moveSync"]
+args = [0, 1]
+category = "path"
+label = "fs.{method}()"
+
+[[source]]
+types = ["fs", "fs/promises", "fs-extra"]
+methods = ["readFileSync", "readFile", "readJsonSync", "readJson"]
+label = "file contents ({method}())"
+local = true
+
+[[returns]]
+types = ["fs"]
+method = "promises"
+returns = "fs/promises"
+
+[[sink]]
+types = ["vm"]
+methods = ["runInContext", "runInNewContext", "runInThisContext", "compileFunction"]
+args = [0]
+category = "code"
+label = "vm.{method}()"
+
+[[sink]]
+types = ["vm.Script"]
+methods = ["<init>"]
+args = [0]
+category = "code"
+label = "new vm.Script()"
+
+[[sink]]
+functions = ["eval"]
+args = [0]
+category = "code"
+label = "eval()"
+
+[[sink]]
+# a string is compiled as code; a function is not
+functions = ["setTimeout", "setInterval", "execScript"]
+args = [0]
+category = "code"
+label = "{method}() with a string"
+
+[[sink]]
+types = ["Function"]
+methods = ["<init>", "()"]
+args = "all"
+category = "code"
+label = "new Function()"
+
+[[global]]
+names = ["Function"]
+type = "Function"
+
+[[sink]]
+types = ["http", "https", "http2"]
+methods = ["get", "request", "connect"]
+args = [0]
+category = "ssrf"
+label = "{type}.{method}()"
+
+[[sink]]
+types = ["net", "tls"]
+methods = ["connect", "createConnection"]
+args = [0, 1]
+category = "ssrf"
+label = "{type}.{method}()"
+
+[[sink]]
+# require(x) with a name from the request loads and runs any module
+functions = ["require"]
+args = [0]
+category = "code"
+label = "require()"
+
+[[global]]
+names = ["process"]
+type = "process"
+
+[[source]]
+types = ["process"]
+methods = ["argv", "env"]
+label = "command-line arguments and environment (process.{method})"
+local = true
+
+[[global]]
+names = ["JSON"]
+type = "JSON"
+
+[[propagator]]
+types = ["JSON"]
+methods = ["parse", "stringify"]
+
+[[global]]
+names = ["Math"]
+type = "Math"
+
+[[sanitizer]]
+types = ["Math"]
+methods = ["floor", "ceil", "round", "abs", "trunc", "max", "min", "sign", "random"]
+safe_for = "all"
+numeric = true
+
+[[sanitizer]]
+functions = ["parseInt", "parseFloat", "Number", "Boolean", "isNaN", "isFinite", "BigInt"]
+safe_for = "all"
+numeric = true
+
+[[global]]
+names = ["Number"]
+type = "NumberCtor"
+
+[[sanitizer]]
+types = ["NumberCtor"]
+methods = ["parseInt", "parseFloat", "isInteger", "isSafeInteger", "isNaN", "isFinite"]
+safe_for = "all"
+numeric = true
+
+[[sanitizer]]
+# percent-encodes / \ < > " ; & | $ ` and spaces, but not ' ( ) * ! ~
+functions = ["encodeURIComponent", "escape"]
+safe_for = ["xss", "path", "cmd", "header", "redirect", "ssrf", "ldap"]
+
+[[sanitizer]]
+functions = ["encodeURI"]
+safe_for = ["xss", "header"]
+
+[[propagator]]
+functions = ["String", "decodeURIComponent", "decodeURI", "unescape", "atob", "btoa"]
+
+[[sanitizer]]
+types = ["path"]
+methods = ["basename"]
+safe_for = ["path"]
+
+[[propagator]]
+types = ["path"]
+methods = ["join", "resolve", "normalize", "relative", "dirname", "extname", "format", "parse"]
+
+[[propagator]]
+types = ["url", "querystring"]
+methods = ["parse", "format", "stringify", "resolve", "unescape", "escape"]
+
+[[propagator]]
+types = ["Buffer"]
+methods = ["from", "concat"]
+
+[[global]]
+names = ["Buffer"]
+type = "Buffer"
+
+# -- prototype pollution (CWE-1321) -----------------------------------------------------------
+# A recursive merge or a path-based write copies "__proto__" / "constructor.prototype" from the
+# input onto Object.prototype. From CodeQL's js/prototype-pollution models (MIT).
+
+[[sink]]
+types = ["lodash", "underscore", "lodash-es"]
+methods = ["merge", "mergeWith", "defaultsDeep"]
+args = [1, 2, 3, 4]
+category = "proto"
+label = "_.{method}()"
+
+[[sink]]
+types = ["lodash", "lodash-es", "dot-prop", "object-path", "set-value", "dset"]
+methods = ["set", "setWith", "zipObjectDeep", "()"]
+args = [1]
+category = "proto"
+label = "{method}() with a path from the request"
+
+[[sink]]
+types = ["lodash.merge", "lodash.mergewith", "lodash.defaultsdeep", "deepmerge", "deep-extend", "merge-deep",
+         "mixin-deep", "defaults-deep", "merge-options", "assign-deep"]
+methods = ["()", "all"]
+args = [0, 1, 2, 3]
+category = "proto"
+label = "{method}() deep merge"
+
+[[sink]]
+types = ["merge"]
+methods = ["recursive"]
+args = [0, 1, 2, 3]
+category = "proto"
+label = "merge.recursive()"

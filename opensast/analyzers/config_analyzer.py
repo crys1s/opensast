@@ -123,6 +123,8 @@ WEB_CONFIG = [
 ]
 
 SPRING = [
+    _c(r"redirect-uri\s*[:=]\s*\S*\*", "SAST-OAUTH-002", "An OAuth redirect URI contains a wildcard.", C.MEDIUM),
+    _c(r"authorization-grant-type\s*[:=]\s*implicit\b", "SAST-OAUTH-001", "The OAuth implicit flow is enabled.", C.MEDIUM, S.LOW),
     _c(r"^\s*server\.error\.include-(?:stacktrace|exception|message)\s*[=:]\s*(?:always|true)\b", "SAST-DESIGN-002",
        "Error responses include internal details."),
     _c(r"^\s*management\.endpoints\.web\.exposure\.include\s*[=:]\s*[\"']?\*", "SAST-INFO-001", "Every actuator endpoint is exposed."),

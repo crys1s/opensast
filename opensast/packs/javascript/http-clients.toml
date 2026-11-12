@@ -1,0 +1,31 @@
+# OpenSAST model pack (JavaScript): outbound HTTP. Follows CodeQL's ClientRequests model
+# (MIT licence, github.com/github/codeql).
+
+[pack]
+name = "http-clients"
+language = "javascript"
+description = "fetch, axios, node-fetch, got, request, needle, superagent, undici."
+
+[[sink]]
+functions = ["fetch"]
+args = [0]
+category = "ssrf"
+label = "fetch()"
+
+[[sink]]
+types = ["axios", "node-fetch", "got", "request", "request-promise", "request-promise-native", "needle",
+         "superagent", "undici", "cross-fetch", "isomorphic-fetch", "phin", "bent", "ky"]
+methods = ["()", "get", "post", "put", "patch", "delete", "head", "options", "request", "stream", "fetch", "del"]
+args = [0]
+category = "ssrf"
+label = "{type}.{method}()"
+
+[[returns]]
+types = ["axios"]
+method = "create"
+returns = "axios"
+
+[[returns]]
+types = ["got"]
+method = "extend"
+returns = "got"

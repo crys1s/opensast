@@ -27,9 +27,31 @@ def _secret_line(x: dict) -> str:
     return " | ".join(parts)
 
 
+REVIEW_LABEL = {"true_positive": "likely real", "false_positive": "likely false positive", "uncertain": "uncertain",
+                "agent_reported": "reported by the agent"}
+
+
+def _review_lines(r: dict, c) -> list:
+    head = f"           review: {REVIEW_LABEL.get(r['verdict'], r['verdict'])} ({r.get('confidence', '?')} confidence)"
+    if r.get("cached"):
+        head += " [cached]"
+    color = {"true_positive": "\033[1;31m", "false_positive": "\033[32m"}.get(r["verdict"], "\033[33m")
+    out = [c(color, head)]
+    if r.get("reasoning") and r["verdict"] != "agent_reported":
+        out.append(f"             {r['reasoning'][:400]}")
+    if r.get("attack"):
+        out.append(f"             attack: {r['attack'][:300]}")
+    if r.get("fix"):
+        out.append(f"             suggested fix: {r['fix'][:400]}")
+    return out
+
+
 def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
     c = (lambda code, s: f"{code}{s}{RESET}") if color else (lambda code, s: s)
     out = []
+    ai_sum = getattr(result, "ai_summary", None)
+    if ai_sum and ai_sum.get("text"):
+        out += [c(BOLD, "Summary (AI-written; check it against the findings below)"), ai_sum["text"].strip(), ""]
     current = None
     # Group by file; files with the most severe findings first.
     worst = {}
@@ -44,6 +66,8 @@ def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
         sev = c(COLORS[f.severity], f" {f.severity.name:<8}")
         tag = " [suppressed]" if f.suppressed else ""
         owasp = rules.owasp_code(f.rule)
+        if f.rule.owasp2025:
+            owasp = (owasp + ":2021, " if owasp else "") + rules.owasp_code(f.rule, 2025) + ":2025"
         out.append(f"  {f.line:>5}:{f.column:<3} {sev} {f.rule.id} {f.rule.name} "
                    f"({f.rule.cwe_id}{', OWASP ' + owasp if owasp else ''}, confidence {f.confidence.name.lower()}){tag}")
         out.append(f"           {f.message}")
@@ -56,6 +80,13 @@ def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
                 out.append(c(DIM, f"             {i}. {loc}  {s.message}"))
         if f.extra.get("detector"):
             out.append(c(DIM, "           " + _secret_line(f.extra)))
+        if f.review:
+            out.extend(_review_lines(f.review, c))
+        if f.ai:
+            out.append(c("\033[36m", f"           AI: {f.ai['explanation'][:600]}"))
+            if f.ai.get("fix"):
+                fix = f.ai["fix"].strip().replace("\n", "\n                ")
+                out.append(f"             suggested fix: {fix[:1200]}")
         out.append(c(DIM, f"           fix: {f.rule.remediation}"))
 
     s = result.summary()
@@ -69,6 +100,12 @@ def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
                + (f"; {s['suppressed_by_baseline']} in baseline" if s["suppressed_by_baseline"] else ""))
     if s.get("by_owasp"):
         out.append("OWASP Top 10: " + ", ".join(f"{k} {v}" for k, v in s["by_owasp"].items()))
+    if s.get("by_owasp_2025"):
+        out.append("OWASP Top 10:2025: " + ", ".join(f"{k} {v}" for k, v in s["by_owasp_2025"].items()))
+    if getattr(result, "review", None) is not None:
+        out.append(result.review.line())
+    if getattr(result, "ai", None) is not None:
+        out.append(result.ai.line())
     for e in result.errors:
         out.append(f"{'error' if e.get('kind') == 'error' else 'warning'}: {e['file']}: {e['error']}")
     return "\n".join(out).lstrip("\n") + "\n"

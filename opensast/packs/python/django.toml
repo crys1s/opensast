@@ -1,0 +1,63 @@
+# OpenSAST model pack. Format: docs/MODELS.md
+
+[pack]
+name = "django"
+language = "python"
+description = "Django and Django REST framework: request data, ORM raw SQL, responses, redirects."
+web_modules = ["django", "rest_framework"]
+
+[request]
+objects = ["req", "request"]
+attrs = ["GET", "POST", "COOKIES", "META", "body", "FILES", "query_params"]
+
+[routes]
+# decorators that make a function an HTTP handler, so its parameters are untrusted
+decorators = ["api_view"]
+
+[[sink]]
+method = "raw"
+category = "sql"
+kwargs = ["raw_query"]
+label = "Model.objects.raw()"
+
+[[sink]]
+method = "extra"
+category = "sql"
+args = []
+kwargs = ["where", "select"]
+label = "QuerySet.extra()"
+
+[[sink]]
+name = "django.http.FileResponse"
+category = "path"
+kwargs = ["file", "path", "filename", "path_or_file", "src", "dst"]
+
+[[sink]]
+names = ["django.shortcuts.redirect", "django.http.HttpResponseRedirect"]
+category = "redirect"
+kwargs = ["location", "to", "url"]
+
+[[sink]]
+name = "django.http.HttpResponse"
+category = "xss"
+kwargs = ["response", "content"]
+
+[[sink]]
+name = "django.utils.safestring.mark_safe"
+category = "xss"
+kwargs = ["response", "content"]
+
+[[sanitizer]]
+name = "django.utils.html.escape"
+safe_for = ["xss"]
+
+[[sanitizer]]
+name = "django.shortcuts.render"
+safe_for = ["ssti", "xss"]
+
+[[store_sink]]
+# CWE-501 trust boundary: request data written into request.session
+target = "session"
+category = "session"
+label = "request.session[...]"
+requires_import = ["django"]

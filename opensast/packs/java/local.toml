@@ -1,0 +1,53 @@
+# OpenSAST model pack (Java): local input, which counts only with --local-sources: the
+# environment, system properties, the console, files, sockets, URL connections, database rows
+# and properties files. The threat model of setuid tools, CLI programs a service shells out to,
+# and NIST's Juliet suite. Follows CodeQL's Java local flow sources (MIT).
+
+[pack]
+name = "local"
+language = "java"
+description = "Local sources (--local-sources): getenv, system properties, console, files, sockets, URL connections, ResultSet, Properties."
+
+[[source]]
+types = ["java.lang.System"]
+methods = ["getenv"]
+label = "environment variable (System.getenv())"
+local = true
+
+[[source]]
+types = ["java.lang.System"]
+methods = ["getProperty"]
+label = "system property (System.getProperty())"
+local = true
+
+[[source]]
+# console, file, socket and URL-connection text all arrive through a Reader
+types = ["java.io.BufferedReader", "java.io.Reader", "java.io.InputStreamReader", "java.io.LineNumberReader",
+         "java.io.Console", "java.util.Scanner"]
+methods = ["readLine", "read", "nextLine", "next", "readPassword"]
+label = "local input ({method}())"
+local = true
+
+[[source]]
+types = ["java.io.DataInputStream", "java.io.ObjectInputStream"]
+methods = ["readLine", "readUTF"]
+label = "stream input ({method}())"
+local = true
+
+[[source]]
+types = ["java.sql.ResultSet"]
+methods = ["getString", "getNString", "getObject", "getCharacterStream", "getClob"]
+label = "database value (ResultSet.{method}())"
+local = true
+
+[[source]]
+types = ["java.util.Properties"]
+methods = ["getProperty"]
+label = "properties file value (Properties.getProperty())"
+local = true
+
+[[source]]
+types = ["java.lang.Process"]
+methods = ["getInputStream", "getErrorStream"]
+label = "process output (Process.{method}())"
+local = true

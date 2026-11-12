@@ -1,0 +1,116 @@
+# OpenSAST model pack (JavaScript): the browser DOM, jQuery, React and Angular. Follows
+# CodeQL's DOM, jQuery, React and Angular models (MIT licence, github.com/github/codeql).
+
+[pack]
+name = "browser"
+language = "javascript"
+description = "location, document, window; innerHTML, document.write, jQuery html(), dangerouslySetInnerHTML, Angular bypassSecurityTrust*."
+
+[[global]]
+names = ["document"]
+type = "Document"
+
+[[global]]
+names = ["window", "self", "globalThis", "top", "parent"]
+type = "Window"
+
+[[global]]
+names = ["location"]
+type = "Location"
+
+[[returns]]
+types = ["Window", "Document"]
+method = "location"
+returns = "Location"
+
+[[returns]]
+types = ["Window"]
+method = "document"
+returns = "Document"
+
+[[source]]
+types = ["Location"]
+methods = ["hash", "search", "href", "pathname"]
+label = "the page URL (location.{method})"
+
+[[source]]
+types = ["Document"]
+methods = ["URL", "documentURI", "baseURI", "referrer"]
+label = "the page URL (document.{method})"
+
+[[source]]
+types = ["Window"]
+methods = ["name"]
+label = "window.name"
+
+[[sink]]
+types = ["Document"]
+methods = ["write", "writeln"]
+args = "all"
+category = "xss"
+label = "document.{method}()"
+
+[[sink]]
+# element.innerHTML = x (a property assignment is a sink with the property's name)
+types = ["<any>"]
+methods = ["innerHTML", "outerHTML", "srcdoc"]
+args = [0]
+category = "xss"
+label = "{method} assignment"
+
+[[sink]]
+types = ["<any>"]
+methods = ["insertAdjacentHTML"]
+args = [1]
+category = "xss"
+label = "insertAdjacentHTML()"
+
+[[sink]]
+types = ["<any>"]
+methods = ["html", "parseHTML"]
+args = [0]
+category = "xss"
+label = "jQuery {method}()"
+
+[[sink]]
+functions = ["@dangerouslySetInnerHTML"]
+args = [0]
+category = "xss"
+label = "dangerouslySetInnerHTML"
+
+[[sink]]
+types = ["<any>"]
+methods = ["bypassSecurityTrustHtml", "bypassSecurityTrustScript", "bypassSecurityTrustStyle",
+           "bypassSecurityTrustUrl", "bypassSecurityTrustResourceUrl"]
+args = [0]
+category = "xss"
+label = "Angular {method}()"
+
+[[sink]]
+types = ["Location"]
+methods = ["href", "assign", "replace"]
+args = [0]
+category = "redirect"
+label = "location.{method}"
+
+[[sink]]
+types = ["Window"]
+methods = ["location", "open"]
+args = [0]
+category = "redirect"
+label = "window.{method}"
+
+[[returns]]
+types = ["@angular/router.ActivatedRoute"]
+method = "snapshot"
+returns = "@angular/router.ActivatedRouteSnapshot"
+
+[[source]]
+types = ["@angular/router.ActivatedRoute", "@angular/router.ActivatedRouteSnapshot"]
+methods = ["queryParams", "params", "fragment", "queryParamMap", "paramMap", "url"]
+label = "the page URL (route.{method})"
+
+[[sanitizer]]
+types = ["<any>"]
+methods = ["sanitize", "escapeHtml", "escapeHTML", "encodeHTML", "htmlEscape"]
+safe_for = ["xss"]

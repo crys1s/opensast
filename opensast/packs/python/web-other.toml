@@ -1,0 +1,11 @@
+# OpenSAST model pack. Format: docs/MODELS.md
+
+[pack]
+name = "web-other"
+language = "python"
+description = "Other Python web frameworks. Importing one marks a module as web code, so a variable named `req` there is taken for the incoming request."
+web_modules = [
+    "tornado", "bottle", "pyramid", "falcon", "sanic", "cherrypy", "web", "webapp2",
+    "responder", "litestar",
+]
+

@@ -1,0 +1,74 @@
+# OpenSAST model pack (Java). Encoders and escapers that make a value safe for one kind of
+# output. Sources: OWASP ESAPI and OWASP Java Encoder documentation, Apache Commons Text and
+# Lang, Spring Framework (HtmlUtils).
+
+[pack]
+name = "encoders"
+language = "java"
+description = "Output encoding: OWASP ESAPI, OWASP Java Encoder, Commons StringEscapeUtils, Spring HtmlUtils."
+
+[[sanitizer]]
+types = ["org.owasp.esapi.Encoder"]
+methods = ["encodeForHTML", "encodeForHTMLAttribute", "encodeForJavaScript", "encodeForCSS", "encodeForXML",
+           "encodeForXMLAttribute", "encodeForVBScript"]
+safe_for = ["xss"]
+
+[[sanitizer]]
+types = ["org.owasp.esapi.Encoder"]
+methods = ["encodeForURL"]
+safe_for = ["xss", "header"]
+
+[[sanitizer]]
+types = ["org.owasp.esapi.Encoder"]
+methods = ["encodeForSQL"]
+safe_for = ["sql"]
+
+[[sanitizer]]
+types = ["org.owasp.esapi.Encoder"]
+methods = ["encodeForLDAP", "encodeForDN"]
+safe_for = ["ldap"]
+
+[[sanitizer]]
+types = ["org.owasp.esapi.Encoder"]
+methods = ["encodeForXPath"]
+safe_for = ["xpath"]
+
+[[sanitizer]]
+types = ["org.owasp.esapi.Encoder"]
+methods = ["encodeForOS"]
+safe_for = ["cmd"]
+
+[[returns]]
+types = ["org.owasp.esapi.ESAPI"]
+method = "encoder"
+returns = "org.owasp.esapi.Encoder"
+
+[[sanitizer]]
+types = ["org.owasp.encoder.Encode"]
+methods = ["forHtml", "forHtmlContent", "forHtmlAttribute", "forHtmlUnquotedAttribute", "forJavaScript",
+           "forJavaScriptAttribute", "forJavaScriptBlock", "forCssString", "forXml", "forXmlContent",
+           "forXmlAttribute", "forUriComponent"]
+safe_for = ["xss"]
+
+[[sanitizer]]
+types = ["org.apache.commons.lang.StringEscapeUtils", "org.apache.commons.lang3.StringEscapeUtils",
+         "org.apache.commons.text.StringEscapeUtils"]
+methods = ["escapeHtml", "escapeHtml3", "escapeHtml4", "escapeEcmaScript", "escapeJavaScript"]
+safe_for = ["xss"]
+
+[[sanitizer]]
+# XML escaping also turns ' and " into entities, so the value cannot close an XPath string literal
+types = ["org.apache.commons.lang.StringEscapeUtils", "org.apache.commons.lang3.StringEscapeUtils",
+         "org.apache.commons.text.StringEscapeUtils"]
+methods = ["escapeXml", "escapeXml10", "escapeXml11"]
+safe_for = ["xss", "xpath"]
+
+[[sanitizer]]
+types = ["org.apache.commons.lang.StringEscapeUtils"]
+methods = ["escapeSql"]
+safe_for = ["sql"]
+
+[[sanitizer]]
+types = ["org.springframework.web.util.HtmlUtils"]
+methods = ["htmlEscape", "htmlEscapeDecimal", "htmlEscapeHex"]
+safe_for = ["xss"]

@@ -1,0 +1,45 @@
+# OpenSAST model pack. Format: docs/MODELS.md
+
+[pack]
+name = "http-clients"
+language = "python"
+description = "Outbound HTTP clients (requests, httpx, urllib): a URL from the user is SSRF."
+
+[[sink]]
+names = [
+    "requests.get", "requests.post", "requests.put", "requests.patch", "requests.delete",
+    "requests.head", "requests.options", "httpx.get", "httpx.post", "httpx.put", "httpx.patch",
+    "httpx.delete", "httpx.head", "httpx.options", "requests.Session.get",
+    "requests.Session.post", "requests.Session.put", "requests.Session.patch",
+    "requests.Session.delete", "requests.Session.head", "requests.Session.options",
+]
+category = "ssrf"
+kwargs = ["url"]
+
+[[sink]]
+names = ["requests.request", "httpx.request"]
+category = "ssrf"
+args = [1]
+kwargs = ["url"]
+
+[[sink]]
+# httpx clients (sync and async), aiohttp sessions
+names = [
+    "httpx.Client.get", "httpx.Client.post", "httpx.Client.put", "httpx.Client.patch", "httpx.Client.delete",
+    "httpx.Client.head", "httpx.Client.options", "httpx.Client.stream",
+    "httpx.AsyncClient.get", "httpx.AsyncClient.post", "httpx.AsyncClient.put", "httpx.AsyncClient.patch",
+    "httpx.AsyncClient.delete", "httpx.AsyncClient.head", "httpx.AsyncClient.options", "httpx.AsyncClient.stream",
+    "httpx.stream",
+    "aiohttp.ClientSession.get", "aiohttp.ClientSession.post", "aiohttp.ClientSession.put",
+    "aiohttp.ClientSession.patch", "aiohttp.ClientSession.delete", "aiohttp.ClientSession.head",
+    "aiohttp.ClientSession.options", "aiohttp.ClientSession.ws_connect",
+]
+category = "ssrf"
+kwargs = ["url"]
+
+[[sink]]
+names = ["httpx.Client.request", "httpx.AsyncClient.request", "aiohttp.ClientSession.request",
+         "aiohttp.request", "urllib3.request", "urllib3.PoolManager.request", "urllib3.PoolManager.urlopen"]
+category = "ssrf"
+args = [1]
+kwargs = ["url"]

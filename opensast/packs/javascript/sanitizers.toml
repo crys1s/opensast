@@ -1,0 +1,47 @@
+# OpenSAST model pack (JavaScript): escaping and validation libraries.
+
+[pack]
+name = "sanitizers"
+language = "javascript"
+description = "escape-html, he, validator, DOMPurify, sanitize-html, xss, shell-quote, sqlstring, pg-format."
+
+[[sanitizer]]
+types = ["escape-html", "he", "html-escaper", "entities", "xss", "sanitize-html", "dompurify", "isomorphic-dompurify",
+         "lodash", "underscore", "validator", "xss-filters", "html-entities"]
+methods = ["()", "escape", "encode", "sanitize", "filterXSS", "inHTMLData", "encodeHTML", "escapeHTML"]
+safe_for = ["xss"]
+
+[[global]]
+names = ["DOMPurify"]
+type = "dompurify"
+
+[[sanitizer]]
+types = ["validator"]
+methods = ["toInt", "toFloat", "toBoolean", "isInt", "isNumeric", "isUUID", "isAlphanumeric", "isMongoId"]
+safe_for = "all"
+numeric = true
+
+[[sanitizer]]
+types = ["shell-quote", "shell-escape", "shescape", "any-shell-escape"]
+methods = ["()", "quote", "escape", "quoteAll", "escapeAll"]
+safe_for = ["cmd"]
+
+[[sanitizer]]
+types = ["sqlstring", "pg-format", "pg-escape"]
+methods = ["()", "escape", "literal", "ident", "escapeId", "format"]
+safe_for = ["sql"]
+
+[[sanitizer]]
+types = ["mongo-sanitize", "express-mongo-sanitize"]
+methods = ["()", "sanitize"]
+safe_for = ["nosql"]
+
+[[sanitizer]]
+# project or library escapers called by their usual names
+functions = ["escapeHtml", "escapeHTML", "htmlEscape", "escape_html", "encodeHTML", "htmlEncode", "sanitizeHtml",
+             "sanitizeHTML", "xss", "filterXSS", "escapeXml", "encodeForHTML"]
+safe_for = ["xss"]
+
+[[sanitizer]]
+functions = ["shellEscape", "shellescape", "shellQuote", "escapeShellArg"]
+safe_for = ["cmd"]

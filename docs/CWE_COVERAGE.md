@@ -10,7 +10,7 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | CWE-15 | External Control of System or Configuration Setting |  |  | ✅ | ➕ | ➕ |  |  |  |  | ➕ |  |  | SAST-CONF-005 |
 | CWE-16 | Configuration |  |  | ✅ | ✅ |  |  |  |  |  |  |  |  | SAST-CONF-008 |
-| CWE-20 | Improper Input Validation (incl. Mail Relay, Memcache Injection) | ✅ |  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |  | SAST-MAIL-001, SAST-MEMC-001, SAST-VALID-001 |
+| CWE-20 | Improper Input Validation (incl. Mail Relay, Memcache Injection) | ✅ |  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |  | SAST-AI-001, SAST-MAIL-001, SAST-MEMC-001, SAST-VALID-001 |
 | CWE-22 | Path Traversal | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-PATH-001, SAST-PATH-002 |
 | CWE-59 | Link Following |  | ➕ |  |  |  |  |  |  | ➕ |  | ✅ | ➕ | SAST-PATH-003 |
 | CWE-73 | External Control of File Name or Path | ➕ | ➕ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | ✅ | ✅ | ✅ | ➕ | SAST-PATH-001 |
@@ -29,7 +29,7 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-134 | Use of Externally-Controlled Format String | ➕ | ✅ | ✅ |  |  |  | ➕ | ✅ |  | ➕ |  |  | SAST-FMT-001, SAST-MEM-002 |
 | CWE-190 | Integer Overflow or Wraparound |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-MEM-005 |
 | CWE-191 | Integer Underflow |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-MEM-006 |
-| CWE-200 | Exposure of Sensitive Information |  |  | ✅ | ✅ | ➕ |  | ➕ | ✅ |  |  |  |  | SAST-INFO-001 |
+| CWE-200 | Exposure of Sensitive Information | ➕ |  | ✅ | ✅ | ➕ |  | ➕ | ✅ |  | ➕ |  |  | SAST-INFO-001, SAST-JWT-003 |
 | CWE-208 | Observable Timing Discrepancy | ➕ |  | ✅ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | SAST-CRYPTO-014 |
 | CWE-209 | Information Exposure Through an Error Message | ✅ |  | ✅ | ✅ | ✅ | ✅ | ➕ | ✅ | ➕ | ✅ | ➕ | ➕ | SAST-DESIGN-002 |
 | CWE-242 | Use of Inherently Dangerous Function | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | ✅ | ✅ |  | ➕ | ➕ |  | SAST-CODE-001, SAST-CODE-002, SAST-MEM-003 |
@@ -37,22 +37,22 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-250 | Execution with Unnecessary Privileges | ➕ | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | SAST-PRIV-001 |
 | CWE-256 | Plaintext Storage of a Password |  |  | ✅ |  |  |  |  |  |  |  |  |  | SAST-STORE-002 |
 | CWE-260 | Password in Configuration File | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | SAST-SECRET-001 |
-| CWE-284 | Unsafe Permission Check |  |  | ✅ | ➕ | ➕ | ➕ |  |  |  |  | ➕ |  | SAST-AUTHZ-003 |
+| CWE-284 | Unsafe Permission Check |  |  | ✅ | ➕ | ➕ | ➕ |  |  |  |  | ➕ |  | SAST-ACL-003, SAST-AUTHZ-003 |
 | CWE-295 | Improper Certificate Validation | ✅ | ➕ | ✅ | ✅ | ➕ | ➕ | ➕ | ✅ | ✅ | ➕ | ➕ | ➕ | SAST-CRYPTO-004 |
 | CWE-297 | Improper Validation of Certificate with Host Mismatch | ➕ | ➕ | ✅ |  |  |  | ➕ | ➕ |  |  |  | ➕ | SAST-CRYPTO-015 |
-| CWE-312 | Cleartext Storage of Sensitive Information |  |  | ✅ | ✅ | ➕ | ➕ | ➕ | ✅ |  |  |  |  | SAST-STORE-001 |
+| CWE-312 | Cleartext Storage of Sensitive Information | ➕ |  | ✅ | ✅ | ➕ | ➕ | ➕ | ✅ |  | ➕ |  |  | SAST-JWT-003, SAST-STORE-001 |
 | CWE-319 | Cleartext Transmission of Sensitive Information | ➕ | ➕ | ✅ | ✅ | ✅ | ➕ | ➕ | ✅ | ✅ | ➕ | ➕ | ➕ | SAST-NET-001 |
-| CWE-321 | Use of Hard-coded Cryptographic Key | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ✅ | ➕ | SAST-CRYPTO-007, SAST-SECRET-003 |
+| CWE-321 | Use of Hard-coded Cryptographic Key | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ✅ | ➕ | SAST-CRYPTO-007, SAST-JWT-002, SAST-SECRET-003 |
 | CWE-322 | Key Exchange without Entity Authentication | ➕ |  | ➕ |  |  |  | ➕ | ➕ | ✅ |  | ➕ |  | SAST-CRYPTO-008 |
 | CWE-325 | Missing Cryptographic Step |  |  | ✅ | ➕ | ➕ | ➕ |  |  |  |  |  |  | SAST-CRYPTO-009 |
 | CWE-326 | Inadequate Encryption Strength | ➕ | ➕ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | ✅ | ✅ | ➕ | ➕ | SAST-CRYPTO-005 |
-| CWE-327 | Use of a Broken or Risky Cryptographic Algorithm | ✅ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | SAST-CRYPTO-002, SAST-CRYPTO-006 |
+| CWE-327 | Use of a Broken or Risky Cryptographic Algorithm | ✅ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | SAST-CRYPTO-002, SAST-CRYPTO-006, SAST-JWT-001 |
 | CWE-328 | Use of Weak Hash | ✅ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | SAST-CRYPTO-001 |
 | CWE-335 | Incorrect Usage of Seeds in PRNG | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ |  |  | ➕ | ➕ | ➕ | ➕ | SAST-CRYPTO-010 |
 | CWE-338 | Use of Cryptographically Weak PRNG | ➕ | ➕ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | SAST-CRYPTO-003 |
 | CWE-346 | Origin Validation Error |  |  |  |  |  |  | ➕ | ✅ |  |  |  |  | SAST-WEB-001 |
-| CWE-347 | Improper Verification of Cryptographic Signature | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ✅ |  |  |  | ➕ | SAST-AUTH-001 |
-| CWE-352 | Cross-Site Request Forgery | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ➕ |  | ➕ | ➕ |  | SAST-AUTHZ-001 |
+| CWE-347 | Improper Verification of Cryptographic Signature | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ✅ | ➕ |  | ➕ | ➕ | SAST-AUTH-001, SAST-JWT-001 |
+| CWE-352 | Cross-Site Request Forgery | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ➕ |  | ➕ | ➕ |  | SAST-AUTHZ-001, SAST-OAUTH-001 |
 | CWE-367 | Time-of-check Time-of-use Race Condition |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-RACE-001 |
 | CWE-369 | Divide By Zero |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-MEM-007 |
 | CWE-377 | Insecure Temporary File | ✅ | ➕ |  |  |  |  |  |  | ✅ |  |  |  | SAST-TEMP-001 |
@@ -70,7 +70,7 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-530 | Exposure of Backup File | ➕ | ➕ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | ➕ | ✅ | ✅ | ➕ | SAST-CONF-006 |
 | CWE-532 | Insertion of Sensitive Information into Log File | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ➕ | ➕ |  | ➕ | ➕ | SAST-LOG-002 |
 | CWE-598 | Use of GET Request Method With Sensitive Query Strings | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | SAST-WEB-002 |
-| CWE-601 | Open Redirect | ✅ |  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | ✅ | SAST-REDIR-001 |
+| CWE-601 | Open Redirect | ✅ |  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | ✅ | SAST-OAUTH-002, SAST-REDIR-001 |
 | CWE-611 | XML External Entity Reference | ✅ |  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  | ✅ | ➕ |  | SAST-XXE-001 |
 | CWE-614 | Sensitive Cookie Without 'Secure' Attribute | ✅ |  | ➕ | ✅ | ✅ | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | SAST-CONF-004 |
 | CWE-643 | XPath Injection | ✅ | ➕ | ✅ | ✅ | ✅ | ✅ | ➕ | ✅ | ✅ | ✅ | ➕ | ✅ | SAST-XPATH-001 |
@@ -81,7 +81,7 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-780 | Use of RSA Algorithm without OAEP | ➕ | ➕ | ✅ | ➕ | ➕ |  | ➕ | ➕ | ➕ | ➕ | ➕ |  | SAST-CRYPTO-011 |
 | CWE-787 | Out-of-bounds Write |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-MEM-001, SAST-MEM-011 |
 | CWE-789 | Uncontrolled Memory Allocation | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ |  |  | ➕ | SAST-ALLOC-001 |
-| CWE-798 | Use of Hard-coded Credentials | ✅ | ➕ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | SAST-SECRET-001, SAST-SECRET-002 |
+| CWE-798 | Use of Hard-coded Credentials | ✅ | ➕ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | SAST-JWT-002, SAST-SECRET-001, SAST-SECRET-002 |
 | CWE-915 | Mass Assignment | ➕ |  |  |  |  |  | ➕ | ➕ |  | ➕ | ✅ |  | SAST-INTEG-004 |
 | CWE-916 | Use of Password Hash With Insufficient Computational Effort | ➕ | ➕ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | ✅ | ➕ | ✅ | ➕ | SAST-CRYPTO-013 |
 | CWE-917 | Expression Language Injection |  |  | ✅ |  |  |  |  |  |  |  |  |  | SAST-EL-001 |

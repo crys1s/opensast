@@ -1,0 +1,41 @@
+# OpenSAST model pack. Format: docs/MODELS.md
+
+[pack]
+name = "ldap"
+language = "python"
+description = "LDAP clients: python-ldap and ldap3 search filters, and their escaping helpers."
+
+[[sink]]
+methods = ["search_s", "search_st", "search_ext_s"]
+category = "ldap"
+args = [2]
+kwargs = ["filterstr"]
+
+[[sanitizer]]
+names = ["ldap3.utils.conv.escape_filter_chars", "ldap.filter.escape_filter_chars"]
+safe_for = ["ldap"]
+
+[[sink]]
+# ldap3: Connection.search(search_base, search_filter, ...). `search` is a common method name
+# (re, lists, ORMs), so only on a connection-like receiver in a module that imports ldap3.
+method = "search"
+category = "ldap"
+args = [1]
+kwargs = ["search_filter"]
+receiver = '(?:^|\.)(?:c|conn\w*|\w*_conn|connection|ldap\w*|\w*_ldap|Connection\(\))$'
+requires_import = ["ldap3"]
+label = "ldap3 Connection.search() filter"
+
+[[sink]]
+# python-ldap's asynchronous search(base, scope, filterstr)
+methods = ["search", "search_ext"]
+category = "ldap"
+args = [2]
+kwargs = ["filterstr"]
+receiver = '(?:^|\.)(?:l|c|conn\w*|\w*_conn|connection|ldap\w*|\w*_ldap)$'
+requires_import = ["ldap"]
+label = "python-ldap search() filter"
+
+[[sanitizer]]
+names = ["ldap3.utils.conv.escape_filter_chars", "ldap3.utils.dn.escape_rdn"]
+safe_for = ["ldap"]

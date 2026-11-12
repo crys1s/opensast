@@ -37,7 +37,7 @@ class Base(unittest.TestCase):
     def write(self, rel, text):
         path = os.path.join(self.dir, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
 
     def fps(self, **kw):
@@ -68,7 +68,7 @@ class Fingerprints(Base):
         self.write("app.py", APP)
         findings = scan(self.dir).findings
         legacy = os.path.join(self.dir, "old-baseline.json")
-        with open(legacy, "w") as fh:   # 0.3.0 wrote only the old-style fingerprint
+        with open(legacy, "w", encoding="utf-8", newline="\n") as fh:   # 0.3.0 wrote only the old-style fingerprint
             json.dump({"findings": [{"fingerprint": f.legacy_fingerprint()} for f in findings]}, fh)
         self.assertEqual([], scan(self.dir, ScanOptions(baseline=legacy, excludes=["*.json"])).findings)
 

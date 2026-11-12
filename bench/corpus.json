@@ -1,11 +1,407 @@
 {
  "note": "Pinned so scores only move when opensast changes. Bump a commit deliberately and re-baseline in the same change.",
  "targets": [
-  {"name": "BenchmarkJava", "repo": "https://github.com/OWASP-Benchmark/BenchmarkJava", "commit": "db99977cbf6b30236089a691136d718aa7bb6935", "scan": "src", "scorer": "owasp", "expected": "expectedresults-1.2.csv"},
-  {"name": "BenchmarkPython", "repo": "https://github.com/OWASP-Benchmark/BenchmarkPython", "commit": "f1291485808b66e20ddb6b01b10dc71b3df8c8ba", "scan": "testcode", "scorer": "owasp", "expected": "expectedresults-0.1.csv"},
-  {"name": "DVWA", "repo": "https://github.com/digininja/DVWA", "commit": "a1978a2fed195acd093010af6395f86a281537ca", "scan": ".", "scorer": "labels", "labels": "labels/dvwa.json"},
-  {"name": "DSVW", "repo": "https://github.com/stamparm/DSVW", "commit": "9ca3c9acf3defa0a6148d40e5f5cebeb5dcbb908", "scan": ".", "scorer": "labels", "labels": "labels/dsvw.json"},
-  {"name": "DVPWA", "repo": "https://github.com/anxolerd/dvpwa", "commit": "4a8f4a43fafcc1b304f1b97d0f0a8dea755a7756", "scan": ".", "scorer": "labels", "labels": "labels/dvpwa.json"},
-  {"name": "PyGoat", "repo": "https://github.com/adeyosemanputra/pygoat", "commit": "2aa4cc14f251e4a780e94e200aed6b36a5b15c21", "scan": ".", "scorer": "labels", "labels": "labels/pygoat.json"}
+  {
+   "name": "BenchmarkJava",
+   "repo": "https://github.com/OWASP-Benchmark/BenchmarkJava",
+   "commit": "db99977cbf6b30236089a691136d718aa7bb6935",
+   "scan": "src",
+   "scorer": "owasp",
+   "expected": "expectedresults-1.2.csv"
+  },
+  {
+   "name": "BenchmarkPython",
+   "repo": "https://github.com/OWASP-Benchmark/BenchmarkPython",
+   "commit": "f1291485808b66e20ddb6b01b10dc71b3df8c8ba",
+   "scan": ".",
+   "scorer": "owasp",
+   "expected": "expectedresults-0.1.csv",
+   "models": "packs/benchmark-python.toml"
+  },
+  {
+   "name": "DVWA",
+   "repo": "https://github.com/digininja/DVWA",
+   "commit": "a1978a2fed195acd093010af6395f86a281537ca",
+   "scan": ".",
+   "scorer": "labels",
+   "labels": "labels/dvwa.json"
+  },
+  {
+   "name": "DSVW",
+   "repo": "https://github.com/stamparm/DSVW",
+   "commit": "9ca3c9acf3defa0a6148d40e5f5cebeb5dcbb908",
+   "scan": ".",
+   "scorer": "labels",
+   "labels": "labels/dsvw.json"
+  },
+  {
+   "name": "DVPWA",
+   "repo": "https://github.com/anxolerd/dvpwa",
+   "commit": "4a8f4a43fafcc1b304f1b97d0f0a8dea755a7756",
+   "scan": ".",
+   "scorer": "labels",
+   "labels": "labels/dvpwa.json"
+  },
+  {
+   "name": "PyGoat",
+   "repo": "https://github.com/adeyosemanputra/pygoat",
+   "commit": "2aa4cc14f251e4a780e94e200aed6b36a5b15c21",
+   "scan": ".",
+   "scorer": "labels",
+   "labels": "labels/pygoat.json"
+  },
+  {
+   "name": "JuiceShop",
+   "repo": "https://github.com/juice-shop/juice-shop",
+   "commit": "266448aba68cd8ba5915f526a128da4fa7bc3f9f",
+   "scan": ".",
+   "sparse": [
+    "/routes/",
+    "/lib/",
+    "/models/",
+    "/data/*.ts",
+    "/server.ts",
+    "/frontend/src/app/"
+   ],
+   "scorer": "labels",
+   "labels": "labels/juiceshop.json",
+   "note": "OWASP Juice Shop (MIT): TypeScript, Express and Angular; only the server and the Angular app are fetched"
+  },
+  {
+   "name": "DVNA",
+   "repo": "https://github.com/appsecco/dvna",
+   "commit": "9ba473add536f66ac9007966acb2a775dd31277a",
+   "scan": ".",
+   "scorer": "labels",
+   "labels": "labels/dvna.json"
+  },
+  {
+   "name": "NodeGoat",
+   "repo": "https://github.com/OWASP/NodeGoat",
+   "commit": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8",
+   "scan": ".",
+   "scorer": "labels",
+   "labels": "labels/nodegoat.json"
+  },
+  {
+   "name": "RailsGoat",
+   "repo": "https://github.com/OWASP/railsgoat",
+   "commit": "f5951f13089d85c979de09e7da3c8c0fb982f94a",
+   "scan": ".",
+   "scorer": "labels",
+   "labels": "labels/railsgoat.json",
+   "note": "OWASP RailsGoat (MIT): Ruby on Rails, hand-labelled from its documented vulnerabilities; Ruby uses the regex engine"
+  },
+  {
+   "name": "GoVWA",
+   "repo": "https://github.com/0c34/govwa",
+   "commit": "4058f79f31eeb4a36d8f1e64bba1f0c899646e6f",
+   "scan": ".",
+   "scorer": "labels",
+   "labels": "labels/govwa.json",
+   "note": "GoVWA (Go): hand-labelled SQL injection and XSS lessons; Go uses the regex engine"
+  },
+  {
+   "name": "SARD-CSharp",
+   "repo": "https://github.com/usnistgov/VTSG",
+   "commit": "3b19ead3fa49a1d0fed88724ee0fd1f05652e97d",
+   "scan": "tests/Csharp",
+   "sparse": [
+    "/tests/Csharp/"
+   ],
+   "scorer": "sard",
+   "categories": [
+    22,
+    78,
+    89,
+    90,
+    91
+   ],
+   "args": [
+    "--local-sources"
+   ],
+   "optional": true,
+   "note": "NIST VTSG C# cases (MIT): command-line, console and process-output inputs, so --local-sources"
+  },
+  {
+   "name": "SARD-PHP",
+   "repo": "https://github.com/stivalet/PHP-Vulnerability-test-suite",
+   "commit": "6ebd7e0ccbac3b7c3374fe29eaf9167823549744",
+   "scan": ".",
+   "scorer": "sard",
+   "categories": [
+    78,
+    79,
+    89,
+    90,
+    91,
+    95,
+    98,
+    601
+   ],
+   "args": [
+    "--local-sources"
+   ],
+   "optional": true,
+   "note": "NIST SARD test suite 103 (MIT): some inputs are command output and $_SESSION, so --local-sources"
+  },
+  {
+   "name": "Juliet-CSharp",
+   "repo": "https://github.com/fluidattacks/NIST-SARD-Test-Suites",
+   "commit": "17a143a16d2624e7db716203dbfcbf1585715082",
+   "scan": "Juliet_Test_Suite_v1.3_for_C#/src",
+   "sparse": [
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE78_OS_Command_Injection/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE89_SQL_Injection/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE90_LDAP_Injection/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE643_Xpath_Injection/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE80_XSS/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE81_XSS_Error_Message/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE83_XSS_Attribute/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE601_Open_Redirect/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE113_HTTP_Response_Splitting/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE23_Relative_Path_Traversal/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE36_Absolute_Path_Traversal/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE117_Improper_Output_Neutralization_for_Logs/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE134_Externally_Controlled_Format_String/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE470_Unsafe_Reflection/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE94_Improper_Control_of_Generation_of_Code/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE327_Use_Broken_Crypto/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE328_Reversible_One_Way_Hash/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE338_Weak_PRNG/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcases/CWE614_Sensitive_Cookie_Without_Secure/",
+    "/Juliet_Test_Suite_v1.3_for_C#/src/testcasesupport/"
+   ],
+   "scorer": "juliet",
+   "args": [
+    "--local-sources"
+   ],
+   "optional": true,
+   "note": "NIST Juliet C# 1.3 (SARD #110, public domain): the 19 CWEs OpenSAST checks. Inputs include the console, files, sockets and the environment, so --local-sources"
+  },
+  {
+   "name": "SARD-PHP-2022",
+   "repo": "https://github.com/Spid3rrr/VulnDetectionML",
+   "commit": "fd27900c866387e8008220576bf6a514524f3c12",
+   "scan": "dataset_sample",
+   "sparse": [
+    "/dataset_sample/"
+   ],
+   "rename_ext": [
+    ".txt",
+    ".php"
+   ],
+   "scorer": "php2022",
+   "optional": true,
+   "note": "A 1,955-case sample of NIST's PHP test suite - XSS, SQLi 1.0.0 (SARD #114, 248,592 cases, 2022), with NIST's labels in each file; the full suite is only on samate.nist.gov"
+  },
+  {
+   "name": "Juliet-Java",
+   "repo": "https://github.com/UnitTestBot/juliet-java-test-suite",
+   "commit": "8b5b9d6edf20482abef09bf9300600556ba4e4b0",
+   "scan": ".",
+   "sparse": [
+    "/juliet-cwe15/",
+    "/juliet-cwe23/",
+    "/juliet-cwe36/",
+    "/juliet-cwe78/",
+    "/juliet-cwe80/",
+    "/juliet-cwe81/",
+    "/juliet-cwe83/",
+    "/juliet-cwe89/",
+    "/juliet-cwe90/",
+    "/juliet-cwe113/",
+    "/juliet-cwe134/",
+    "/juliet-cwe209/",
+    "/juliet-cwe256/",
+    "/juliet-cwe259/",
+    "/juliet-cwe319/",
+    "/juliet-cwe321/",
+    "/juliet-cwe327/",
+    "/juliet-cwe328/",
+    "/juliet-cwe329/",
+    "/juliet-cwe338/",
+    "/juliet-cwe400/",
+    "/juliet-cwe470/",
+    "/juliet-cwe598/",
+    "/juliet-cwe601/",
+    "/juliet-cwe614/",
+    "/juliet-cwe643/",
+    "/juliet-cwe789/",
+    "/juliet-support/"
+   ],
+   "scorer": "juliet",
+   "lang": "java",
+   "categories": [
+    15,
+    23,
+    36,
+    78,
+    80,
+    81,
+    83,
+    89,
+    90,
+    113,
+    134,
+    209,
+    256,
+    259,
+    319,
+    321,
+    327,
+    328,
+    329,
+    338,
+    400,
+    470,
+    598,
+    601,
+    614,
+    643,
+    789
+   ],
+   "args": [
+    "--local-sources"
+   ],
+   "optional": true,
+   "note": "NIST Juliet Java 1.3 (SARD #111, public domain), from a mirror split per CWE: the 27 CWEs OpenSAST has rules for. Inputs include the console, files, sockets and the environment, so --local-sources. Each CWE folder is scanned on its own (--split), as its cases do not call each other",
+   "split": "juliet-cwe*"
+  },
+  {
+   "name": "Juliet-C",
+   "repo": "https://github.com/arichardson/juliet-test-suite-c",
+   "commit": "f88433e3443648a17671398797a04ea1f8e1a274",
+   "scan": "testcases",
+   "sparse": [
+    "/testcases/CWE78_OS_Command_Injection/",
+    "/testcases/CWE114_Process_Control/",
+    "/testcases/CWE121_Stack_Based_Buffer_Overflow/",
+    "/testcases/CWE122_Heap_Based_Buffer_Overflow/",
+    "/testcases/CWE134_Uncontrolled_Format_String/",
+    "/testcases/CWE190_Integer_Overflow/",
+    "/testcases/CWE191_Integer_Underflow/",
+    "/testcases/CWE242_Use_of_Inherently_Dangerous_Function/",
+    "/testcases/CWE244_Heap_Inspection/",
+    "/testcases/CWE256_Plaintext_Storage_of_Password/",
+    "/testcases/CWE259_Hard_Coded_Password/",
+    "/testcases/CWE319_Cleartext_Tx_Sensitive_Info/",
+    "/testcases/CWE321_Hard_Coded_Cryptographic_Key/",
+    "/testcases/CWE327_Use_Broken_Crypto/",
+    "/testcases/CWE328_Reversible_One_Way_Hash/",
+    "/testcases/CWE338_Weak_PRNG/",
+    "/testcases/CWE367_TOC_TOU/",
+    "/testcases/CWE369_Divide_by_Zero/",
+    "/testcases/CWE377_Insecure_Temporary_File/",
+    "/testcases/CWE400_Resource_Exhaustion/",
+    "/testcases/CWE415_Double_Free/",
+    "/testcases/CWE416_Use_After_Free/",
+    "/testcases/CWE676_Use_of_Potentially_Dangerous_Function/",
+    "/testcases/CWE789_Uncontrolled_Mem_Alloc/",
+    "/testcases/CWE15_External_Control_of_System_or_Configuration_Setting/",
+    "/testcases/CWE23_Relative_Path_Traversal/",
+    "/testcases/CWE36_Absolute_Path_Traversal/",
+    "/testcases/CWE90_LDAP_Injection/",
+    "/testcasesupport/"
+   ],
+   "scorer": "juliet",
+   "lang": "c",
+   "categories": [
+    78,
+    114,
+    121,
+    122,
+    134,
+    190,
+    191,
+    242,
+    244,
+    256,
+    259,
+    319,
+    321,
+    327,
+    328,
+    338,
+    367,
+    369,
+    377,
+    400,
+    415,
+    416,
+    676,
+    789,
+    15,
+    23,
+    36,
+    90
+   ],
+   "args": [
+    "--local-sources"
+   ],
+   "optional": true,
+   "note": "NIST Juliet C/C++ 1.3 (SARD #112, public domain), from a mirror: the CWEs OpenSAST's C/C++ rules cover (regex engine). --local-sources for console, file and socket inputs"
+  },
+  {
+   "name": "NIST-Juliet-Java-full",
+   "archive": "https://samate.nist.gov/SARD/downloads/test-suites/2017-10-01-juliet-test-suite-for-java-v1-3.zip",
+   "commit": "SARD #111 (2017-10-01)",
+   "size": "about 60 MB",
+   "scan": ".",
+   "scorer": "juliet",
+   "lang": "java",
+   "args": [
+    "--local-sources"
+   ],
+   "optional": true,
+   "local": true,
+   "note": "Full NIST Juliet Java 1.3 zip from samate.nist.gov (all 112 CWEs; CWEs without an OpenSAST rule score 0). Run on your own machine",
+   "split": "**/testcases/CWE*"
+  },
+  {
+   "name": "NIST-Juliet-CSharp-full",
+   "archive": "https://samate.nist.gov/SARD/downloads/test-suites/2020-08-01-juliet-test-suite-for-csharp-v1-3.zip",
+   "commit": "SARD #110 (2020-08-01)",
+   "size": "about 50 MB",
+   "scan": ".",
+   "scorer": "juliet",
+   "lang": "csharp",
+   "args": [
+    "--local-sources"
+   ],
+   "optional": true,
+   "local": true,
+   "note": "Full NIST Juliet C# 1.3 zip from samate.nist.gov (all 105 CWEs). Run on your own machine"
+  },
+  {
+   "name": "NIST-Juliet-C-full",
+   "archive": "https://samate.nist.gov/SARD/downloads/test-suites/2017-10-01-juliet-test-suite-for-c-cplusplus-v1-3.zip",
+   "commit": "SARD #112 (2017-10-01)",
+   "size": "about 150 MB",
+   "scan": ".",
+   "scorer": "juliet",
+   "lang": "c",
+   "args": [
+    "--local-sources"
+   ],
+   "optional": true,
+   "local": true,
+   "note": "Full NIST Juliet C/C++ 1.3 zip from samate.nist.gov (all 118 CWEs, regex engine). Run on your own machine"
+  },
+  {
+   "name": "NIST-PHP-2022-full",
+   "archive": "https://samate.nist.gov/SARD/downloads/test-suites/2022-05-12-php-test-suite-sqli-v1-0-0.zip",
+   "commit": "SARD #114 (2022-05-12)",
+   "size": "large (248,592 files)",
+   "scan": ".",
+   "rename_ext": [
+    ".txt",
+    ".php"
+   ],
+   "scorer": "php2022",
+   "optional": true,
+   "local": true,
+   "note": "Full NIST PHP test suite - XSS, SQLi 1.0.0 (248,592 cases) from samate.nist.gov; replaces the 1,955-case sample. Run on your own machine"
+  }
  ]
-}
+}

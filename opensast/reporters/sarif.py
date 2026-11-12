@@ -52,7 +52,10 @@ def render(result, **_) -> str:
             "defaultConfiguration": {"level": r.severity.sarif_level()},
             "properties": {
                 "tags": ["security", r.category] + [f"external/cwe/cwe-{c}" for c in r.all_cwes]
-                        + ([f"external/owasp/owasp-{rules.owasp_code(r).lower()}", r.owasp] if r.owasp else []),
+                        + ([f"external/owasp/owasp-{rules.owasp_code(r).lower()}", r.owasp] if r.owasp else [])
+                        + ([f"external/owasp/owasp-2025-{rules.owasp_code(r, 2025).lower()}", r.owasp2025]
+                           if r.owasp2025 else [])
+                        + list(r.checklist),
                 "security-severity": r.severity.security_score(),
                 "precision": "high" if r.id.endswith("-001") else "medium",
             },
@@ -75,6 +78,10 @@ def render(result, **_) -> str:
             "properties": {"severity": f.severity.name, "confidence": f.confidence.name,
                            "cwe": f.rule.cwe_id, **{k: v for k, v in f.extra.items() if k != "email"}},
         }
+        if f.review:
+            res["properties"]["review"] = f.review
+        if f.ai:
+            res["properties"]["ai"] = f.ai
         if f.suppressed:
             res["suppressions"] = [{"kind": "inSource"}]
         if len(f.trace) > 1:
@@ -102,6 +109,10 @@ def render(result, **_) -> str:
             "originalUriBaseIds": {"%SRCROOT%": {"uri": (result.root if "://" in result.root
                                                             else "file://" + result.root).rstrip("/") + "/"}},
             "results": results,
+            **({"properties": {k: v for k, v in (
+                ("review", result.review.to_dict() if getattr(result, "review", None) is not None else None),
+                ("aiSummary", getattr(result, "ai_summary", None))) if v}}
+               if getattr(result, "review", None) is not None or getattr(result, "ai_summary", None) else {}),
             "invocations": [{
                 # an analyzer crash means some code was not analysed: say so instead of a clean run
                 "executionSuccessful": not any(e.get("kind") == "error" for e in result.errors),

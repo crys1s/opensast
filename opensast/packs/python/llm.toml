@@ -1,0 +1,70 @@
+# OpenSAST model pack (Python): language-model calls. What a model returns follows any
+# instructions injected into its input (a web page, a document, a user message: OWASP LLM01
+# Prompt Injection), so its output is untrusted data; sending it to eval, a shell, SQL or an HTML
+# response is OWASP LLM05 Improper Output Handling. Each call's result is a source, whatever the
+# prompt was built from.
+
+[pack]
+name = "llm"
+language = "python"
+description = "LLM SDK calls (OpenAI, Anthropic, Bedrock, Google GenAI, Mistral, Cohere, Ollama, LiteLLM, LangChain): model output is untrusted."
+
+[[source]]
+call = "chat.completions.create"
+label = "LLM output (chat.completions.create)"
+threat = "model"
+
+[[source]]
+call = "responses.create"
+label = "LLM output (responses.create)"
+threat = "model"
+
+[[source]]
+call = "messages.create"
+label = "LLM output (messages.create)"
+threat = "model"
+
+[[source]]
+call = "completions.create"
+label = "LLM output (completions.create)"
+threat = "model"
+
+[[source]]
+call = "converse"
+label = "LLM output (Bedrock converse)"
+threat = "model"
+
+[[source]]
+call = "invoke_model"
+label = "LLM output (Bedrock invoke_model)"
+threat = "model"
+
+[[source]]
+call = "generate_content"
+label = "LLM output (generate_content)"
+threat = "model"
+
+[[source]]
+call = "chat.complete"
+label = "LLM output (chat.complete)"
+threat = "model"
+
+[[source]]
+call = "ollama.chat"
+label = "LLM output (ollama.chat)"
+threat = "model"
+
+[[source]]
+call = "ollama.generate"
+label = "LLM output (ollama.generate)"
+threat = "model"
+
+[[source]]
+call = "litellm.completion"
+label = "LLM output (litellm.completion)"
+threat = "model"
+
+[[source]]
+call = "litellm.acompletion"
+label = "LLM output (litellm.acompletion)"
+threat = "model"

@@ -1,0 +1,13 @@
+# OpenSAST model pack. Format: docs/MODELS.md
+
+[pack]
+name = "aiohttp"
+language = "python"
+description = "aiohttp web handlers: request.query, match_info, await request.post()."
+web_modules = ["aiohttp"]
+
+[request]
+# `await request.post()` and friends; only on the name `request`, because a requests.Session
+# is often called `req` and req.post() is then an outbound call
+calls = ["multipart", "post", "read"]
+attrs = ["query", "match_info", "params", "text", "content"]

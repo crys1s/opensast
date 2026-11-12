@@ -4,8 +4,10 @@ Analyzers refer to rules by id, so severity, CWE and remediation text live in on
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Dict
 
+from . import checklists
 from .models import Rule, Severity as S
 
 # OWASP Top 10 (2021). Each rule is filed under the category whose official CWE list
@@ -23,6 +25,30 @@ OWASP_TOP10 = {
     "A10": "A10:2021 Server-Side Request Forgery",
 }
 _A01, _A02, _A03, _A04, _A05, _A06, _A07, _A08, _A09, _A10 = OWASP_TOP10.values()
+
+# OWASP Top 10:2025 (https://top10.owasp.org/2025/). Every rule also carries this category; it is
+# derived from the 2021 one (SSRF moved into A01, outdated components into A03 supply chain, the
+# rest renumbered), except for rules whose CWE is on A10's new list or that OWASP2025_OVERRIDES moves.
+OWASP_TOP10_2025 = {
+    "A01": "A01:2025 Broken Access Control",
+    "A02": "A02:2025 Security Misconfiguration",
+    "A03": "A03:2025 Software Supply Chain Failures",
+    "A04": "A04:2025 Cryptographic Failures",
+    "A05": "A05:2025 Injection",
+    "A06": "A06:2025 Insecure Design",
+    "A07": "A07:2025 Authentication Failures",
+    "A08": "A08:2025 Software or Data Integrity Failures",
+    "A09": "A09:2025 Security Logging and Alerting Failures",
+    "A10": "A10:2025 Mishandling of Exceptional Conditions",
+}
+OWASP_2021_TO_2025 = {"A01": "A01", "A02": "A04", "A03": "A05", "A04": "A06", "A05": "A02",
+                      "A06": "A03", "A07": "A07", "A08": "A08", "A09": "A09", "A10": "A01"}
+# The CWEs OWASP lists under A10:2025 Mishandling of Exceptional Conditions.
+A10_2025_CWES = frozenset({209, 215, 234, 235, 248, 252, 274, 280, 369, 390, 391, 394, 396, 397, 460,
+                           476, 478, 484, 550, 636, 703, 754, 755, 756})
+# rule id -> 2025 code where the 2021 category no longer fits: A03:2025 now covers build systems and
+# distribution, so piping a download into a shell and running untrusted code in CI move there.
+OWASP2025_OVERRIDES: Dict[str, str] = {"SAST-INTEG-001": "A03", "SAST-INTEG-003": "A03"}
 
 _RULES = [
     # --- Injection --------------------------------------------------------------------
@@ -212,6 +238,12 @@ _RULES = [
          "Untrusted data is used in a NoSQL (e.g. MongoDB) query.", 943, S.HIGH, "injection",
          "Cast values to the expected type, reject objects/operators ($where, $ne) from clients, "
          "and never pass raw request bodies as a query.", owasp=_A03),
+    Rule("SAST-PROTO-001", "prototype-pollution",
+         "Untrusted data reaches a recursive merge or a path-based property write, so a client can "
+         "set properties on Object.prototype (__proto__, constructor.prototype).", 1321, S.HIGH, "injection",
+         "Validate the input against a schema first, merge into Object.create(null) or a Map, reject the "
+         "keys __proto__, constructor and prototype, or use a merge function that skips them.",
+         languages=("javascript",), owasp=_A08),
     Rule("SAST-CRLF-001", "http-response-splitting",
          "Untrusted data is written into an HTTP response header.", 113, S.MEDIUM, "injection",
          "Reject or strip CR/LF from header values, or let the framework encode them.", owasp=_A03),
@@ -375,6 +407,63 @@ _RULES = [
     Rule("SAST-AUTHZ-003", "access-control-disabled",
          "Authentication or authorisation checks are switched off for a route or the whole app.", 284,
          S.MEDIUM, "access-control", "Deny by default; open only specific public routes.", owasp=_A01),
+    # Route inventory (opensast/routes): access control per HTTP route
+    Rule("SAST-ACL-001", "missing-authentication",
+         "A state-changing or sensitive route has no authentication check, while other routes of the app have one.",
+         862, S.HIGH, "access-control",
+         "Add the app's authentication guard to the route (login_required, [Authorize], @PreAuthorize, an auth "
+         "middleware), or deny by default and open only the routes that must be public.", owasp=_A01, cwes=(306,)),
+    Rule("SAST-ACL-002", "inconsistent-route-guard",
+         "The same path is protected for one HTTP method but not for another.", 862, S.HIGH, "access-control",
+         "Apply the guard to the path (router, controller or group) rather than per method, so every verb is covered.",
+         owasp=_A01, cwes=(285,)),
+    Rule("SAST-ACL-003", "insecure-direct-object-reference",
+         "A record is loaded by an id taken from the URL without checking that it belongs to the caller (IDOR/BOLA).",
+         639, S.MEDIUM, "access-control",
+         "Scope the query to the caller (WHERE owner_id = current user, tenant id) or check the object's owner or "
+         "permission before returning or changing it.", owasp=_A01, cwes=(284, 862)),
+    Rule("SAST-ACL-004", "admin-route-without-role-check",
+         "An administrative route checks that the caller is logged in but not that they have an admin role.",
+         285, S.MEDIUM, "access-control",
+         "Require a role or permission on admin routes (hasRole('ADMIN'), [Authorize(Roles = \"Admin\")], "
+         "@staff_member_required, can: middleware).", owasp=_A01, cwes=(269,)),
+    Rule("SAST-RATE-001", "missing-rate-limit-on-authentication",
+         "Login, password reset, OTP or token endpoints have no rate limiting or account lockout.", 307, S.MEDIUM,
+         "auth", "Add a rate limiter (express-rate-limit, Flask-Limiter, AddRateLimiter, bucket4j, Laravel throttle, "
+         "Rack::Attack) and lock or slow down accounts after repeated failures.", owasp=_A07, cwes=(799,)),
+    # JWT and OAuth (plan G6.9)
+    Rule("SAST-JWT-001", "jwt-algorithm-not-pinned",
+         "A JWT is verified without an explicit list of allowed algorithms, or with symmetric and asymmetric ones mixed.",
+         347, S.MEDIUM, "auth",
+         "Pass the one algorithm you sign with (algorithms=['RS256'], { algorithms: ['RS256'] }, WithValidMethods) so "
+         "a token signed with HS256 and the public key, or with 'none', is rejected.", owasp=_A02, cwes=(327,)),
+    Rule("SAST-JWT-002", "weak-jwt-secret",
+         "A JWT is signed or verified with a key written in the source code, or with a literal fallback value.",
+         321, S.HIGH, "crypto",
+         "Load a long random key (32+ bytes) from a secret store or the environment, with no default; rotate the "
+         "exposed one.", owasp=_A02, cwes=(798,)),
+    Rule("SAST-JWT-003", "sensitive-data-in-jwt",
+         "A password, hash or other sensitive value is put into a JWT payload, which anyone holding the token can read.",
+         312, S.MEDIUM, "auth",
+         "Put only an opaque user id and the claims the API needs into the token; JWT payloads are encoded, not "
+         "encrypted.", owasp=_A04, cwes=(200, 522)),
+    Rule("SAST-JWT-004", "jwt-long-lifetime",
+         "A JWT or session token is issued with a very long lifetime (over 30 days), no expiry, or a large clock skew.",
+         613, S.MEDIUM, "auth",
+         "Keep access tokens short-lived (minutes to hours) and use refresh tokens that can be revoked.", owasp=_A07),
+    Rule("SAST-JWT-005", "jwt-claims-not-validated",
+         "A JWT's audience or issuer is not checked, so a token issued for another service is accepted.", 287,
+         S.MEDIUM, "auth", "Validate aud and iss against your own values when verifying tokens.", owasp=_A07,
+         cwes=(345,)),
+    Rule("SAST-OAUTH-001", "oauth-state-or-pkce-disabled",
+         "An OAuth/OpenID Connect client turns off the state check or PKCE, or uses the implicit flow.", 352,
+         S.MEDIUM, "auth",
+         "Keep state and PKCE on and use the authorization code flow; the implicit flow leaks tokens in URLs.",
+         owasp=_A01, cwes=(287,)),
+    Rule("SAST-OAUTH-002", "oauth-redirect-uri-wildcard",
+         "An OAuth redirect URI is registered with a wildcard, so authorization codes can be sent to another site.",
+         601, S.HIGH, "auth", "Register exact redirect URIs and compare them exactly, without wildcards or prefixes.",
+         owasp=_A01),
     Rule("SAST-AUTH-003", "session-fixation",
          "The session id is not renewed at login, or is taken from the request.", 384, S.MEDIUM, "auth",
          "Regenerate the session id after authentication (session_regenerate_id(true), "
@@ -395,11 +484,26 @@ _RULES = [
     Rule("SAST-MEM-001", "unsafe-c-function",
          "A C library function without bounds checking is used.", 120, S.HIGH, "memory",
          "Use bounded alternatives (snprintf, strncpy/strlcpy, fgets).", languages=("c", "cpp"), cwes=(121, 787)),
+    Rule("SAST-AI-001", "agentic-review-finding",
+         "The agentic review (--review-hunt) reports a vulnerability the scanner did not find; unverified.", 20,
+         S.MEDIUM, "review",
+         "Check the agent's explanation against the code; fix it if it holds, or record why it does not.",
+         owasp=_A04),
     Rule("SAST-MEM-002", "format-string",
          "A non-literal format string is passed to printf-family functions.", 134, S.HIGH,
          "memory", "Always use a literal format string: printf(\"%s\", s).", languages=("c", "cpp")),
 ]
 
+def _owasp2025(r: Rule) -> str:
+    code = OWASP2025_OVERRIDES.get(r.id)
+    if code is None and r.cwe in A10_2025_CWES:
+        code = "A10"
+    if code is None and r.owasp:
+        code = OWASP_2021_TO_2025[r.owasp.split(":", 1)[0]]
+    return OWASP_TOP10_2025[code] if code else ""
+
+
+_RULES = [replace(r, owasp2025=_owasp2025(r), checklist=checklists.for_rule(r.id)) for r in _RULES]
 RULES: Dict[str, Rule] = {r.id: r for r in _RULES}
 
 
@@ -423,6 +527,7 @@ TAINT_RULE_FOR = {
     "mem": "SAST-MEM-001",
     "log": "SAST-LOG-001",
     "nosql": "SAST-NOSQL-001",
+    "proto": "SAST-PROTO-001",
     "header": "SAST-CRLF-001",
     "reflection": "SAST-REFL-001",
     "el": "SAST-EL-001",
@@ -435,6 +540,7 @@ TAINT_RULE_FOR = {
     "memcache": "SAST-MEMC-001",
     "dest": "SAST-SSRF-002",
     "session": "SAST-TRUST-001",
+    "weakrand": "SAST-CRYPTO-003",   # a predictable random value used as a secret (Java engine)
     "dos": "SAST-DOS-001",
     "regex": "SAST-DOS-002",
     "alloc": "SAST-ALLOC-001",
@@ -443,15 +549,23 @@ TAINT_RULE_FOR = {
     "oobw": "SAST-MEM-011",
     "fmtc": "SAST-MEM-002",
     "session_id": "SAST-AUTH-003",
+    "xxe": "SAST-XXE-001",           # a parser told to expand entities, given untrusted XML (JavaScript engine)
 }
 
 # Sinks where a number is still dangerous: int(x) does not make an allocation size safe.
 NUMERIC_SINKS = frozenset({"dos", "alloc", "div", "oobr", "oobw"})
 
 
-def owasp_code(rule: Rule) -> str:
-    """'A03:2021 Injection' -> 'A03'; '' for rules outside the Top 10 (e.g. C memory safety)."""
-    return rule.owasp.split(":", 1)[0] if rule.owasp else ""
+def owasp_code(rule: Rule, year: int = 2021) -> str:
+    """'A03:2021 Injection' -> 'A03'; '' for rules outside the Top 10 (e.g. C memory safety).
+    year=2025 gives the rule's OWASP Top 10:2025 code."""
+    label = rule.owasp2025 if year == 2025 else rule.owasp
+    return label.split(":", 1)[0] if label else ""
+
+
+def owasp_matches(rule: Rule, wanted) -> bool:
+    """--owasp filter: 'A03' means the 2021 category, '2025:A05' the 2025 one."""
+    return owasp_code(rule) in wanted or f"2025:{owasp_code(rule, 2025)}" in wanted
 
 
 def by_cwe() -> Dict[int, list]:
@@ -462,9 +576,10 @@ def by_cwe() -> Dict[int, list]:
     return out
 
 
-def by_owasp() -> Dict[str, list]:
-    out: Dict[str, list] = {k: [] for k in OWASP_TOP10}
+def by_owasp(year: int = 2021) -> Dict[str, list]:
+    out: Dict[str, list] = {k: [] for k in (OWASP_TOP10_2025 if year == 2025 else OWASP_TOP10)}
     for r in _RULES:
-        if r.owasp:
-            out[owasp_code(r)].append(r)
+        code = owasp_code(r, year)
+        if code:
+            out[code].append(r)
     return out

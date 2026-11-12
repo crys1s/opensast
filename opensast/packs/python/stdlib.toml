@@ -1,0 +1,252 @@
+# OpenSAST model pack. Format: docs/MODELS.md
+
+[pack]
+name = "python-stdlib"
+language = "python"
+description = "The Python standard library: OS commands, eval, pickle, files, sockets, logging, http.server handlers, and local input (input(), sys.argv, stdin)."
+
+[request]
+# http.server.BaseHTTPRequestHandler: inside do_GET/do_POST/... these attributes of self are input
+handler_attrs = ["self.path", "self.headers", "self.rfile", "self.requestline"]
+
+[[source]]
+call = "input"
+label = "user input (input())"
+threat = "local"
+
+[[source]]
+call = "raw_input"
+label = "user input (raw_input())"
+threat = "local"
+
+[[source]]
+call = "sys.stdin.read"
+label = "stdin"
+threat = "local"
+
+[[source]]
+call = "sys.stdin.readline"
+label = "stdin"
+threat = "local"
+
+[[source]]
+attr = "sys.argv"
+label = "command-line arguments (sys.argv)"
+threat = "local"
+
+[[sink]]
+methods = ["execute", "executemany", "executescript", "mogrify"]
+category = "sql"
+kwargs = ["sql", "query", "operation", "statement"]
+
+[[sink]]
+names = [
+    "os.system", "os.popen", "os.popen2", "os.popen3", "commands.getoutput",
+    "commands.getstatusoutput", "subprocess.getoutput", "subprocess.getstatusoutput",
+]
+category = "cmd"
+kwargs = ["command", "cmd"]
+
+[[sink]]
+names = [
+    "subprocess.call", "subprocess.run", "subprocess.Popen", "subprocess.check_call",
+    "subprocess.check_output", "asyncio.create_subprocess_shell",
+]
+category = "cmd"
+kwargs = ["args"]
+condition = "subprocess"
+
+[[sink]]
+names = [
+    "os.execl", "os.execlp", "os.execv", "os.execvp", "os.spawnl", "os.spawnlp", "os.spawnv",
+    "os.spawnvp",
+]
+category = "cmd"
+args = [0, 1]
+
+[[sink]]
+names = ["eval", "exec", "compile", "builtins.eval", "builtins.exec"]
+category = "code"
+kwargs = ["source"]
+
+[[sink]]
+name = "importlib.import_module"
+category = "code"
+kwargs = ["name"]
+
+[[sink]]
+name = "__import__"
+category = "code"
+
+[[sink]]
+names = [
+    "open", "io.open", "codecs.open", "os.open", "os.remove", "os.unlink", "os.rmdir",
+    "os.removedirs", "os.makedirs", "os.mkdir", "os.listdir", "os.chmod", "os.chown",
+    "shutil.rmtree", "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move",
+]
+category = "path"
+kwargs = ["file", "path", "filename", "path_or_file", "src", "dst"]
+
+[[sink]]
+name = "os.rename"
+category = "path"
+args = [0, 1]
+
+[[sink]]
+methods = ["read_text", "read_bytes", "write_text", "write_bytes", "unlink", "rmdir", "touch"]
+category = "path"
+args = []
+condition = "receiver"
+
+[[sink]]
+names = ["pickle.loads", "pickle.load", "cPickle.loads", "cPickle.load", "_pickle.loads"]
+category = "deser"
+kwargs = ["data", "file", "s"]
+
+[[sink]]
+names = ["marshal.loads", "marshal.load"]
+category = "deser"
+kwargs = ["data", "file", "s"]
+
+[[sink]]
+name = "shelve.open"
+category = "deser"
+kwargs = ["data", "file", "s"]
+
+[[sink]]
+names = [
+    "urllib.request.urlopen", "urllib.urlopen", "urllib2.urlopen", "urllib.request.Request",
+    "urllib.request.urlretrieve",
+]
+category = "ssrf"
+kwargs = ["url"]
+
+[[sink]]
+method = "xpath"
+category = "xpath"
+kwargs = ["_path"]
+
+[[sink]]
+names = [
+    "re.compile", "re.match", "re.search", "re.fullmatch", "re.findall", "re.finditer",
+    "re.sub", "re.subn", "re.split",
+]
+category = "regex"
+kwargs = ["pattern"]
+
+[[sink]]
+method = "set_cookie"
+category = "header"
+args = [0, 1]
+kwargs = ["key", "value"]
+
+[[sink]]
+methods = ["add_header", "set_header"]
+category = "header"
+args = [0, 1]
+kwargs = ["name", "value", "_key", "_value"]
+
+[[sink]]
+names = [
+    "socket.create_connection", "smtplib.SMTP", "smtplib.SMTP_SSL", "ftplib.FTP",
+    "ftplib.FTP_TLS", "telnetlib.Telnet", "poplib.POP3", "imaplib.IMAP4", "imaplib.IMAP4_SSL",
+]
+category = "dest"
+kwargs = ["host", "address"]
+
+[[sink]]
+method = "connect"
+category = "dest"
+kwargs = ["address", "hostname"]
+condition = "socket"
+
+[[sink]]
+method = "sendmail"
+category = "mail"
+args = [0, 1]
+kwargs = ["from_addr", "to_addrs"]
+
+[[sink]]
+method = "send_message"
+category = "mail"
+args = []
+kwargs = ["from_addr", "to_addrs"]
+
+[[sink]]
+methods = ["format", "format_map"]
+category = "fmt"
+args = []
+condition = "receiver"
+
+[[sink]]
+names = ["time.sleep", "asyncio.sleep", "range"]
+category = "dos"
+condition = "numeric"
+
+[[sink]]
+names = ["bytearray", "bytes"]
+category = "alloc"
+kwargs = ["shape"]
+condition = "numeric"
+
+[[sink]]
+methods = ["ljust", "rjust", "center", "zfill"]
+category = "alloc"
+condition = "numeric"
+
+[[sink]]
+names = [
+    "ctypes.CDLL", "ctypes.WinDLL", "ctypes.PyDLL", "ctypes.OleDLL", "ctypes.cdll.LoadLibrary",
+    "ctypes.windll.LoadLibrary", "ctypes.util.find_library",
+]
+category = "lib"
+kwargs = ["name"]
+
+[[sink]]
+methods = ["debug", "info", "warning", "warn", "error", "exception", "critical"]
+category = "log"
+args = [0, 1, 2, 3]
+condition = "logger"
+
+[[sanitizer]]
+# convert the value to a non-string type: safe for every sink
+names = [
+    "bool", "datetime.date.fromisoformat", "hash", "ipaddress.ip_address", "isinstance", "len",
+    "ord", "uuid.UUID",
+]
+safe_for = "all"
+
+[[sanitizer]]
+# a number cannot inject text, but is still an attacker-chosen size, count or delay
+names = ["abs", "decimal.Decimal", "float", "int", "round"]
+safe_for = "all"
+numeric = true
+
+[[sanitizer]]
+names = ["shlex.quote", "pipes.quote"]
+safe_for = ["cmd"]
+
+[[sanitizer]]
+names = ["html.escape", "cgi.escape"]
+safe_for = ["xss"]
+
+[[sanitizer]]
+name = "os.path.basename"
+safe_for = ["path"]
+
+[propagators]
+# known string and path operations: taint passes through at full confidence (any other call
+# still passes it on, at lower confidence)
+calls = [
+    "urllib.parse.unquote_plus", "urllib.parse.quote_plus", "urllib.parse.unquote_to_bytes", "html.unescape",
+    "base64.b64decode", "base64.b64encode", "bytes", "format", "json.dumps", "json.loads",
+    "os.path.abspath", "os.path.expanduser", "os.path.join", "os.path.normpath",
+    "os.path.realpath", "pathlib.Path", "repr", "str", "urllib.parse.quote",
+    "urllib.parse.unquote", "urllib.parse.urljoin",
+]
+methods = [
+    "__getitem__", "copy", "decode", "encode", "format", "format_map", "get", "getlist",
+    "items", "join", "joinpath", "keys", "lower", "lstrip", "pop", "read", "readline",
+    "readlines", "removeprefix", "removesuffix", "replace", "resolve", "rsplit", "rstrip",
+    "split", "strip", "title", "upper", "values",
+]

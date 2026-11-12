@@ -1,0 +1,440 @@
+{
+ "tool": "opensast",
+ "targets": {
+  "BenchmarkPython": {
+   "commit": "f1291485808b66e20ddb6b01b10dc71b3df8c8ba",
+   "scores": {
+    "cmdi": {
+     "TP": 7,
+     "FP": 7,
+     "FN": 6,
+     "TN": 0,
+     "recall": 0.538,
+     "precision": 0.5,
+     "fpr": 1.0,
+     "youden": -0.462
+    },
+    "codeinj": {
+     "TP": 20,
+     "FP": 33,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 0.377,
+     "fpr": 1.0,
+     "youden": 0.0
+    },
+    "deserialization": {
+     "TP": 18,
+     "FP": 12,
+     "FN": 0,
+     "TN": 24,
+     "recall": 1.0,
+     "precision": 0.6,
+     "fpr": 0.333,
+     "youden": 0.667
+    },
+    "hash": {
+     "TP": 71,
+     "FP": 0,
+     "FN": 0,
+     "TN": 80,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "ldapi": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 16,
+     "TN": 13,
+     "recall": 0.0,
+     "precision": 0.0,
+     "fpr": 0.0,
+     "youden": 0.0
+    },
+    "pathtraver": {
+     "TP": 42,
+     "FP": 46,
+     "FN": 23,
+     "TN": 57,
+     "recall": 0.646,
+     "precision": 0.477,
+     "fpr": 0.447,
+     "youden": 0.2
+    },
+    "redirect": {
+     "TP": 11,
+     "FP": 9,
+     "FN": 2,
+     "TN": 12,
+     "recall": 0.846,
+     "precision": 0.55,
+     "fpr": 0.429,
+     "youden": 0.418
+    },
+    "securecookie": {
+     "TP": 24,
+     "FP": 0,
+     "FN": 0,
+     "TN": 15,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "sqli": {
+     "TP": 4,
+     "FP": 0,
+     "FN": 1,
+     "TN": 11,
+     "recall": 0.8,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 0.8
+    },
+    "trustbound": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 18,
+     "TN": 19,
+     "recall": 0.0,
+     "precision": 0.0,
+     "fpr": 0.0,
+     "youden": 0.0
+    },
+    "weakrand": {
+     "TP": 99,
+     "FP": 0,
+     "FN": 0,
+     "TN": 227,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "xpathi": {
+     "TP": 16,
+     "FP": 33,
+     "FN": 35,
+     "TN": 102,
+     "recall": 0.314,
+     "precision": 0.327,
+     "fpr": 0.244,
+     "youden": 0.069
+    },
+    "xss": {
+     "TP": 0,
+     "FP": 7,
+     "FN": 31,
+     "TN": 51,
+     "recall": 0.0,
+     "precision": 0.0,
+     "fpr": 0.121,
+     "youden": -0.121
+    },
+    "xxe": {
+     "TP": 8,
+     "FP": 20,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 0.286,
+     "fpr": 1.0,
+     "youden": 0.0
+    },
+    "_overall": {
+     "TP": 320,
+     "FP": 167,
+     "FN": 132,
+     "TN": 611,
+     "recall": 0.708,
+     "precision": 0.657,
+     "fpr": 0.215,
+     "youden": 0.493
+    },
+    "_avg_youden": 0.326
+   }
+  },
+  "DSVW": {
+   "commit": "9ca3c9acf3defa0a6148d40e5f5cebeb5dcbb908",
+   "scores": {
+    "_unlabelled_findings": {
+     "TP": 0,
+     "FP": 6,
+     "FN": 0,
+     "TN": 0,
+     "recall": null,
+     "precision": 0.0
+    },
+    "cmdi": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "codeinj": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "crlf": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 1,
+     "TN": 0,
+     "recall": 0.0,
+     "precision": null
+    },
+    "deserialization": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "dos": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "fileinclusion": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "infoleak": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 1,
+     "TN": 0,
+     "recall": 0.0,
+     "precision": null
+    },
+    "pathtraver": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "redirect": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 1,
+     "TN": 0,
+     "recall": 0.0,
+     "precision": null
+    },
+    "sqli": {
+     "TP": 3,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "ssrf": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 1,
+     "TN": 0,
+     "recall": 0.0,
+     "precision": null
+    },
+    "ssti": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 1,
+     "TN": 0,
+     "recall": 0.0,
+     "precision": null
+    },
+    "weakrand": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 1,
+     "TN": 0,
+     "recall": 0.0,
+     "precision": null
+    },
+    "xpathi": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "xss": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 4,
+     "TN": 0,
+     "recall": 0.0,
+     "precision": null
+    },
+    "xxe": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "_overall": {
+     "TP": 11,
+     "FP": 6,
+     "FN": 10,
+     "TN": 0,
+     "recall": 0.524,
+     "precision": 0.647
+    }
+   }
+  },
+  "DVPWA": {
+   "commit": "4a8f4a43fafcc1b304f1b97d0f0a8dea755a7756",
+   "scores": {
+    "sqli": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "weak-hash": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "xss": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "_overall": {
+     "TP": 3,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    }
+   }
+  },
+  "PyGoat": {
+   "commit": "2aa4cc14f251e4a780e94e200aed6b36a5b15c21",
+   "scores": {
+    "cmdi": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "codeinj": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "deserialization": {
+     "TP": 3,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "pathtraver": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "sqli": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "ssrf": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "weak-hash": {
+     "TP": 3,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "weakrand": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "xss": {
+     "TP": 2,
+     "FP": 0,
+     "FN": 1,
+     "TN": 0,
+     "recall": 0.667,
+     "precision": 1.0
+    },
+    "xxe": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "_overall": {
+     "TP": 15,
+     "FP": 0,
+     "FN": 1,
+     "TN": 0,
+     "recall": 0.938,
+     "precision": 1.0
+    }
+   }
+  }
+ }
+}

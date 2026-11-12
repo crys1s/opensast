@@ -1,0 +1,129 @@
+# OpenSAST model pack (Java): Spring's HTTP clients and the logging APIs most Spring Boot apps
+# use. Follows CodeQL's Java models for Spring (RestTemplate, WebClient), SLF4J and Log4j 2 (MIT).
+
+[pack]
+name = "spring"
+language = "java"
+description = "Spring RestTemplate/WebClient/RestClient (SSRF); SLF4J, Log4j 2, java.util.logging (log injection)."
+
+[[sink]]
+types = ["org.springframework.web.client.RestTemplate", "org.springframework.web.client.RestOperations"]
+methods = ["getForObject", "getForEntity", "postForObject", "postForEntity", "postForLocation", "exchange",
+           "execute", "put", "delete", "headForHeaders", "optionsForAllow", "patchForObject"]
+args = [0]
+category = "ssrf"
+label = "RestTemplate.{method}()"
+
+[[returns]]
+types = ["org.springframework.web.reactive.function.client.WebClient", "org.springframework.web.client.RestClient"]
+method = "get"
+returns = "org.springframework.web.client.UriSpec"
+
+[[returns]]
+types = ["org.springframework.web.reactive.function.client.WebClient", "org.springframework.web.client.RestClient"]
+method = "post"
+returns = "org.springframework.web.client.UriSpec"
+
+[[returns]]
+types = ["org.springframework.web.reactive.function.client.WebClient", "org.springframework.web.client.RestClient"]
+method = "put"
+returns = "org.springframework.web.client.UriSpec"
+
+[[returns]]
+types = ["org.springframework.web.reactive.function.client.WebClient", "org.springframework.web.client.RestClient"]
+method = "patch"
+returns = "org.springframework.web.client.UriSpec"
+
+[[returns]]
+types = ["org.springframework.web.reactive.function.client.WebClient", "org.springframework.web.client.RestClient"]
+method = "delete"
+returns = "org.springframework.web.client.UriSpec"
+
+[[returns]]
+types = ["org.springframework.web.reactive.function.client.WebClient", "org.springframework.web.client.RestClient"]
+method = "head"
+returns = "org.springframework.web.client.UriSpec"
+
+[[returns]]
+types = ["org.springframework.web.reactive.function.client.WebClient", "org.springframework.web.client.RestClient"]
+method = "options"
+returns = "org.springframework.web.client.UriSpec"
+
+[[returns]]
+types = ["org.springframework.web.reactive.function.client.WebClient", "org.springframework.web.client.RestClient"]
+method = "method"
+returns = "org.springframework.web.client.UriSpec"
+
+[[sink]]
+types = ["org.springframework.web.client.UriSpec"]
+methods = ["uri"]
+args = [0]
+category = "ssrf"
+label = "WebClient/RestClient .uri()"
+
+[[sink]]
+types = ["org.springframework.web.reactive.function.client.WebClient", "org.springframework.web.client.RestClient"]
+methods = ["create"]
+args = [0]
+category = "ssrf"
+label = "{type}.create(baseUrl)"
+
+[[returns]]
+types = ["org.slf4j.LoggerFactory"]
+method = "getLogger"
+returns = "org.slf4j.Logger"
+
+[[returns]]
+types = ["org.apache.logging.log4j.LogManager"]
+method = "getLogger"
+returns = "org.apache.logging.log4j.Logger"
+
+[[returns]]
+types = ["org.apache.logging.log4j.LogManager"]
+method = "getRootLogger"
+returns = "org.apache.logging.log4j.Logger"
+
+[[returns]]
+types = ["org.apache.logging.log4j.LogManager"]
+method = "getFormatterLogger"
+returns = "org.apache.logging.log4j.Logger"
+
+[[sink]]
+types = ["org.slf4j.Logger", "org.apache.logging.log4j.Logger", "org.apache.log4j.Logger", "org.apache.log4j.Category"]
+methods = ["trace", "debug", "info", "warn", "error", "fatal", "log"]
+args = [0]
+category = "log"
+label = "{type}.{method}()"
+
+# -- the JDK's and common libraries' HTTP clients (needed once any ssrf sink is modelled: the
+# Java engine then owns SAST-SSRF-001 and the regex engine's URL pattern stops reporting) -------
+
+[[sink]]
+types = ["java.net.URL"]
+methods = ["<init>"]
+args = [0]
+category = "ssrf"
+label = "new URL()"
+
+[[sink]]
+types = ["java.net.http.HttpRequest"]
+methods = ["newBuilder"]
+args = [0]
+category = "ssrf"
+label = "HttpRequest.newBuilder()"
+
+[[sink]]
+types = ["java.net.http.HttpRequest.Builder", "java.net.http.HttpRequest$Builder", "okhttp3.Request.Builder"]
+methods = ["uri", "url"]
+args = [0]
+category = "ssrf"
+label = "{type}.{method}()"
+
+[[sink]]
+types = ["org.apache.http.client.methods.HttpGet", "org.apache.http.client.methods.HttpPost",
+         "org.apache.http.client.methods.HttpPut", "org.apache.http.client.methods.HttpDelete",
+         "org.apache.hc.client5.http.classic.methods.HttpGet", "org.apache.hc.client5.http.classic.methods.HttpPost"]
+methods = ["<init>"]
+args = [0]
+category = "ssrf"
+label = "new {type}()"

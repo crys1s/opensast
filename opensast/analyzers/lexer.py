@@ -32,11 +32,32 @@ def _blank(chars: List[str], start: int, end: int):
             chars[i] = " "
 
 
+_STARTS: dict = {}
+
+
+def _starts(cfg: LexConfig):
+    """A regex for the next place where a comment or string can start: everything between two such
+    places is copied unchanged, so the loop below jumps there instead of stepping one character at a time."""
+    key = (cfg.line_comments, cfg.block_comments, cfg.quotes)
+    rx = _STARTS.get(key)
+    if rx is None:
+        alts = (["/\\*"] if cfg.block_comments else []) + [re.escape(c) for c in cfg.line_comments]
+        if cfg.quotes:
+            alts.append("[" + re.escape(cfg.quotes) + "]")
+        rx = _STARTS[key] = re.compile("|".join(alts) if alts else "(?!)")
+    return rx
+
+
 def prepare(src: str, cfg: LexConfig):
     code = list(src)
     masked = list(src)
     i, n = 0, len(src)
+    nxt = _starts(cfg).search
     while i < n:
+        m = nxt(src, i)
+        if m is None:
+            break
+        i = m.start()
         ch = src[i]
         # comments
         if cfg.block_comments and src.startswith("/*", i):

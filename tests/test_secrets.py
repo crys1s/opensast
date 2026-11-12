@@ -8,6 +8,8 @@ import io
 import json
 import os
 import shutil
+import pathlib
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -169,6 +171,14 @@ def git(repo, *args):
     subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True)
 
 
+def remove_tree(path):
+    """shutil.rmtree that also works on Windows, where git makes its object files read-only."""
+    def retry(func, target, _exc):
+        os.chmod(target, stat.S_IWRITE)
+        func(target)
+    shutil.rmtree(path, onerror=retry)
+
+
 @unittest.skipUnless(shutil.which("git"), "git not installed")
 class GitHistory(unittest.TestCase):
     def setUp(self):
@@ -193,12 +203,12 @@ class GitHistory(unittest.TestCase):
         git(self.repo, "checkout", "-q", "main")
 
     def tearDown(self):
-        shutil.rmtree(self.repo)
+        remove_tree(self.repo)
 
     def write(self, rel, text):
         path = os.path.join(self.repo, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:   # same bytes on every OS
             fh.write(text)
 
     def test_deleted_and_other_branch_secrets_found(self):
@@ -223,7 +233,7 @@ class GitHistory(unittest.TestCase):
         self.assertEqual(newest.findings, [])
 
     def test_remote_url_is_cloned(self):
-        result = scan_git_history("file://" + self.repo)
+        result = scan_git_history(pathlib.Path(self.repo).as_uri())   # file:///C:/... on Windows
         self.assertEqual(len(result.findings), 2)
 
     def test_cli_secrets_git_json_masks_values(self):

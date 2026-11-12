@@ -59,7 +59,8 @@ named `eval_count`. So the first real step is parsing:
 
 Production tools use a full parser per language (CodeQL extracts a database; Semgrep uses
 tree-sitter). OpenSAST does this properly for Python using the standard `ast` module plus an
-import-alias table (`collect_aliases`, `resolve`). For the other languages it uses a
+import-alias table (`collect_aliases`, `resolve`), and for Java, C#, PHP, JavaScript and TypeScript with tree-sitter;
+all are lowered to one IL, so the same taint solver runs on each. For the other languages it uses a
 **length-preserving lexer** (`analyzers/lexer.py`) that produces two views of the file with
 identical offsets: one without comments, and one where string contents are also blanked
 (except interpolations like `${x}` or `#{x}`). Rules then match against the right view, so
@@ -89,7 +90,7 @@ needs to know which function a call goes to, and then it either:
   1 reaches a SQL sink") and applies it at every call site (scales well; this is the
   standard approach).
 
-OpenSAST's Python engine (`FunctionAnalysis`) is a small abstract interpreter. It walks
+OpenSAST's first Python engine (v1, `FunctionAnalysis`) is a small abstract interpreter. It walks
 statements in order, analyses both branches of an `if` and merges them, walks loop bodies
 twice to approximate the fixpoint, and keeps an environment `variable → Taint`. It builds
 summaries for every project function (`PythonProject.summarise`), iterates them so that
@@ -101,8 +102,8 @@ the hardest parts of a real SAST engine.
 
 **The same analysis on a real CFG (engine v2).** Walking the syntax tree only approximates
 control flow: a `return` inside an `if` still gets merged into the code after it, and a loop
-is walked a fixed number of times. `--engine python=v2` does it the textbook way, in three
-steps you can read in the code:
+is walked a fixed number of times. Engine v2, the default since 0.5, does it the textbook
+way, in three steps you can read in the code:
 
 1. *Lowering* (`opensast/ir/lower_python.py`). Each function becomes an **intermediate
    language**: nested expressions are split into single steps that store into temporaries
@@ -119,6 +120,53 @@ steps you can read in the code:
 Unreachable code drops out of the graph, a loop simply iterates until its state stops
 changing, and an `except` handler is joined from every point of its `try` body. Because the
 IL is the same for any language, the Java frontend planned next can reuse the solver.
+
+**The call graph (engine v2, `python_callgraph.py`).** To follow data across functions the
+engine must know what each call runs. For `helper(x)` that is a lookup. For `obj.method(x)`
+it depends on the class of `obj`, so v2 first infers, inside each function, which variables
+hold an instance of a project class (`x = Foo()`, a parameter annotated `x: Foo`, `self`,
+`self.db = Database()`), and looks the method up through the base classes. The result is a
+graph of *function → functions it calls*. Summaries are then computed **bottom-up**: the
+graph is split into **strongly connected components** (groups of functions that call each
+other, found with Tarjan's algorithm), and each component is summarised after everything it
+calls. Only a recursive component needs iterating.
+
+A summary answers, per input: does it reach the return value, which sinks does it reach,
+and which fields of `self` is it stored in? Inputs are the parameters and, for a method,
+the fields of `self` it reads. That is what connects a constructor to a later method call:
+`Repo(conn, table)` stores parameter `table` in field `table`; `all()` sends field `table`
+to a SQL sink; so `Repo(conn, request.args["t"]).all()` is a finding, and `.count()`,
+which never reads that field, is not. Tracking per field instead of tainting the whole
+object is called **field sensitivity**.
+
+**Constants and checks (engine v2).** The same worklist pass also tracks which variables
+hold a known constant, and folds expressions over them (`7 * 42 - num` with `num = 86` is
+208). When a block ends in a branch whose condition is a known constant, only the edge that
+can be taken gets the block's state, so the other side is never analysed or reported. This
+is **conditional constant propagation**, and it is how v2 sees that `if 7 * 42 - num > 200`
+always takes its first branch.
+
+Edges also carry what a check proves. For `if ".." in name: return`, the edge where the
+condition is false gets a state in which `name` is sanitised for file paths. The `return`
+matters: if both sides join again, the join (sanitised only if sanitised on every path)
+undoes it, which is exactly right, because a check that does not stop the request protects
+nothing. The same mechanism handles allow-lists (`x in ("a", "b")`), `x == "literal"`,
+`x.isalnum()`, a host allow-list on `urlparse(u).netloc`, and a `startswith(base)` check on a
+path that was `resolve()`d first. Without the `resolve()`, `base/../../etc/passwd` still
+starts with `base`, so that check alone is not counted.
+
+**Models.** None of this works without knowing what the libraries do: that `request.args`
+is user input, that `cursor.execute` runs SQL, that `shlex.quote` makes a value safe for a
+shell, that a string returned from a Flask view is HTML. Every SAST tool ships these as
+data, not code (CodeQL's models-as-data, Semgrep's `pattern-sources` and `pattern-sinks`).
+OpenSAST's are TOML packs in `opensast/packs/python/`, and a project can add its own with
+`--models` ([MODELS.md](MODELS.md)). Most of the precision a tool has on a given codebase
+comes from how well its models fit that codebase's frameworks.
+
+**Containers.** A dictionary written with constant keys keeps one fact per key, so `d["a"]`
+and `d["b"]` are tracked separately; a store under an unknown key, or an unknown mutation,
+falls back to tainting the whole container. A list whose length is known (built from a
+display and changed with `append`, `pop` and `insert`) is tracked per index.
 
 ## 4. Analysis techniques
 
@@ -175,7 +223,8 @@ Two choices shape the results:
   variable to a constant cleans it). *Path-sensitive* analysis also tracks which branch
   was taken (`if is_valid(x): sink(x)`). *Context-sensitive* analysis tells different call
   sites of the same function apart. Each one improves precision and costs time. OpenSAST is
-  flow-sensitive and summary-based for Python, but not path-sensitive.
+  flow-sensitive and summary-based for Python, and partly path-sensitive: it skips branches
+  whose condition is a constant and learns from common checks (below).
 - **Threat model.** Deciding which inputs count as sources is a policy decision. For a web
   service, `sys.argv` is set by the operator, not an attacker, so treating it as a source
   floods a CLI-heavy codebase with "path traversal" reports for files the user asked to
@@ -348,11 +397,15 @@ annotations and in the repository's Security tab.
 
 | Area | OpenSAST | Production tools (CodeQL, Semgrep Pro, Checkmarx, ...) |
 |---|---|---|
-| Python | real AST, flow-sensitive, inter-procedural summaries | same idea, plus type inference, a full call graph, and framework models |
+| Python | IL and CFG, call graph with local types, bottom-up summaries, constant propagation | same idea, plus whole-program type inference and far more framework models |
+| Java | tree-sitter parse to the same IL; declared and inferred types; models keyed by type and supertype; summaries through interfaces and overloads | the same, plus generics, lambdas, reflection and field flow between methods |
+| C# | the Java engine with namespaces, properties, block scoping and ASP.NET entry points | Roslyn-exact types, LINQ and async flow |
+| PHP | superglobals, functions and classes by name, PHP's checks, quoting context for escapers | HTML-context XSS, flows through `include`d files, framework routing |
+| JavaScript / TypeScript | modules as types, project modules across files, TypeScript annotations, callbacks lowered in place, `<any>` sinks, NoSQL query objects | full type inference (TypeScript's checker), call graphs for callbacks passed between functions, HTML-context XSS |
 | Other languages | regex rules over a string-aware lexer, flow through simple assignments, reset per function | full parsers, real data-flow graphs |
-| Path sensitivity | none (guards are invisible) | partial |
-| Framework models | Flask, Django, FastAPI, Express, Spring, ASP.NET, Rails, gin/echo basics | thousands of modelled APIs |
-| Aliasing, containers, fields | coarse (whole container tainted) | field- and element-sensitive |
+| Path sensitivity | Python and the tree-sitter languages: constant branches and common checks (`".." in x`, allow-lists, containment after `resolve()`); none elsewhere | partial |
+| Framework models | Flask, Django, FastAPI, Express, Koa, the DOM, Angular, Spring, ASP.NET, Rails, gin/echo basics | thousands of modelled APIs |
+| Aliasing, containers, fields | Python: per field, per constant key, per index of known-length lists; Java: per key and index for lists and maps, no fields across methods; elsewhere whole container | field- and element-sensitive |
 
 It is meant to be readable and hackable, and to teach how these tools work. Treat its
 results as leads to review, not a verdict.

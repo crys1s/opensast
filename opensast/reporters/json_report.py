@@ -10,4 +10,8 @@ def render(result, **_) -> str:
         "summary": result.summary(),
         "errors": result.errors,
         "findings": [dict(f.to_dict(), suppressed=f.suppressed) for f in result.findings],
+        **({"review": result.review.to_dict()} if getattr(result, "review", None) is not None else {}),
+        **({"ai_summary": result.ai_summary} if getattr(result, "ai_summary", None) else {}),
+        **({"ai": {k: v for k, v in result.ai.__dict__.items() if k != "dry_run"}}
+           if getattr(result, "ai", None) is not None else {}),
     }, indent=2)

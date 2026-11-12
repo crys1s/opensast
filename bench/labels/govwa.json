@@ -1,0 +1,82 @@
+{
+ "scope": "line",
+ "tolerance": 1,
+ "note": "GoVWA (0c34/govwa): the SQL injection and cross-site scripting lessons, at the lines its comments mark as vulnerable. Go uses the regex engine, which is intra-procedural: the SQL injection needs a cross-function flow.",
+ "unlabelled_cwes": [
+  78,
+  89,
+  94,
+  95,
+  22,
+  73,
+  79,
+  80,
+  601,
+  918
+ ],
+ "files": [
+  "vulnerability/sqli/function.go",
+  "vulnerability/xss/xss.go"
+ ],
+ "labels": [
+  {
+   "file": "vulnerability/sqli/function.go",
+   "line": 41,
+   "category": "sqli",
+   "cwes": [
+    89
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerability/xss/xss.go",
+   "line": 58,
+   "category": "xss",
+   "cwes": [
+    79,
+    80
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerability/xss/xss.go",
+   "line": 59,
+   "category": "xss",
+   "cwes": [
+    79,
+    80
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerability/xss/xss.go",
+   "line": 62,
+   "category": "xss",
+   "cwes": [
+    79,
+    80
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerability/xss/xss.go",
+   "line": 63,
+   "category": "xss",
+   "cwes": [
+    79,
+    80
+   ],
+   "real": true
+  },
+  {
+   "file": "vulnerability/xss/xss.go",
+   "line": 100,
+   "category": "xss",
+   "cwes": [
+    79,
+    80
+   ],
+   "real": true
+  }
+ ]
+}

@@ -212,15 +212,19 @@ class Compare(Instr):
 @dataclass(eq=False)
 class Build(Instr):
     """``dst`` is built from ``parts``: a list/tuple/set/dict display, an f-string, or a
-    value that is one of several (``kind='select'`` for ``a if c else b`` and ``a or b``)."""
+    value that is one of several: ``kind='select'`` for ``a if cond else b`` (parts
+    ``(a, b)``), ``'or'``/``'and'`` for ``a or b`` / ``a and b``."""
     dst: str
     kind: str
     parts: Tuple[Operand, ...]
+    cond: Optional[Operand] = None
 
     def uses(self):
-        return list(self.parts)
+        return list(self.parts) + ([self.cond] if self.cond is not None else [])
 
     def __str__(self):
+        if self.cond is not None:
+            return f"{self.dst} = {self.parts[0]} if {self.cond} else {self.parts[1]}"
         return f"{self.dst} = {self.kind}({', '.join(map(str, self.parts))})"
 
 
@@ -230,7 +234,9 @@ class Call(Instr):
 
     ``name`` is the dotted callee as written (``cursor.execute``) or None for a computed
     callee, whose value is then in ``func``. ``receiver`` is the object a method is called
-    on. A kwarg named None is a ``**mapping`` argument.
+    on and ``method`` the method's name, so analyses never need the language's syntax for
+    it. A kwarg named None is a ``**mapping`` argument. ``new`` marks a constructor call
+    (Java ``new T(...)``; Python constructors are ordinary calls).
     """
     dst: str
     name: Optional[str]
@@ -238,6 +244,8 @@ class Call(Instr):
     kwargs: Tuple[Tuple[Optional[str], Operand], ...] = ()
     receiver: Optional[Operand] = None
     func: Optional[Operand] = None
+    method: Optional[str] = None
+    new: bool = False
 
     def uses(self):
         out = list(self.args) + [v for _, v in self.kwargs]
@@ -254,14 +262,20 @@ class Call(Instr):
 
 @dataclass(eq=False)
 class Branch(Instr):
-    """Ends a block that has two successors: the first is taken when ``cond`` is true."""
+    """Ends a block with two successors: ``on_true`` is taken when ``cond`` is true and
+    ``on_false`` otherwise. Either can be None (``while True`` has no exit edge). A block
+    inside a ``try`` also has an edge to the handlers, which is not one of these two."""
     cond: Operand
+    on_true: Optional["BasicBlock"] = field(default=None, repr=False)
+    on_false: Optional["BasicBlock"] = field(default=None, repr=False)
 
     def uses(self):
         return [self.cond]
 
     def __str__(self):
-        return f"branch {self.cond}"
+        t = f"B{self.on_true.id}" if self.on_true is not None else "-"
+        f = f"B{self.on_false.id}" if self.on_false is not None else "-"
+        return f"branch {self.cond} ? {t} : {f}"
 
 
 @dataclass(eq=False)

@@ -1,0 +1,115 @@
+# OpenSAST model pack (Java). Format: docs/MODELS.md, "Java packs".
+# Weak algorithms follow GitHub CodeQL's java/weak-cryptographic-algorithm and
+# java/insecure-randomness queries (MIT licence, github.com/github/codeql,
+# java/ql/lib/semmle/code/java/security: Encryption.qll, InsecureRandomnessQuery.qll,
+# SensitiveActions.qll). Unlike CodeQL, AES/CBC/PKCS5Padding is not reported: a padding
+# oracle needs an attacker who can submit ciphertexts and see decryption errors.
+
+[pack]
+name = "crypto"
+language = "java"
+description = "Weak hashes, ciphers and modes chosen by name (also from constants and .properties files); predictable random values used as secrets."
+
+# ---- algorithm names --------------------------------------------------------------------------
+# The engine checks the argument's value wherever it is known: a literal, a constant, the
+# branch that runs, a collection slot, or Properties.getProperty() of a key in the project's
+# .properties files.
+
+[[value_check]]
+types = ["java.security.MessageDigest"]
+methods = ["getInstance"]
+arg = 0
+pattern = '(?i)^(MD2|MD4|MD5|SHA|SHA-?1)$'
+rule = "SAST-CRYPTO-001"
+message = "Weak hash algorithm {value!r}: MD5 and SHA-1 have practical collisions. Use SHA-256 or better (for passwords: bcrypt, scrypt, Argon2 or PBKDF2)."
+
+[[value_check]]
+types = ["javax.crypto.Cipher", "javax.crypto.KeyGenerator", "javax.crypto.SecretKeyFactory"]
+methods = ["getInstance"]
+arg = 0
+pattern = '(?i)(^|[^a-z0-9])(DES|DESede|TripleDES|3DES|RC2|RC4|RC5|ARCFOUR|ARC4)([^a-z0-9]|$)'
+rule = "SAST-CRYPTO-002"
+message = "Weak cipher {value!r}: DES and 3DES have short keys or blocks and RC2/RC4/RC5 are broken. Use AES-GCM."
+
+[[value_check]]
+types = ["javax.crypto.spec.SecretKeySpec"]
+methods = ["<init>"]
+arg = 1
+pattern = '(?i)^(DES|DESede|TripleDES|3DES|RC2|RC4|RC5|ARCFOUR|ARC4)$'
+rule = "SAST-CRYPTO-002"
+message = "Key for a weak cipher {value!r}. Use AES-GCM."
+
+[[value_check]]
+types = ["javax.crypto.Cipher"]
+methods = ["getInstance"]
+arg = 0
+# ECB encrypts equal blocks to equal ciphertext. "RSA/ECB/..." is only the provider's name for RSA.
+pattern = '(?i)^(?!RSA)[^/]*/ECB(/|$)'
+rule = "SAST-CRYPTO-002"
+message = "Cipher mode ECB ({value!r}) leaks patterns in the plaintext. Use GCM."
+
+[[value_check]]
+types = ["javax.crypto.Cipher"]
+methods = ["getInstance"]
+arg = 0
+pattern = '(?i)^AES$'
+rule = "SAST-CRYPTO-002"
+message = "Cipher \"AES\" without a mode defaults to AES/ECB/PKCS5Padding. Name the mode: AES/GCM/NoPadding."
+confidence = "medium"
+
+# ---- predictable random values used as secrets (CWE-338) --------------------------------------
+# These sources only matter where the value becomes a secret: a cookie value, or a variable
+# or field named like a token or password. java.util.Random is reported by the pattern rule
+# on `new Random()`.
+
+[[source]]
+types = ["java.lang.Math", "java.lang.StrictMath"]
+methods = ["random"]
+label = "predictable random value (Math.random())"
+only_for = ["weakrand"]
+
+[[source]]
+types = ["java.util.concurrent.ThreadLocalRandom"]
+methods = ["nextInt", "nextLong", "nextDouble", "nextFloat", "nextBoolean", "nextGaussian", "ints", "longs", "doubles"]
+label = "predictable random value (ThreadLocalRandom.{method}())"
+only_for = ["weakrand"]
+
+[[source]]
+types = ["org.apache.commons.lang.RandomStringUtils", "org.apache.commons.lang3.RandomStringUtils"]
+methods = ["random", "randomAlphabetic", "randomAlphanumeric", "randomAscii", "randomNumeric", "randomGraph", "randomPrint"]
+label = "predictable random value (RandomStringUtils.{method}())"
+only_for = ["weakrand"]
+
+[[source]]
+types = ["org.apache.commons.lang.math.RandomUtils", "org.apache.commons.lang3.RandomUtils"]
+methods = ["nextInt", "nextLong", "nextDouble", "nextFloat", "nextBoolean", "nextBytes"]
+label = "predictable random value (RandomUtils.{method}())"
+only_for = ["weakrand"]
+
+[[sink]]
+types = ["javax.servlet.http.Cookie", "jakarta.servlet.http.Cookie"]
+methods = ["<init>"]
+args = [1]
+category = "weakrand"
+label = "cookie value (new Cookie())"
+
+[[sink]]
+types = ["javax.servlet.http.Cookie", "jakarta.servlet.http.Cookie"]
+methods = ["setValue"]
+args = [0]
+category = "weakrand"
+label = "cookie value (Cookie.setValue())"
+
+[[name_sink]]
+pattern = '(?i)(challenge|pass(wd|word|code|phrase)(?!.*question)|token|secret|nonce|salt|otp|csrf|api_?key|session_?id)'
+exclude = '(?i)(hashed|encrypted|crypt)'
+category = "weakrand"
+label = "a variable named like a secret"
+
+[[returns]]
+types = ["java.util.concurrent.ThreadLocalRandom"]
+method = "current"
+returns = "java.util.concurrent.ThreadLocalRandom"
+
+[subtypes]
+"java.util.concurrent.ThreadLocalRandom" = ["java.util.Random"]

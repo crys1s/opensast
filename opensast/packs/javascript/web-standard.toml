@@ -1,0 +1,92 @@
+# OpenSAST model pack (JavaScript): the web-standard Fetch API on the server. One pack serves
+# Next.js route handlers and middleware, Remix and React Router loaders/actions, SvelteKit,
+# Hono, Cloudflare Workers, Deno and Bun: a handler receives a `Request` and returns a `Response`.
+# Follows the WHATWG Fetch standard and the Next.js `next/server` / `next/navigation` APIs.
+
+[pack]
+name = "web-standard"
+language = "javascript"
+description = "Fetch API Request/Response (Next.js, Remix, SvelteKit, Hono, Workers, Deno, Bun)."
+
+[subtypes]
+"next/server.NextRequest" = ["Request"]
+"next/server.NextResponse" = ["Response"]
+"@sveltejs/kit.RequestEvent" = ["svelte.RequestEvent"]
+"hono.Context" = ["hono.Context"]
+
+[[source]]
+types = ["Request"]
+methods = ["json", "text", "formData", "arrayBuffer", "blob", "body", "url", "headers", "cookies",
+           "nextUrl", "geo", "ip", "referrer"]
+label = "HTTP request data (request.{method})"
+
+[[source]]
+# Next.js: cookies() and headers() from next/headers are the incoming request's
+types = ["next/headers"]
+methods = ["cookies", "headers"]
+label = "HTTP request data (next/headers {method}())"
+
+[[source]]
+# SvelteKit / Astro: the event's request, url, params and cookies
+types = ["svelte.RequestEvent", "@sveltejs/kit.RequestEvent", "astro.APIContext"]
+methods = ["request", "url", "params", "cookies"]
+label = "HTTP request data (event.{method})"
+
+[[source]]
+# Hono: c.req.query(), c.req.param(), c.req.json() ...
+types = ["hono.HonoRequest"]
+methods = ["query", "queries", "param", "header", "json", "text", "formData", "parseBody", "raw", "url",
+           "path", "cookie", "valid"]
+label = "HTTP request data (c.req.{method})"
+
+[[returns]]
+types = ["hono.Context"]
+method = "req"
+returns = "hono.HonoRequest"
+
+[[param_type]]
+names = ["event"]
+type = "svelte.RequestEvent"
+
+[[param_type]]
+names = ["c"]
+type = "hono.Context"
+
+[[global]]
+names = ["Response"]
+type = "Response$class"
+
+[[sink]]
+types = ["next/server.NextResponse", "Response$class", "next/server#NextResponse"]
+methods = ["redirect"]
+args = [0]
+category = "redirect"
+label = "{method}()"
+
+[[sink]]
+types = ["next/navigation"]
+methods = ["redirect", "permanentRedirect"]
+args = [0]
+category = "redirect"
+label = "next/navigation {method}()"
+
+[[sink]]
+types = ["next/server.NextResponse", "next/server#NextResponse"]
+methods = ["rewrite"]
+args = [0]
+category = "ssrf"
+label = "NextResponse.rewrite()"
+
+[[sink]]
+types = ["hono.Context"]
+methods = ["html"]
+args = [0]
+category = "xss"
+label = "c.html()"
+
+[[sink]]
+types = ["hono.Context"]
+methods = ["redirect"]
+args = [0]
+category = "redirect"
+label = "c.redirect()"

@@ -1,2 +1,1 @@
-SafeDao.java:18 SAST-SQLI-002 CWE-89 MEDIUM/MEDIUM suppressed
 safe_app.py:37 SAST-CMDI-002 CWE-78 MEDIUM/MEDIUM suppressed

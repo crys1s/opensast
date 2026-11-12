@@ -1,0 +1,199 @@
+# OpenSAST model pack (C#). Sinks follow GitHub CodeQL's C# queries (MIT licence,
+# csharp/ql/lib/semmle/code/csharp/security/dataflow: CommandInjectionQuery.qll,
+# TaintedPathQuery.qll, LDAPInjectionQuery.qll, XPathInjectionQuery.qll) and local sources
+# flowsources/Local.qll (only with --local-sources).
+
+[pack]
+name = "system"
+language = "csharp"
+description = "System.Diagnostics.Process, System.IO, System.DirectoryServices (LDAP), System.Xml XPath; console, file, environment and process output as local sources."
+
+# ---- OS commands ------------------------------------------------------------------------------
+
+[[sink]]
+types = ["System.Diagnostics.Process"]
+methods = ["Start"]
+args = "all"
+category = "cmd"
+label = "Process.Start()"
+
+[[sink]]
+types = ["System.Diagnostics.ProcessStartInfo"]
+methods = ["<init>"]
+args = "all"
+category = "cmd"
+label = "new ProcessStartInfo()"
+
+[[sink]]
+types = ["System.Diagnostics.ProcessStartInfo"]
+methods = ["FileName", "Arguments", "WorkingDirectory"]
+args = [0]
+category = "cmd"
+label = "ProcessStartInfo.{method}"
+
+[[returns]]
+types = ["System.Diagnostics.Process"]
+method = "StartInfo"
+returns = "System.Diagnostics.ProcessStartInfo"
+
+[[returns]]
+types = ["System.Diagnostics.Process"]
+methods = ["StandardOutput", "StandardError"]
+returns = "System.IO.StreamReader"
+
+# ---- files ------------------------------------------------------------------------------------
+
+[[sink]]
+types = ["System.IO.File", "System.IO.Directory"]
+methods = ["Exists", "ReadAllText", "ReadAllLines", "ReadAllBytes", "ReadLines", "WriteAllText", "WriteAllLines",
+           "WriteAllBytes", "AppendAllText", "AppendAllLines", "Open", "OpenRead", "OpenWrite", "OpenText", "Create",
+           "CreateText", "AppendText", "Delete", "Copy", "Move", "Replace", "GetFiles", "GetDirectories",
+           "EnumerateFiles", "EnumerateDirectories", "CreateDirectory", "SetAttributes", "GetAttributes",
+           "ReadAllTextAsync", "WriteAllTextAsync", "ReadAllBytesAsync"]
+args = [0, 1]
+category = "path"
+label = "{type}.{method}()"
+
+[[sink]]
+types = ["System.IO.FileStream", "System.IO.StreamReader", "System.IO.StreamWriter", "System.IO.FileInfo",
+         "System.IO.DirectoryInfo"]
+methods = ["<init>"]
+args = [0]
+category = "path"
+label = "new {type}()"
+
+# ---- LDAP -------------------------------------------------------------------------------------
+
+[[sink]]
+# DirectorySearcher(filter) and DirectorySearcher(searchRoot, filter, ...)
+types = ["System.DirectoryServices.DirectorySearcher"]
+methods = ["<init>"]
+args = [0, 1]
+category = "ldap"
+label = "new DirectorySearcher() filter"
+
+[[sink]]
+types = ["System.DirectoryServices.DirectorySearcher", "System.DirectoryServices.Protocols.SearchRequest"]
+methods = ["Filter"]
+args = [0]
+category = "ldap"
+label = "{type}.Filter"
+
+[[sink]]
+types = ["System.DirectoryServices.DirectoryEntry"]
+methods = ["<init>", "Path"]
+args = [0]
+category = "ldap"
+label = "DirectoryEntry path"
+
+[[sink]]
+types = ["System.DirectoryServices.Protocols.SearchRequest"]
+methods = ["<init>"]
+args = [1]
+category = "ldap"
+label = "new SearchRequest() filter"
+
+# ---- XPath ------------------------------------------------------------------------------------
+
+[[sink]]
+types = ["System.Xml.XmlNode", "System.Xml.XPath.XPathNavigator", "System.Xml.XPath.XPathExpression",
+         "System.Xml.Linq.XNode", "System.Xml.XPath.Extensions"]
+methods = ["SelectNodes", "SelectSingleNode", "Select", "Evaluate", "Compile", "Matches", "SelectAncestors",
+           "SelectChildren", "SelectDescendants", "XPathSelectElement", "XPathSelectElements", "XPathEvaluate"]
+args = [0]
+category = "xpath"
+label = "XPath query ({method}())"
+
+[subtypes]
+"System.Xml.XmlDocument" = ["System.Xml.XmlNode"]
+"System.Xml.XmlElement" = ["System.Xml.XmlNode"]
+"System.Xml.Linq.XDocument" = ["System.Xml.Linq.XNode"]
+"System.Xml.Linq.XElement" = ["System.Xml.Linq.XNode"]
+"System.IO.StreamReader" = ["System.IO.TextReader"]
+"System.IO.StringReader" = ["System.IO.TextReader"]
+
+# ---- local sources (--local-sources) -----------------------------------------------------------
+
+[[source]]
+types = ["System.Console"]
+methods = ["ReadLine", "Read", "ReadKey", "In"]
+label = "console input (Console.{method})"
+local = true
+
+[[source]]
+types = ["System.IO.TextReader"]
+methods = ["ReadLine", "ReadToEnd", "Read", "ReadLineAsync", "ReadToEndAsync"]
+label = "local file or process output ({method}())"
+local = true
+
+[[source]]
+types = ["System.IO.File"]
+methods = ["ReadAllText", "ReadAllLines", "ReadLines", "ReadAllBytes", "ReadAllTextAsync"]
+label = "file contents (File.{method}())"
+local = true
+
+[[source]]
+types = ["System.Environment"]
+methods = ["GetEnvironmentVariable", "GetCommandLineArgs", "CommandLine", "GetEnvironmentVariables"]
+label = "environment (Environment.{method})"
+local = true
+
+# -- added for NIST Juliet C# 1.3: stored data as an input, and five more sinks ----------------
+
+[[source]]
+# what a query returned: untrusted only in the local threat model (stored data)
+types = ["System.Data.SqlClient.SqlDataReader", "Microsoft.Data.SqlClient.SqlDataReader",
+         "System.Data.Common.DbDataReader", "System.Data.IDataReader", "System.Data.IDataRecord"]
+methods = ["GetString", "GetValue", "GetFieldValue", "GetTextReader", "[]"]
+label = "database contents ({method})"
+local = true
+
+[[sink]]
+types = ["System.CodeDom.Compiler.CodeDomProvider", "Microsoft.CSharp.CSharpCodeProvider"]
+methods = ["CompileAssemblyFromSource"]
+args = [1, 2, 3]
+category = "code"
+label = "CodeDomProvider.CompileAssemblyFromSource()"
+
+[[sink]]
+# a format string from outside: string.Format(data)
+types = ["System.String"]
+methods = ["Format"]
+args = [0]
+category = "fmt"
+label = "String.Format() format string"
+
+[[sink]]
+types = ["System.Activator"]
+methods = ["CreateInstance", "CreateInstanceFrom"]
+args = [0, 1]
+category = "reflection"
+label = "Activator.{method}()"
+
+[[sink]]
+types = ["System.Type"]
+methods = ["GetType"]
+args = [0]
+category = "reflection"
+label = "Type.GetType()"
+
+[[sink]]
+types = ["NLog.Logger", "NLog.ILogger", "log4net.ILog", "Serilog.ILogger"]
+methods = ["Log", "Trace", "Debug", "Info", "Warn", "Error", "Fatal", "Information", "Warning", "Verbose"]
+args = "all"
+category = "log"
+label = "{type}.{method}()"
+
+[[sink]]
+types = ["Microsoft.Extensions.Logging.ILogger", "Microsoft.Extensions.Logging.ILogger`1"]
+methods = ["LogInformation", "LogWarning", "LogError", "LogDebug", "LogTrace", "LogCritical", "Log"]
+args = "all"
+category = "log"
+label = "ILogger.{method}()"
+
+[[sink]]
+types = ["Microsoft.CodeAnalysis.CSharp.Scripting.CSharpScript"]
+methods = ["EvaluateAsync", "RunAsync", "Create"]
+args = [0]
+category = "code"
+label = "CSharpScript.{method}()"

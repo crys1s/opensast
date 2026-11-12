@@ -1,0 +1,246 @@
+"""Route inventory (opensast.routes) and the access-control rules built on it."""
+import json
+import os
+import tempfile
+import textwrap
+import unittest
+
+from opensast import routes
+from opensast.engine import ScanOptions, scan
+
+HERE = os.path.dirname(__file__)
+PROBES = os.path.join(HERE, "probes", "routes")
+RULES = ("SAST-ACL-", "SAST-RATE-")
+
+# (file, line, rule) every vulnerable probe must produce
+EXPECTED = {
+    ("express/app.js", 7, "SAST-RATE-001"), ("express/app.js", 8, "SAST-ACL-001"), ("express/app.js", 9, "SAST-ACL-003"),
+    ("express/app.js", 10, "SAST-ACL-004"), ("express/app.js", 12, "SAST-ACL-002"),
+    ("flask/app.py", 15, "SAST-RATE-001"), ("flask/app.py", 20, "SAST-ACL-001"), ("flask/app.py", 27, "SAST-ACL-003"),
+    ("flask/app.py", 33, "SAST-ACL-004"),
+    ("fastapi/main.py", 15, "SAST-ACL-003"), ("fastapi/main.py", 20, "SAST-ACL-002"),
+    ("django/shop/urls.py", 7, "SAST-ACL-003"), ("django/shop/urls.py", 8, "SAST-ACL-001"),
+    ("django/shop/urls.py", 9, "SAST-ACL-004"),
+    ("spring/AccountController.java", 14, "SAST-ACL-003"), ("spring/AccountController.java", 19, "SAST-ACL-002"),
+    ("spring/AccountController.java", 25, "SAST-ACL-004"),
+    ("aspnet/Program.cs", 8, "SAST-RATE-001"), ("aspnet/Program.cs", 9, "SAST-ACL-001"),
+    ("aspnet/Program.cs", 20, "SAST-ACL-003"), ("aspnet/Program.cs", 24, "SAST-ACL-004"),
+    ("laravel/routes/web.php", 6, "SAST-RATE-001"), ("laravel/routes/web.php", 9, "SAST-ACL-003"),
+    ("laravel/routes/web.php", 11, "SAST-ACL-004"), ("laravel/routes/web.php", 15, "SAST-ACL-002"),
+    ("rails/app/controllers/messages_controller.rb", 3, "SAST-ACL-003"),
+    ("rails/app/controllers/messages_controller.rb", 7, "SAST-ACL-002"),
+    ("gin/main.go", 7, "SAST-RATE-001"), ("gin/main.go", 9, "SAST-ACL-003"), ("gin/main.go", 10, "SAST-ACL-002"),
+    ("nestjs/users.controller.ts", 9, "SAST-ACL-003"), ("nestjs/users.controller.ts", 14, "SAST-ACL-002"),
+    ("nextjs/app/api/orders/[id]/route.ts", 10, "SAST-ACL-002"),
+}
+
+
+def _found(path):
+    res = scan(path, ScanOptions(scan_secrets=False))
+    return {(f.file, f.line, f.rule.id) for f in res.findings if f.rule.id.startswith(RULES)}, res
+
+
+def _inventory(files: dict):
+    with tempfile.TemporaryDirectory() as d:
+        for rel, text in files.items():
+            p = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(textwrap.dedent(text))
+        res = scan(d, ScanOptions(scan_secrets=False))
+        return res.routes, {(f.file, f.line, f.rule.id) for f in res.findings if f.rule.id.startswith(RULES)}
+
+
+class Probes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.vuln, cls.vres = _found(os.path.join(PROBES, "vulnerable"))
+        cls.safe, cls.sres = _found(os.path.join(PROBES, "safe"))
+
+    def test_every_vulnerable_route_is_reported(self):
+        self.assertEqual(EXPECTED - self.vuln, set())
+
+    def test_nothing_else_is_reported(self):
+        self.assertEqual(self.vuln - EXPECTED, set())
+
+    def test_safe_twins_are_clean(self):
+        self.assertEqual(self.safe, set())
+
+    def test_no_errors(self):
+        self.assertEqual([e for e in self.vres.errors + self.sres.errors if e.get("kind") == "error"], [])
+
+    def test_inventory_lists_every_framework(self):
+        fws = {r.framework for r in self.vres.routes.routes}
+        for fw in ("express", "flask", "fastapi", "django", "spring", "minimal-api", "aspnetcore", "laravel", "rails",
+                   "go", "nestjs", "nextjs"):
+            self.assertIn(fw, fws)
+
+
+class Inventory(unittest.TestCase):
+    def test_express_mounts_add_prefix_and_guard(self):
+        inv, _ = _inventory({
+            "package.json": "{}",
+            "app.js": """
+                const express = require("express");
+                const api = require("./routes/api");
+                const app = express();
+                app.use("/api", requireAuth, api);
+            """,
+            "routes/api.js": """
+                const router = require("express").Router();
+                router.post("/orders", (req, res) => { Order.create(req.body); res.end(); });
+                module.exports = router;
+            """})
+        r = next(r for r in inv.routes if r.method == "POST")
+        self.assertEqual(r.path, "/api/orders")
+        self.assertIn("requireAuth", r.guards)
+
+    def test_express_router_use_guards_later_routes_only(self):
+        inv, _ = _inventory({"app.js": """
+            const router = require("express").Router();
+            router.get("/public", (req, res) => res.end());
+            router.use(passport.authenticate("jwt"));
+            router.post("/private", (req, res) => res.end());
+        """})
+        by = {r.path: r for r in inv.routes}
+        self.assertEqual(by["/public"].guards, [])
+        self.assertTrue(by["/private"].guards)
+
+    def test_spring_global_guard_and_permit_all(self):
+        inv, found = _inventory({
+            "SecurityConfig.java": """
+                class SecurityConfig {
+                  SecurityFilterChain chain(HttpSecurity http) throws Exception {
+                    http.authorizeHttpRequests(a -> a.requestMatchers("/public/**").permitAll()
+                        .requestMatchers("/admin/**").hasRole("ADMIN").anyRequest().authenticated());
+                    return http.build();
+                  }
+                }
+            """,
+            "Api.java": """
+                @RestController
+                class Api {
+                  @PostMapping("/orders") public void create(@RequestBody Order o) { repo.save(o); }
+                  @PostMapping("/public/contact") public void contact(@RequestBody Msg m) { repo.save(m); }
+                  @PostMapping("/admin/wipe") public void wipe() { repo.deleteAll(); }
+                }
+            """})
+        by = {r.path: r for r in inv.routes}
+        self.assertTrue(by["/orders"].guards[0].startswith("global: anyRequest().authenticated()"))
+        self.assertIn("permitAll", by["/public/contact"].public)
+        self.assertIn("hasRole", by["/admin/wipe"].guards[0])
+        self.assertEqual({x for x in found if x[2] != "SAST-RATE-001"}, set())
+
+    def test_aspnet_group_and_fallback(self):
+        inv, _ = _inventory({"Program.cs": """
+            var app = builder.Build();
+            var api = app.MapGroup("/api").RequireAuthorization();
+            var v1 = api.MapGroup("/v1");
+            v1.MapDelete("/items/{id:int}", (int id, Db db) => db.Remove(id));
+            app.MapGet("/health", () => "ok").AllowAnonymous();
+        """})
+        by = {r.path: r for r in inv.routes}
+        self.assertEqual(by["/api/v1/items/{id}"].guards, ["RequireAuthorization()"])
+        self.assertEqual(by["/health"].public, "AllowAnonymous()")
+
+    def test_laravel_nested_groups_and_resource(self):
+        inv, _ = _inventory({"routes/web.php": """<?php
+            Route::prefix('admin')->middleware(['auth', 'can:admin'])->group(function () {
+                Route::resource('users', UserController::class)->only(['index', 'destroy']);
+            });
+        """})
+        got = {(r.method, r.path, tuple(r.guards)) for r in inv.routes}
+        self.assertEqual(got, {("GET", "/admin/users", ("auth", "can:admin")),
+                               ("DELETE", "/admin/users/{id}", ("auth", "can:admin"))})
+
+    def test_django_include_and_drf_viewset(self):
+        inv, _ = _inventory({
+            "manage.py": "",
+            "proj/urls.py": """
+                from django.urls import include, path
+                urlpatterns = [path("api/", include("shop.urls"))]
+            """,
+            "shop/urls.py": """
+                from django.urls import path
+                from rest_framework.routers import DefaultRouter
+                from .views import OrderViewSet
+                router = DefaultRouter()
+                router.register(r"orders", OrderViewSet)
+                urlpatterns = []
+            """,
+            "shop/views.py": """
+                from rest_framework import viewsets, permissions
+                class OrderViewSet(viewsets.ModelViewSet):
+                    permission_classes = [permissions.IsAuthenticated]
+                    queryset = Order.objects.all()
+            """,
+            "settings.py": "MIDDLEWARE = []\n"})
+        methods = {(r.method, r.path) for r in inv.routes}
+        self.assertIn(("DELETE", "/orders/:pk"), methods)
+        self.assertTrue(all("permissions.IsAuthenticated" in r.guards for r in inv.routes))
+
+    def test_rails_skip_before_action(self):
+        inv, _ = _inventory({
+            "app/controllers/application_controller.rb": "class ApplicationController < ActionController::Base\n"
+                                                         "  before_action :require_login\nend\n",
+            "app/controllers/reports_controller.rb": "class ReportsController < ApplicationController\n"
+                                                     "  skip_before_action :require_login, only: :index\n"
+                                                     "  def index\n  end\n\n  def destroy\n  end\nend\n"})
+        by = {r.handler: r for r in inv.routes}
+        self.assertEqual(by["ReportsController#index"].guards, [])
+        self.assertEqual(by["ReportsController#destroy"].guards, [":require_login"])
+
+    def test_separate_apps_do_not_lend_each_other_evidence(self):
+        # an authenticated main app and a separate demo app in a subfolder: the demo's open routes are its design
+        _, found = _inventory({
+            "requirements.txt": "",
+            "main.py": """
+                from flask import Flask
+                app = Flask(__name__)
+                @app.get("/account")
+                @login_required
+                def account():
+                    return "x"
+            """,
+            "labs/demo/requirements.txt": "",
+            "labs/demo/app.py": """
+                from flask import Flask, request
+                app = Flask(__name__)
+                @app.post("/comments")
+                def comment():
+                    db.save(request.form["text"])
+                    return "ok"
+            """})
+        self.assertEqual({x for x in found if x[2] == "SAST-ACL-001"}, set())
+
+    def test_no_auth_anywhere_reports_nothing(self):
+        # an app without authentication by design is not flagged route by route
+        _, found = _inventory({"app.js": """
+            const app = require("express")();
+            app.post("/orders", (req, res) => { Order.create(req.body); res.end(); });
+        """})
+        self.assertEqual({x for x in found if x[2].startswith("SAST-ACL")}, set())
+
+
+class Cli(unittest.TestCase):
+    def test_routes_command_json(self):
+        import contextlib
+        import io
+        from opensast.cli import main
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = main(["routes", os.path.join(PROBES, "vulnerable", "express"), "-f", "json"])
+        self.assertEqual(code, 0)
+        data = json.loads(buf.getvalue())
+        self.assertIn({"method": "DELETE", "path": "/items/:id"},
+                      [{"method": r["method"], "path": r["path"]} for r in data["routes"]])
+        self.assertIsNone(data["rate_limiter"])
+
+    def test_no_routes_flag(self):
+        res = scan(os.path.join(PROBES, "vulnerable", "express"), ScanOptions(scan_secrets=False, routes=False))
+        self.assertFalse([f for f in res.findings if f.rule.id.startswith(RULES)])
+        self.assertIsNone(res.routes)
+
+
+if __name__ == "__main__":
+    unittest.main()

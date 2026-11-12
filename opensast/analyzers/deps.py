@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from .. import rules
-from ..models import Confidence as C, Finding, Severity as S
+from ..models import Confidence as C, Finding, Severity as S, source_lines
 
 
 @dataclass(frozen=True)
@@ -184,7 +184,7 @@ def _line_of(text: str, offset: int) -> int:
 
 
 def parse_requirements(text: str) -> Iterable[Dep]:
-    for n, raw in enumerate(text.splitlines(), 1):
+    for n, raw in enumerate(source_lines(text), 1):
         line = raw.split(" #", 1)[0].strip()
         if not line or line.startswith(("#", "-", "git+", "http")):
             continue
@@ -375,7 +375,7 @@ def analyze(path: str, text: str, use_osv: bool = False, errors: Optional[list] 
         if errors is not None:
             errors.append({"file": path, "error": f"could not parse manifest: {exc}"})
         return []
-    lines = text.splitlines()
+    lines = source_lines(text)
     lockfile = os.path.basename(path).lower() in _LOCK_HINT
     by_name: Dict[Tuple[str, str], List[Advisory]] = {}
     for adv in ADVISORIES:

@@ -1,0 +1,131 @@
+{
+ "tool": "opensast",
+ "targets": {
+  "BenchmarkJava": {
+   "commit": "db99977cbf6b30236089a691136d718aa7bb6935",
+   "scores": {
+    "cmdi": {
+     "TP": 126,
+     "FP": 0,
+     "FN": 0,
+     "TN": 125,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "crypto": {
+     "TP": 130,
+     "FP": 0,
+     "FN": 0,
+     "TN": 116,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "hash": {
+     "TP": 129,
+     "FP": 0,
+     "FN": 0,
+     "TN": 107,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "ldapi": {
+     "TP": 27,
+     "FP": 0,
+     "FN": 0,
+     "TN": 32,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "pathtraver": {
+     "TP": 133,
+     "FP": 0,
+     "FN": 0,
+     "TN": 135,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "securecookie": {
+     "TP": 36,
+     "FP": 0,
+     "FN": 0,
+     "TN": 31,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "sqli": {
+     "TP": 272,
+     "FP": 0,
+     "FN": 0,
+     "TN": 232,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "trustbound": {
+     "TP": 83,
+     "FP": 0,
+     "FN": 0,
+     "TN": 43,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "weakrand": {
+     "TP": 218,
+     "FP": 0,
+     "FN": 0,
+     "TN": 275,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "xpathi": {
+     "TP": 15,
+     "FP": 0,
+     "FN": 0,
+     "TN": 20,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "xss": {
+     "TP": 246,
+     "FP": 0,
+     "FN": 0,
+     "TN": 209,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "_overall": {
+     "TP": 1415,
+     "FP": 0,
+     "FN": 0,
+     "TN": 1325,
+     "recall": 1.0,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 1.0
+    },
+    "_avg_youden": 1.0
+   }
+  }
+ }
+}

@@ -1,0 +1,103 @@
+# OpenSAST model pack (PHP). Sources, sinks and sanitisers follow Psalm's taint stubs
+# (MIT licence, github.com/vimeo/psalm, stubs/ and src/Psalm/Internal/Codebase/Taint*)
+# and progpilot's data files (MIT licence, github.com/designsecurity/progpilot,
+# package/src/uptodate_data/php).
+
+[pack]
+name = "web"
+language = "php"
+description = "Superglobals, output (echo, print, printf), redirects and headers, HTML and URL encoders."
+
+[[superglobal]]
+names = ["_GET", "_POST", "_REQUEST", "_COOKIE", "_FILES", "HTTP_GET_VARS", "HTTP_POST_VARS", "HTTP_COOKIE_VARS",
+         "HTTP_RAW_POST_DATA"]
+label = "HTTP request data (${name})"
+
+[[superglobal]]
+names = ["_SERVER", "HTTP_SERVER_VARS"]
+label = "HTTP request data (${name})"
+keys = ["PHP_SELF", "REQUEST_URI", "QUERY_STRING", "PATH_INFO", "PATH_TRANSLATED", "ORIG_PATH_INFO", "SCRIPT_URI",
+        "HTTP_HOST", "HTTP_USER_AGENT", "HTTP_REFERER", "HTTP_ACCEPT", "HTTP_ACCEPT_LANGUAGE", "HTTP_ACCEPT_ENCODING",
+        "HTTP_COOKIE", "HTTP_X_FORWARDED_FOR", "HTTP_X_FORWARDED_HOST", "HTTP_CLIENT_IP", "HTTP_AUTHORIZATION",
+        "PHP_AUTH_USER", "PHP_AUTH_PW", "CONTENT_TYPE", "REDIRECT_URL", "argv"]
+
+[[superglobal]]
+# values a session or the environment holds: untrusted only in the local threat model
+names = ["_SESSION", "_ENV", "HTTP_SESSION_VARS", "HTTP_ENV_VARS"]
+label = "stored or environment data (${name})"
+local = true
+
+[[source]]
+functions = ["getallheaders", "apache_request_headers", "http_get_request_body"]
+label = "HTTP request data ({method}())"
+
+[[sink]]
+functions = ["echo", "print", "printf", "vprintf", "exit", "die", "print_r", "var_export", "trigger_error",
+             "user_error"]
+args = "all"
+category = "xss"
+label = "HTML output ({method})"
+
+[[sink]]
+# header("Location: ..."): the engine reports a header() whose text does not start with
+# "Location:" as header injection instead
+functions = ["header", "http_redirect"]
+args = [0]
+category = "redirect"
+label = "{method}()"
+
+[[sink]]
+functions = ["setcookie", "setrawcookie"]
+args = [0, 1]
+category = "header"
+label = "{method}()"
+
+[[sanitizer]]
+# with ENT_QUOTES (the default since PHP 8.1) both quotes become entities
+functions = ["htmlspecialchars", "htmlentities", "esc_html", "esc_attr"]
+safe_for = ["xss", "header"]
+escapes = ["'", "\""]
+
+[[sanitizer]]
+functions = ["strip_tags"]
+safe_for = ["xss", "header"]
+
+[[sanitizer]]
+functions = ["urlencode", "rawurlencode", "http_build_query"]
+safe_for = ["xss", "header", "sql", "cmd", "ldap", "xpath", "path", "code", "include"]
+
+[[sanitizer]]
+functions = ["intval", "floatval", "boolval", "abs", "round", "floor", "ceil", "count", "strlen", "crc32", "ip2long",
+             "is_numeric", "ctype_digit", "ctype_alpha", "ctype_alnum", "in_array", "array_key_exists", "isset",
+             "empty", "is_int", "is_string", "time", "mt_rand", "rand", "random_int", "doubleval", "ord", "hexdec",
+             "bindec", "octdec", "sizeof", "substr_count", "strpos", "stripos", "strrpos", "strripos", "strspn",
+             "strcspn", "levenshtein", "similar_text", "array_sum", "is_float", "is_double",
+             "is_real", "is_integer", "is_long", "is_bool", "is_array", "is_null", "fnmatch", "preg_match",
+             "preg_match_all", "ctype_cntrl", "ctype_space", "ctype_lower", "ctype_upper", "ctype_xdigit", "count_chars"]
+safe_for = "all"
+numeric = true
+
+[[sanitizer]]
+# the result is letters (and digits), or bytes an attacker cannot steer: phonetic keys, digests,
+# compressed data
+functions = ["metaphone", "soundex", "mhash", "gzencode", "gzdeflate", "gzcompress", "zlib_encode"]
+safe_for = "all"
+
+[[sanitizer]]
+functions = ["md5", "sha1", "hash", "hash_hmac", "crypt", "password_hash", "uniqid", "bin2hex", "dechex"]
+safe_for = "all"
+
+[[sanitizer]]
+functions = ["base64_encode"]
+safe_for = ["xss", "header", "sql", "cmd", "ldap", "xpath", "code"]
+
+[[propagator]]
+functions = ["trim", "ltrim", "rtrim", "substr", "strtolower", "strtoupper", "ucfirst", "ucwords", "lcfirst",
+             "str_replace", "str_ireplace", "preg_replace", "implode", "join", "explode", "str_split", "base64_decode",
+             "urldecode", "rawurldecode", "html_entity_decode", "htmlspecialchars_decode", "stripslashes",
+             "stripcslashes", "nl2br", "str_pad", "str_repeat", "strrev", "wordwrap", "sprintf", "vsprintf",
+             "number_format", "array_merge", "array_values", "array_keys", "array_map", "array_filter", "array_slice",
+             "array_pop", "array_shift", "current", "end", "reset", "next", "strval", "json_decode", "json_encode",
+             "serialize", "unserialize", "iconv", "mb_convert_encoding", "utf8_decode", "utf8_encode", "quotemeta",
+             "addcslashes", "chunk_split", "strtr", "substr_replace", "mb_substr", "mb_strtolower", "mb_strtoupper",
+             "filter_var", "strstr", "stristr", "strrchr", "sprintf", "preg_split", "array_unique"]

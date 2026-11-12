@@ -1,0 +1,71 @@
+# OpenSAST model pack (JavaScript): template engines compiling a template from a string,
+# deserialisers and XPath. Follows CodeQL's TemplateObjectInjection and code injection models.
+
+[pack]
+name = "templates"
+language = "javascript"
+description = "pug, ejs, handlebars, nunjucks, lodash.template, doT; node-serialize; xpath."
+
+[[sink]]
+types = ["pug", "jade", "ejs", "handlebars", "nunjucks", "dot", "hogan.js", "eta", "squirrelly", "lodash",
+         "underscore", "lodash.template", "art-template", "twig"]
+methods = ["render", "compile", "compileClient", "renderString", "compileTemplate", "template", "precompile",
+           "()"]
+args = [0]
+category = "ssti"
+label = "{type}.{method}() template"
+
+[[global]]
+names = ["_"]
+type = "lodash"
+
+[[sink]]
+types = ["node-serialize", "serialize-to-js", "funcster", "cryo"]
+methods = ["unserialize", "deserialize", "parse", "decode"]
+args = [0]
+category = "deser"
+label = "{type}.{method}()"
+
+[[sink]]
+types = ["xpath"]
+methods = ["select", "select1", "evaluate", "parse"]
+args = [0]
+category = "xpath"
+label = "xpath.{method}()"
+
+[[sink]]
+types = ["<any>"]
+methods = ["evaluate"]
+args = [0]
+category = "xpath"
+label = "XPath evaluate()"
+
+[[sink]]
+# mathjs before 4 evaluated arbitrary JavaScript; evaluate() of user input is still a sandbox risk
+types = ["mathjs"]
+methods = ["eval", "evaluate", "compile", "parse"]
+args = [0]
+category = "code"
+label = "mathjs.{method}()"
+
+[[sink]]
+# only when the options ask for entity expansion (noent: true): the engine checks
+types = ["libxmljs", "libxmljs2", "libxml"]
+methods = ["parseXml", "parseXmlString", "parseHtml", "parseXmlAsync"]
+args = [0]
+category = "xxe"
+label = "libxmljs.{method}() with noent"
+
+[[sink]]
+functions = ["unserialize"]
+args = [0]
+category = "deser"
+label = "unserialize()"
+
+[[sink]]
+# only with noent: true (the engine checks the options)
+types = ["<any>"]
+methods = ["parseXml", "parseXmlString"]
+args = [0]
+category = "xxe"
+label = "{method}() with noent"

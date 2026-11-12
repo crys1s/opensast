@@ -1,0 +1,112 @@
+# OpenSAST model pack (Java). Format: docs/MODELS.md, "Java packs".
+# Sources follow the remote-source models of the Servlet API in GitHub CodeQL's
+# models-as-data (MIT licence, github.com/github/codeql, java/ql/lib/ext).
+
+[pack]
+name = "servlet"
+language = "java"
+description = "Java Servlet API (javax and jakarta): request data, response output, sessions, redirects, headers."
+
+[[source]]
+types = ["javax.servlet.ServletRequest", "javax.servlet.http.HttpServletRequest",
+         "jakarta.servlet.ServletRequest", "jakarta.servlet.http.HttpServletRequest"]
+methods = [
+    "getParameter", "getParameterValues", "getParameterMap", "getParameterNames", "getHeader", "getHeaders",
+    "getHeaderNames", "getQueryString", "getCookies", "getInputStream", "getReader", "getPathInfo",
+    "getRequestURI", "getRequestURL", "getPart", "getParts",
+]
+label = "HTTP request data (request.{method}())"
+
+[[source]]
+types = ["javax.servlet.http.Cookie", "jakarta.servlet.http.Cookie"]
+methods = ["getValue", "getName", "getComment"]
+label = "HTTP cookie (Cookie.{method}())"
+
+[[source]]
+types = ["javax.servlet.http.Part", "jakarta.servlet.http.Part"]
+methods = ["getInputStream", "getName", "getSubmittedFileName", "getHeader", "getHeaders", "getContentType"]
+label = "uploaded file part (Part.{method}())"
+
+[[param_source]]
+# Spring MVC handler parameters bound from the request
+annotations = ["RequestParam", "PathVariable", "RequestHeader", "CookieValue", "RequestBody", "ModelAttribute",
+               "MatrixVariable", "RequestPart"]
+label = "HTTP request data (@{annotation} parameter '{param}')"
+
+[[sink]]
+# response.getWriter() and getOutputStream(): what is written there is the HTML page
+types = ["servlet.ResponseWriter", "servlet.ResponseStream"]
+methods = ["print", "println", "write", "format", "printf", "append"]
+args = "all"
+category = "xss"
+label = "HTTP response body ({method}())"
+
+[[sink]]
+types = ["javax.servlet.http.HttpSession", "jakarta.servlet.http.HttpSession"]
+methods = ["setAttribute", "putValue"]
+args = "all"
+category = "session"
+label = "HttpSession.{method}()"
+
+[[sink]]
+types = ["javax.servlet.http.HttpServletResponse", "jakarta.servlet.http.HttpServletResponse"]
+methods = ["setHeader", "addHeader"]
+args = "all"
+category = "header"
+label = "HttpServletResponse.{method}()"
+
+[[sink]]
+types = ["javax.servlet.http.HttpServletResponse", "jakarta.servlet.http.HttpServletResponse"]
+methods = ["sendRedirect"]
+category = "redirect"
+label = "HttpServletResponse.sendRedirect()"
+
+[[returns]]
+types = ["javax.servlet.http.HttpServletResponse", "jakarta.servlet.http.HttpServletResponse",
+         "javax.servlet.ServletResponse", "jakarta.servlet.ServletResponse"]
+method = "getWriter"
+returns = "servlet.ResponseWriter"
+
+[[returns]]
+types = ["javax.servlet.http.HttpServletResponse", "jakarta.servlet.http.HttpServletResponse",
+         "javax.servlet.ServletResponse", "jakarta.servlet.ServletResponse"]
+method = "getOutputStream"
+returns = "servlet.ResponseStream"
+
+[[returns]]
+types = ["javax.servlet.http.HttpServletRequest"]
+method = "getSession"
+returns = "javax.servlet.http.HttpSession"
+
+[[returns]]
+types = ["jakarta.servlet.http.HttpServletRequest"]
+method = "getSession"
+returns = "jakarta.servlet.http.HttpSession"
+
+[[returns]]
+types = ["javax.servlet.http.HttpServletRequest"]
+method = "getCookies"
+returns = "javax.servlet.http.Cookie[]"
+
+[[returns]]
+types = ["jakarta.servlet.http.HttpServletRequest"]
+method = "getCookies"
+returns = "jakarta.servlet.http.Cookie[]"
+
+[subtypes]
+"javax.servlet.http.HttpServletRequest" = ["javax.servlet.ServletRequest"]
+"jakarta.servlet.http.HttpServletRequest" = ["jakarta.servlet.ServletRequest"]
+"javax.servlet.http.HttpServletRequestWrapper" = ["javax.servlet.http.HttpServletRequest"]
+"jakarta.servlet.http.HttpServletRequestWrapper" = ["jakarta.servlet.http.HttpServletRequest"]
+"javax.servlet.http.HttpServletResponse" = ["javax.servlet.ServletResponse"]
+"jakarta.servlet.http.HttpServletResponse" = ["jakarta.servlet.ServletResponse"]
+"servlet.ResponseWriter" = ["java.io.PrintWriter", "java.io.Writer"]
+"servlet.ResponseStream" = ["javax.servlet.ServletOutputStream", "jakarta.servlet.ServletOutputStream", "java.io.OutputStream"]
+
+[[sink]]
+# response.sendError(code, message): the servlet container writes the message into its HTML error page
+types = ["javax.servlet.http.HttpServletResponse", "jakarta.servlet.http.HttpServletResponse"]
+methods = ["sendError"]
+args = [1]
+category = "xss"
+label = "HttpServletResponse.sendError() message"
