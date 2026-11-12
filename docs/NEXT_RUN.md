@@ -4,6 +4,73 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## NIST's full downloads wired in (12 November 2026, first run on Windows)
+
+The six zips from samate.nist.gov in `%USERPROFILE%\opensast-bench\Downloads`:
+
+| Zip | Layout | Target |
+|---|---|---|
+| `2017-10-01-juliet-test-suite-for-java-v1-3` | Juliet (113 CWE folders) | `NIST-Juliet-Java-full` (`juliet`) |
+| `2020-08-01-juliet-test-suite-for-csharp-v1-3` | Juliet (106 CWE folders) | `NIST-Juliet-CSharp-full` (`juliet`) |
+| `2017-10-01-juliet-test-suite-for-c-cplusplus-v1-3` | Juliet | `NIST-Juliet-C-full` (`juliet`) |
+| `2022-05-12-php-test-suite-sqli-v1-0-0` | per case, 248,592 folders | `NIST-PHP-2022-full` (now `manifest`) |
+| `2016-09-12-csharp-vulnerability-test-suite` | per case, 32,003 folders | `NIST-CSharp-VTSG-full` (new, `manifest`) |
+| `2022-08-11-juliet-c-cplusplus-v1-3-1-with-extra-support` | per case, 64,099 folders | `NIST-Juliet-C-1.3.1-full` (new, `manifest`) |
+
+NIST now serves suites as one folder per case (`<id>-v1.0.0/src/...` plus a `manifest.sarif`
+with the state `bad`/`good`/`mixed` and the CWE), not the flat `<id>_CWE89_0.php` files of the
+sample the `php2022` scorer reads, so `NIST-PHP-2022-full` as written would have scored zero
+cases. New `bench/score_manifest.py` scores that layout (whole-case labels; Juliet's `mixed`
+cases by bad/good regions; safe VTSG cases, which carry no CWE taxon, by the CWE in the file
+name), and `bench/sample.py` copies every Nth case so a run can start small
+(`tests/test_bench_manifest.py`). The archive URLs of the two new targets follow NIST's naming
+for the other four; they were not fetched (the zips were already local).
+
+First runs, one slice per suite (`--local-sources`; samples under `opensast-bench\samples`):
+
+| Suite, slice | Cases | Recall | Precision | Score (TPR-FPR) | Time |
+|---|---:|---:|---:|---:|---:|
+| PHP 2022 full, every 500th case | 498 | 0.899 | 0.973 | 0.894 | 6 s |
+| C# VTSG full, every 100th case | 321 | 0.979 | 0.894 | 0.812 | 6 s |
+| Juliet C/C++ 1.3.1, every 200th case | 321 | 0.062 | 0.513 | 0.003 | 17 s |
+| Juliet C/C++ 1.3, CWE-78 folder | 4,800 | 0.0 | - | 0.0 | 116 s |
+| Juliet Java 1.3, CWE-89 folder | 2,220 | 0.919 | 1.0 | 0.919 | 405 s |
+| Juliet C# 1.3, CWE-89 folder | 999 | 0.946 | 1.0 | 0.946 | 91 s |
+
+Against the git mirrors: Juliet Java and C# CWE-89 equal the baseline exactly (0.919 and 0.946,
+no false positives), so the full zips and the mirrors hold the same cases. PHP 2022 (sample 0.848 / 0.922) and C# VTSG (SARD-CSharp 0.978 /
+0.856) agree within sampling noise; both full suites hold up. C/C++ agrees with Juliet-C's 0.105
+recall: CWE-78 is 0 in both (no command-injection finding at all in 4,800 cases: the regex engine
+has no socket/file/environment sources, step 7), and the hits that do exist are buffer-overflow
+pattern rules firing equally in bad and good code (CWE-121/122/134/789 at precision 0.5).
+PHP misses concentrate in `xss_javascript_no_enclosure` (8 of 12). Not put in `bench/baseline.json`:
+these are slices, and the scores should be baselined from complete runs.
+
+Complete runs (12 November, `--local-sources`, per-case suites in batches of 10,000 and 5,000,
+Juliet per CWE folder; every CWE of each suite, so CWEs OpenSAST has no rule for count as misses):
+
+| Suite | Cases | Recall | Precision | Time |
+|---|---:|---:|---:|---:|
+| PHP 2022 (SARD #114) | 248,592 | 0.886 | 0.911 | 86 min |
+| C# VTSG (2016) | 32,003 | 0.978 | 0.884 | 17 min |
+| Juliet Java 1.3, all 112 CWEs | | 0.286 | 0.964 | 72 min |
+| Juliet C# 1.3, all 105 CWEs | | 0.225 | 0.994 | 56 min |
+| Juliet C/C++ 1.3, all 118 CWEs | 64,099 bad + 64,099 good parts | 0.059 | 0.530 | 35 min |
+| Juliet C/C++ 1.3.1 (per case) | 64,099 | 0.059 | 0.530 | 97 min |
+
+The two per-case suites agree with their slices and with the git mirrors: PHP and C# taint is as
+good on the full suites as on the samples. Juliet Java and C# score low overall only because most
+of their CWEs have no OpenSAST rule (numeric, resource, error-handling classes); on the CWEs
+OpenSAST covers they match the mirrors (Java 0.645 on 27 CWEs, C# 0.947 on 19), and precision
+stays at 0.96 and 0.99. C/C++ has hits in only 8 of 118 CWEs: use-after-free and double free at
+precision 1.0 (recall 0.30), dangerous functions (CWE-242) 18 of 18, and the buffer-overflow and
+format-string pattern rules (CWE-121/122/134) firing equally in bad and good code (precision
+0.50, score 0): 7.2's C/C++ work. Not baselined yet: the gate runs the mirrors; decide whether
+`-Set full` gets its own baseline file. The Juliet runs also scan the zips' `antbuild` folders
+(Ant scaffolding, no test cases): harmless, but `split` could skip them.
+
+Next for this item: pin SHA-256s for the zips in `corpus.json`.
+
 ## Status after the route-inventory run (12 November 2026, 0.11.0)
 
 Done, with tests (`tests/test_routes.py`, `tests/test_jwt.py`, `tests/test_checklist.py`; probes in
@@ -728,6 +795,176 @@ internal hostnames or TODO-security notes in templates shipped to the client (lo
 
 Suggested order inside Part 6: G6.1 (it is most of the P1 gap and 2.3 needs it anyway), G6.9,
 G6.8, G6.2, G6.3, G6.6, G6.4, G6.5, G6.10, G6.7.
+
+## Part 7. Gaps against commercial tools (to do, 12 November 2026)
+
+Found when the owner asked how OpenSAST compares with commercial SAST. On injection-class taint in
+the five parsed languages it is competitive; these three are where it is not, in this order.
+
+- [ ] **7.1 Real applications score far below the synthetic suites.** DVWA recall 0.31 and GoVWA
+  0.17 (JuiceShop precision 0.70), against 0.9+ on Juliet and NIST. Real vulnerabilities cross
+  files, `include`s and framework magic that Juliet's one-case-per-file flows never exercise.
+  Work: PHP `include`/`require` inlining and dynamic calls (Part 3.3, the DVWA misses); closures
+  and higher-order flow (Part 3.1); fields across methods and files (Part 3.2); a second
+  reviewer for the hand labels, plus the bugs the engine misses (1.8); more real apps per
+  language (2.2's candidates: VAmPI, crAPI, WebGoat, DVGA); and the precision benchmark on
+  healthy repositories (1.8), which nothing measures today.
+  Done when: DVWA recall reaches 0.6 and GoVWA 0.5 with no precision drop, and findings per
+  10k lines on healthy code are tracked in the gate.
+- [ ] **7.2 Uneven language coverage.** C/C++ is near zero: 0 of 4,800 Juliet command-injection
+  cases (12 November, full zip); Juliet C/C++ recall 0.105 overall. Go, Ruby, Kotlin and Rust
+  have only the lexer + regex engine; commercial tools ship data-flow engines for 20 to 30
+  languages. Work: socket, file and environment sources for C/C++ in the regex engine as a
+  stopgap (step 7 of the handoff), then tree-sitter engines in Part 3.7's order (Go, Ruby,
+  Kotlin on the Java packs, C/C++), each with its benchmark first (1.8).
+  Done when: Juliet C/C++ injection CWEs reach 0.5 and Go has an IL engine that finds GoVWA's
+  cross-function SQL injection.
+  Status 12 November: **the Go engine is built and merged** (commit `14fea21`):
+  `opensast/ir/lower_go.py`, `opensast/analyzers/go_taint.py`
+  on the Java engine, packs `opensast/packs/go/` (stdlib, gin/echo/fiber/chi/mux/httprouter,
+  database/sql, sqlx, GORM, pgx), optional install `pip install "opensast[go]"` with the regex engine
+  as the fallback (`--engine go=pattern`). Packages are keyed by directory, so no `go.mod` is read.
+  GoVWA 6 of 6 (was 1 of 6), precision 1.0, including the SQL injection across two packages; probes
+  `tests/probes/go/` (12 expected, safe twins quiet) and `tests/test_go_engine.py`; 316 tests pass.
+  Two snapshot lines dropped, both reviewed: a command's output written to the response is no
+  longer XSS (the Java/C# rule), and `os.WriteFile(constPath, data)` is no longer path traversal (a
+  regex false positive). On gin (99 files) and the gin/GORM RealWorld app it reports the same as
+  the regex engine (no new false positives), about 5x slower (15 s against 3 s on gin).
+  Not done: log-injection sinks (the regex engine still reports those), Go's CodeQL models (156
+  files) through the importer, closures' captured variables, and a larger Go benchmark than GoVWA.
+  **The C/C++ engine is built and on `main`** (commit `a4eaf59`, with Go): `opensast/ir/lower_c.py`,
+  `opensast/analyzers/c_taint.py`, `opensast/packs/c/libc.toml`, optional `pip install "opensast[c]"`.
+  Juliet C/C++ 1.3 slices, all at precision 1.0: command injection 0.71 (regex 0.0), format string
+  0.79 (regex 0.36 at precision 0.50), LDAP 0.78, process control 0.66, memory allocation 0.61,
+  divide by zero 0.66 (regex 0.08 and 0.12 at about 0.49). Default gate and snapshots unchanged;
+  on cJSON two regex false positives gone, none added. A full Juliet-C run (now split per CWE) has
+  not been done on the engine yet.
+- [ ] **7.2a C/C++ low-recall CWEs** (to do next for C; measured on Juliet slices, `s01`):
+  - path traversal CWE-23/36 at 0.24: model the file APIs the cases use (C++ `std::ifstream` /
+    `ofstream` constructors as sinks are in the pack; check `open()` flags, `CreateFile` under
+    `_WIN32`, `wchar_t` variants, `_wfopen`);
+  - resource exhaustion CWE-400 at 0.22: the `for (i < count)` variants have no call to sink on;
+    a loop bound taken from input needs a loop-condition sink;
+  - flow variants missed in every CWE: data in globals and statics shared between functions
+    (Juliet 45, 68; plan Part 3.2), function pointers (44, 65), pointer/reference/union aliasing
+    (32, 33, 34), constructor/destructor field flow (83, 84);
+  - the rest of the 118 Juliet C CWEs have no taint rule (integer overflow 190/191, buffer overflow
+    121/122 beyond the `strcpy` pattern, use-after-free beyond the current pattern rule); decide which
+    are worth a numeric/size analysis;
+  - run the full Juliet-C target and the NIST C/C++ zips on the engine and baseline them.
+  Next languages on tree-sitter, in order: Kotlin (Java packs), Ruby (RailsGoat), Rust, Scala, and
+  Vue/Svelte `<script>` blocks through the JS engine; Razor, ASPX, VB.NET, JSP, ERB and Groovy stay
+  on the regex engine (no usable grammar).
+- [ ] **7.3 Scale and workflow.** Juliet Java grew past 4 GB as one project (`apply_summaries`);
+  there is no incremental or parallel scanning, no IDE plugin or PR bot, and 119 rules against
+  the thousands a commercial ruleset carries. Work: worklist summaries, trace sharing and
+  `--jobs` (1.6); a per-file cache and `--changed-only` (1.6, Part 5); a GitHub Action wrapper
+  and PR annotations (`-f github`), then a minimal LSP server (Part 5); rule growth driven by
+  the checklist gaps (Part 6) and by `opensast packs suggest` (Part 4) rather than by count.
+  Done when: Juliet Java scans as one project under 4 GB, BenchmarkJava is under 70 s and
+  scales with `--jobs`, and a pull request gets inline annotations from the Action.
+
+### 7.3a Parallel scanning (`--jobs N`)
+
+`engine.scan` is one loop over the files (`opensast/engine.py`, the `for full in files` loop),
+then one whole-program pass per language. The work splits into four stages:
+
+| Stage | Today | Parallel? |
+|---|---|---|
+| 1. Per-file checks: `GenericAnalyzer`, `config_analyzer`, `deps`, `secrets.scan_text` | in the loop | yes: each file is independent |
+| 2. Parse and lower: `add_file` per language (tree-sitter → IL, Python `ast` → IL) | in the loop | yes, once lowering returns picklable IL |
+| 3. Summaries: `compute_summaries` / `apply_summaries` | per language, after the loop | partly: languages, and code that never calls each other, are independent |
+| 4. Final per-method analysis against frozen summaries | per language | yes: summaries are read-only by then |
+
+In order, each its own change:
+
+1. **`--jobs N` for stage 1** (default: CPU count; `--jobs 1` keeps today's path). A
+   `ProcessPoolExecutor` over chunks of about 200 files, so worker start-up is paid once per
+   chunk; threads do not help (the GIL). Windows starts workers with `spawn`, so the worker is a
+   top-level function taking `(rel, text, opts)` tuples and returning findings, secret candidates
+   and `source_lines`; `secrets.finalize`, routes and `_finish` stay in the parent.
+2. **Split `add_file` into `lower(rel, text) -> FileIL` (worker) and `register(FileIL)`
+   (parent)** for Java, C#, PHP, JS and Python. tree-sitter trees do not pickle; IL must. First
+   check that `opensast/ir` classes pickle and that nothing in IL holds a node reference. Parsing
+   is a large share of the Java, C# and JS time.
+3. **Languages in parallel, then independent components.** Run each language project in its own
+   process. Then split a language project into connected components of its import/call graph
+   and solve them separately: what `bench.run`'s per-CWE `split` does by hand for Juliet, found by
+   the engine. Stage 4 can then fan out per component.
+4. **Determinism.** Sort merged findings and errors by (file, line, rule); add a test that
+   `--jobs 1` and `--jobs N` give byte-identical JSON on `samples/` and on one benchmark target,
+   and run the gate with `--jobs` on in CI.
+
+Checked 12 November (step 2's precondition): `PythonProject` pickles as it is (57 KB for the
+three Python samples), so Python's stage 2 can move to workers now. The Java, C#, PHP and JS
+projects do not: `units`, `classes`, `by_simple` and `unit_of` hold `tree_sitter.Node`s, because
+each `JavaMethod` keeps its `node` and is lowered lazily during analysis, when every class in the
+project is known (lowering resolves types across files). So step 2 for these four is two passes:
+(a) workers parse and return a node-free outline per file (classes, supertypes, fields, method
+signatures, imports); (b) the parent merges the outlines into the project's type table; (c)
+workers parse again and lower each method to IL against that table, returning IL without nodes.
+Parsing twice costs little next to analysis. `has_body` and the other `m.node` uses move to the
+outline (a `has_body` flag) or to lowering.
+
+Memory: N workers hold N copies, so this does not fix the 4 GB Juliet Java case and can make it
+worse. Do 1.6's algorithmic fix (worklist summaries, capped and shared traces in
+`apply_summaries`) in the same round, and cap workers by memory as well as CPUs.
+Done when: BenchmarkJava and Juliet C# scale at least 4x on 8 cores with identical output.
+
+### 7.3b More rules and models from public, permissively licensed sources
+
+The value is mostly in **models** (sources, sinks, summaries per framework), not rule count;
+commercial counts include per-language duplicates and quality checks. Licence first: OpenSAST is
+a SAST tool, so anything licensed "not for competing products" is out. Check the licence of the
+exact commit before importing; as understood on 12 November 2026:
+
+| Source | Licence | Use |
+|---|---|---|
+| Semgrep Pro rules | proprietary | **no**, nor rebuilt from their output or docs; cover the CWE classes with our own rules from CWE and library docs |
+| `semgrep/semgrep-rules` | Semgrep Rules License (since late 2024): no use in competing products | **no** |
+| SonarQube rules, Brakeman | proprietary / restrictive | no |
+| `github/codeql` queries and models-as-data YAML | MIT | **yes: the main source** |
+| Bandit, gosec, eslint-plugin-security | Apache 2.0 | yes, with attribution |
+| Gitleaks secret patterns | MIT | yes |
+| find-sec-bugs | LGPL 3.0 | with care: separate, attributed data files |
+| TruffleHog | AGPL 3.0 | do not copy; our detectors stay our own regexes |
+
+Status 12 November: step 1's importer is written (`scripts/import_codeql_models.py`, tests in
+`tests/test_codeql_import.py`) for Java and C#, and validated against the pack loader. On CodeQL
+commit `7b9ee04e` it yields, beyond what the built-in packs already model, **700 Java sink
+methods and 195 sources in 91 packs** and **100 C# sinks and 43 sources in 15 packs**
+(hand-written rows only; `--include-generated` adds CodeQL's machine-generated ones,
+`--propagators` its summaries). The packs are in `%USERPROFILE%\opensast-bench\staging-packs`,
+not yet in `opensast/packs`: each family is gated first (step 2). Not convertible today and
+counted by the importer: receiver sinks (`Argument[this]`, 85 Java rows), nested types (`$`),
+annotation-based rows, Android-only kinds, and CodeQL's `barrierModel` rows (22, a natural
+source of sanitisers later). CodeQL's model files are read with a small line reader (no PyYAML).
+JS (27 files, access-path rows such as `Member[exec].Argument[0]` on a module) is the next
+language; Python has almost no models-as-data, and Go/Ruby wait for their engines.
+
+Work, in order:
+
+1. **CodeQL models-as-data importer.** `scripts/import_codeql_models.py`: read CodeQL's
+   `ext/*.model.yml` (sourceModel, sinkModel, summaryModel, neutralModel) for Java, C#, Python,
+   JS/TS, Go and Ruby; map CodeQL `kind`s (`sql-injection`, `command-injection`, `path-injection`,
+   `request-forgery`, `remote` ...) to our sink categories and source threats; write
+   `opensast/packs/<lang>/codeql-*.toml` with a header naming the CodeQL commit and its MIT
+   licence. Unmappable kinds are listed, not guessed. Neutral models become explicit non-sinks.
+2. **Gate it.** Import per framework, not all at once: run the benchmark gate after each pack and
+   drop any pack that lowers precision anywhere. Add a vulnerable/safe probe pair for each
+   framework it adds. Go and Ruby entries wait for their IL engines (7.2).
+3. **Pattern rules from Bandit and gosec** (Python, Go) and **eslint-plugin-security** (JS):
+   compare their checks with `opensast rules`, write the missing ones as our own rules (CWE, OWASP,
+   checklist ids, fix text) with probes; credit the source in the rule's notes.
+4. **Secrets from Gitleaks:** diff its patterns against `secrets/` detectors and add the
+   missing formats (also 2.8's list), with a test string each.
+5. **Provenance.** Every imported entry records its source and commit (TOML header or rule
+   field), and `docs/THIRD_PARTY.md` lists each source, licence and what was taken.
+
+Track progress by CWE and checklist coverage (`opensast cwe`, `opensast checklist`) and by the
+real-app scores (7.1), not by rule count.
+Done when: the CodeQL Java, Python and JS packs are imported and gated, with JuiceShop and
+DVWA recall up and no precision drop anywhere.
 
 ## Suggested order for the next run
 

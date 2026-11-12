@@ -8,13 +8,15 @@
   python -m bench.run --list                # every target, default or optional (named with --only)
   python -m bench.run --only NIST-PHP-2022-full --suite NIST-PHP-2022-full=C:/dl/php-suite.zip
                                             # a full NIST suite you downloaded yourself
+  python -m bench.sample C:/dl/php-suite C:/dl/php-sample --every 100
+                                            # a slice of a per-case suite, then --suite NAME=C:/dl/php-sample
 """
 import argparse, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import score_owasp, score_labels, score_sard, score_juliet, score_php2022  # noqa: E402
+import score_owasp, score_labels, score_sard, score_juliet, score_php2022, score_manifest  # noqa: E402
 
 CACHE = Path(os.environ.get("OPENSAST_BENCH_CACHE", HERE / ".cache"))
 SUITES = {}                                          # --suite NAME=PATH: a suite downloaded by hand
@@ -125,6 +127,58 @@ def scan_split(tool, target_dir, out, pattern, semgrep_config="p/default", extra
     return round(time.time() - t0, 1)
 
 
+def _link_dir(link, target):
+    """A directory link the scanner walks into: a junction on Windows (no admin rights needed),
+    a symlink elsewhere."""
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def scan_batches(tool, target_dir, out, size, semgrep_config="p/default", extra=(), name="batch"):
+    """Scan the case folders directly under ``target_dir`` ``size`` at a time and merge the
+    reports. For NIST's per-case suites (32,000 to 250,000 independent case folders): each batch
+    is a folder of links to its cases, so report paths stay ``<case>/...`` and nothing is copied."""
+    t0 = time.time()
+    cases = sorted(p.name for p in Path(target_dir).iterdir() if p.is_dir())
+    merged = {"findings": [], "errors": []}
+    work = CACHE / f"{name}.batches"
+    work.mkdir(parents=True, exist_ok=True)
+    nb = (len(cases) + size - 1) // size
+    for i in range(nb):
+        bdir = work / f"b{i + 1}"
+        if bdir.exists():
+            _unlink_batch(bdir)
+        bdir.mkdir()
+        try:
+            for c in cases[i * size:(i + 1) * size]:
+                _link_dir(bdir / c, Path(target_dir) / c)
+            tmp = Path(str(out) + f".batch{i + 1}")
+            scan(tool, bdir, tmp, semgrep_config, extra)
+            with open(tmp, encoding="utf-8") as fh:
+                d = json.load(fh)
+            key = "findings" if "findings" in d else "results"
+            merged["findings"].extend(d.get(key, []))
+            merged["errors"].extend(d.get("errors", []))
+            tmp.unlink()
+            print(f"  batch {i + 1}/{nb}: {len(d.get(key, []))} findings ({round(time.time() - t0)}s)", flush=True)
+        finally:
+            _unlink_batch(bdir)
+    with open(out, "w", encoding="utf-8") as fh:
+        json.dump(merged, fh)
+    return round(time.time() - t0, 1)
+
+
+def _unlink_batch(bdir):
+    """Remove a batch folder: each entry is a link, removed as a link (never rmtree, which
+    could follow it into the suite)."""
+    for e in os.scandir(bdir):
+        os.rmdir(e.path) if os.name == "nt" else os.unlink(e.path)
+    os.rmdir(bdir)
+
+
 def prepare(t, src):
     """The directory to scan: the target as fetched, or a copy with files renamed (a suite that
     ships test cases as .txt) when the target asks for it."""
@@ -153,6 +207,8 @@ def score(t, src, report, scanned=None):
         return score_juliet.score(str(src / t["scan"]), str(report), cats, t.get("lang", "csharp"))
     if t["scorer"] == "php2022":
         return score_php2022.score(str(scanned or src / t["scan"]), str(report), cats)
+    if t["scorer"] == "manifest":                     # NIST's per-case layout (manifest.sarif)
+        return score_manifest.score(str(scanned or src / t["scan"]), str(report), cats)
     return score_labels.score(str(HERE / t["labels"]), str(report), str(src / t["scan"]).rstrip("/.") + "/")
 
 def gate(cur, base, tol):
@@ -212,7 +268,9 @@ def main():
         if t.get("models") and not a.no_project_packs:
             extra += ["--models", str(HERE / t["models"])]   # the target's own helpers, see bench/packs/
         scanned = prepare(t, src)
-        if t.get("split"):
+        if t.get("batch"):
+            secs = scan_batches(a.tool, scanned, report, t["batch"], a.semgrep_config, extra, t["name"])
+        elif t.get("split"):
             secs = scan_split(a.tool, scanned, report, t["split"], a.semgrep_config, extra)
         else:
             secs = scan(a.tool, scanned, report, a.semgrep_config, extra)

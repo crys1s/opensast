@@ -372,7 +372,8 @@
    ],
    "optional": true,
    "local": true,
-   "note": "Full NIST Juliet C# 1.3 zip from samate.nist.gov (all 105 CWEs). Run on your own machine"
+   "note": "Full NIST Juliet C# 1.3 zip from samate.nist.gov (all 105 CWEs). Run on your own machine",
+   "split": "**/testcases/CWE*"
   },
   {
    "name": "NIST-Juliet-C-full",
@@ -387,22 +388,50 @@
    ],
    "optional": true,
    "local": true,
-   "note": "Full NIST Juliet C/C++ 1.3 zip from samate.nist.gov (all 118 CWEs, regex engine). Run on your own machine"
+   "note": "Full NIST Juliet C/C++ 1.3 zip from samate.nist.gov (all 118 CWEs, regex engine). Run on your own machine",
+   "split": "**/testcases/CWE*"
   },
   {
    "name": "NIST-PHP-2022-full",
    "archive": "https://samate.nist.gov/SARD/downloads/test-suites/2022-05-12-php-test-suite-sqli-v1-0-0.zip",
    "commit": "SARD #114 (2022-05-12)",
-   "size": "large (248,592 files)",
+   "size": "about 930 MB (248,592 case folders)",
    "scan": ".",
-   "rename_ext": [
-    ".txt",
-    ".php"
-   ],
-   "scorer": "php2022",
+   "scorer": "manifest",
    "optional": true,
    "local": true,
-   "note": "Full NIST PHP test suite - XSS, SQLi 1.0.0 (248,592 cases) from samate.nist.gov; replaces the 1,955-case sample. Run on your own machine"
+   "note": "Full NIST PHP test suite - XSS, SQLi 1.0.0 (248,592 cases) from samate.nist.gov, one folder per case with a manifest.sarif; replaces the 1,955-case sample. Start with bench.sample",
+   "batch": 10000
+  },
+  {
+   "name": "NIST-CSharp-VTSG-full",
+   "archive": "https://samate.nist.gov/SARD/downloads/test-suites/2016-09-12-csharp-vulnerability-test-suite.zip",
+   "commit": "SARD C# vulnerability test suite (2016-09-12)",
+   "size": "about 140 MB (32,003 case folders)",
+   "scan": ".",
+   "scorer": "manifest",
+   "args": [
+    "--local-sources"
+   ],
+   "optional": true,
+   "local": true,
+   "note": "Full NIST C# vulnerability test suite (VTSG, Stivalet and Delaitre, 32,003 cases), one folder per case with a manifest.sarif; the full version of SARD-CSharp. Inputs are the console, files and process output, so --local-sources",
+   "batch": 10000
+  },
+  {
+   "name": "NIST-Juliet-C-1.3.1-full",
+   "archive": "https://samate.nist.gov/SARD/downloads/test-suites/2022-08-11-juliet-c-cplusplus-v1-3-1-with-extra-support.zip",
+   "commit": "Juliet C/C++ 1.3.1 with extra support (2022-08-11)",
+   "size": "about 670 MB (64,099 case folders)",
+   "scan": ".",
+   "scorer": "manifest",
+   "args": [
+    "--local-sources"
+   ],
+   "optional": true,
+   "local": true,
+   "note": "Juliet C/C++ 1.3.1 (64,099 cases), one folder per case with its own copy of testcasesupport; the same flaws as NIST-Juliet-C-full in NIST's per-case layout, scored by its manifests",
+   "batch": 5000
   }
  ]
 }
