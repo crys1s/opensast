@@ -228,7 +228,7 @@ def _parser() -> argparse.ArgumentParser:
     i.add_argument("--function", metavar="NAME", help="only this function (use Class.method for methods)")
     pk = sub.add_parser("packs", help="list the model packs an engine loads, and validate extra ones")
     pk.add_argument("--models", action="append", default=[], metavar="PATH", help="also load these packs")
-    pk.add_argument("--language", choices=["python", "java", "csharp", "php", "javascript", "go"], default="python",
+    pk.add_argument("--language", choices=["python", "java", "csharp", "php", "javascript", "go", "c"], default="python",
                     help="which engine's packs (java, csharp, php: the tree-sitter engines)")
     pk.add_argument("-v", "--verbose", action="store_true", help="list every source, sink and sanitiser")
     ck = sub.add_parser("checklist", help="which rules cover each OWASP WSTG test and API Top 10 2023 risk")
@@ -504,7 +504,8 @@ def _print_engines() -> int:
     from importlib import util
     from .engine import ENGINES, TREE_SITTER_LANGS
     grammars = {"java": ["tree_sitter_java"], "csharp": ["tree_sitter_c_sharp"], "php": ["tree_sitter_php"],
-                "javascript": ["tree_sitter_javascript", "tree_sitter_typescript"], "go": ["tree_sitter_go"]}
+                "javascript": ["tree_sitter_javascript", "tree_sitter_typescript"], "go": ["tree_sitter_go"],
+                "c": ["tree_sitter_c", "tree_sitter_cpp"]}
     print(f"{'language':<11} {'engines (default first)':<24} {'files':<36} status")
     print(f"{'python':<11} {', '.join(ENGINES['python']):<24} {'.py':<36} built in (ast)")
     for lang in TREE_SITTER_LANGS:

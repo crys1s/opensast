@@ -129,8 +129,10 @@ CSHARP_ENGINES = ("treesitter",)
 PHP_ENGINES = ("treesitter",)
 JAVASCRIPT_ENGINES = ("treesitter",)
 GO_ENGINES = ("treesitter", "pattern")
+C_ENGINES = ("treesitter", "pattern")
 ENGINES = {"python": PYTHON_ENGINES, "java": JAVA_ENGINES, "csharp": CSHARP_ENGINES,
-           "php": PHP_ENGINES, "javascript": JAVASCRIPT_ENGINES, "go": GO_ENGINES}   # the first is the default
+           "php": PHP_ENGINES, "javascript": JAVASCRIPT_ENGINES, "go": GO_ENGINES,
+           "c": C_ENGINES}   # the first is the default
 # language -> the file extensions its tree-sitter engine analyses
 TREE_SITTER_LANGS = {"java": (".java",), "csharp": (".cs",), "php": (".php", ".php3", ".php4", ".php5", ".phtml",
                                                                      ".inc"),
@@ -138,8 +140,11 @@ TREE_SITTER_LANGS = {"java": (".java",), "csharp": (".cs",), "php": (".php", ".p
 # Go's grammar is an optional install (pip install "opensast[go]"): without it, or with
 # --engine go=pattern, Go stays with the regex engine
 from .ir import lower_go as _lower_go  # noqa: E402
+from .ir import lower_c as _lower_c  # noqa: E402
 if _lower_go.available():
     TREE_SITTER_LANGS["go"] = (".go",)
+if _lower_c.available():                 # pip install "opensast[c]"
+    TREE_SITTER_LANGS["c"] = _lower_c.C_EXTS + _lower_c.CPP_EXTS
 EXT_LANG = {ext: lang for lang, exts in TREE_SITTER_LANGS.items() for ext in exts}
 
 
@@ -173,6 +178,9 @@ class _TreeSitterProjects:
             if lang == "go":
                 from .analyzers.go_taint import GoProject as P
                 from .ir.lower_go import parser
+            elif lang == "c":
+                from .analyzers.c_taint import CProject as P
+                from .ir.lower_c import parser
             elif lang == "java":
                 from .analyzers.java_taint import JavaProject as P
                 from .ir.lower_java import parser

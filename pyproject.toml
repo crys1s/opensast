@@ -28,6 +28,7 @@ dependencies = [
 test = ["jsonschema>=4"]
 bedrock = ["boto3>=1.34"]          # --review-provider bedrock (the default for --review)
 go = ["tree-sitter-go>=0.23"]      # the Go taint engine; without it Go is scanned by the regex engine
+c = ["tree-sitter-c>=0.23", "tree-sitter-cpp>=0.23"]   # the C/C++ taint engine (else the regex engine)
 
 [project.scripts]
 opensast = "opensast.cli:main"
@@ -38,4 +39,4 @@ include = ["opensast*"]
 
 [tool.setuptools.package-data]
 "opensast.packs" = ["python/*.toml", "java/*.toml", "csharp/*.toml", "php/*.toml", "javascript/*.toml",
-                     "go/*.toml"]   # the built-in model packs
+                     "go/*.toml", "c/*.toml"]   # the built-in model packs

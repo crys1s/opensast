@@ -19,7 +19,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple, ClassVa
 from . import ModelError, _read, pack_files
 
 PACK_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "java")
-PACK_DIRS = {lang: os.path.join(os.path.dirname(os.path.abspath(__file__)), lang) for lang in ("java", "csharp", "go")}
+PACK_DIRS = {lang: os.path.join(os.path.dirname(os.path.abspath(__file__)), lang) for lang in ("java", "csharp", "go", "c")}
 ALL = "all"
 
 

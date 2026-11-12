@@ -1,0 +1,174 @@
+# OpenSAST model pack (C/C++): the C library, POSIX and the Windows API. Library functions are
+# methods of the pseudo-type "libc". Out-parameter sources (recv, fgets, read, scanf) and copies
+# (strcpy, sprintf, memcpy) are handled by the engine (opensast/analyzers/c_taint.py).
+
+[pack]
+name = "c-libc"
+language = "c"
+description = "C library, POSIX and Win32: environment input, commands, files, format strings, sizes, LDAP, libraries."
+
+# -- input returned by a call -------------------------------------------------------------------
+
+[[source]]
+types = ["libc"]
+methods = ["getenv", "_wgetenv", "secure_getenv", "GetEnvironmentVariableA", "GetEnvironmentVariableW",
+           "getpass", "readline"]
+label = "local input ({method}())"
+local = true
+
+[[source]]
+types = ["libc"]
+methods = ["rand", "random", "lrand48", "mrand48"]
+label = "a random number ({method}())"
+only_for = ["alloc", "div", "dos", "weakrand"]
+
+# -- commands -----------------------------------------------------------------------------------
+
+[[sink]]
+types = ["libc"]
+methods = ["system", "_wsystem", "popen", "_popen", "_wpopen", "WinExec", "ShellExecuteA", "ShellExecuteW"]
+args = "all"
+category = "cmd"
+label = "{method}()"
+
+[[sink]]
+types = ["libc"]
+methods = ["execl", "execlp", "execle", "execv", "execvp", "execve", "execvpe", "_execl", "_execlp", "_execv",
+           "_execvp", "_wexecl", "_wexeclp", "_wexecv", "_wexecvp", "_spawnl", "_spawnlp", "_wspawnl",
+           "_spawnv", "_wspawnv", "posix_spawn", "posix_spawnp", "CreateProcessA", "CreateProcessW"]
+args = "all"
+category = "cmd"
+label = "{method}()"
+
+# -- files --------------------------------------------------------------------------------------
+
+[[sink]]
+types = ["libc"]
+methods = ["fopen", "_wfopen", "freopen", "open", "_open", "_wopen", "creat", "remove", "unlink", "_unlink",
+           "_wunlink", "rmdir", "mkdir", "_wmkdir", "opendir", "CreateFileA", "CreateFileW", "DeleteFileA",
+           "DeleteFileW", "fopen_s", "_wfopen_s"]
+category = "path"
+label = "{method}()"
+
+[[sink]]
+types = ["std.ifstream", "std.ofstream", "std.fstream", "std.basic_ifstream", "std.basic_ofstream"]
+methods = ["<init>", "open"]
+category = "path"
+label = "{method}()"
+
+# -- format strings: the format argument ----------------------------------------------------------
+
+[[sink]]
+types = ["libc"]
+methods = ["printf", "wprintf", "vprintf", "vwprintf", "printf_s", "wprintf_s"]
+args = [0]
+category = "fmtc"
+label = "{method}() format"
+
+[[sink]]
+types = ["libc"]
+methods = ["fprintf", "fwprintf", "vfprintf", "vfwprintf", "sprintf", "vsprintf", "syslog", "dprintf"]
+args = [1]
+category = "fmtc"
+label = "{method}() format"
+
+[[sink]]
+types = ["libc"]
+methods = ["snprintf", "_snprintf", "vsnprintf", "_vsnprintf", "swprintf", "_snwprintf", "vswprintf",
+           "sprintf_s", "swprintf_s"]
+args = [2]
+category = "fmtc"
+label = "{method}() format"
+
+# -- sizes, delays, libraries, LDAP, settings ---------------------------------------------------
+
+[[sink]]
+types = ["libc"]
+methods = ["malloc", "alloca", "_alloca", "valloc"]
+args = [0]
+category = "alloc"
+label = "{method}() size"
+
+[[sink]]
+types = ["libc"]
+methods = ["calloc"]
+args = [0, 1]
+category = "alloc"
+label = "calloc() size"
+
+[[sink]]
+types = ["libc"]
+methods = ["realloc"]
+args = [1]
+category = "alloc"
+label = "realloc() size"
+
+[[sink]]
+types = ["libc"]
+methods = ["sleep", "usleep", "Sleep", "nanosleep"]
+args = [0]
+category = "dos"
+label = "{method}()"
+
+[[sink]]
+types = ["libc"]
+methods = ["LoadLibraryA", "LoadLibraryW", "LoadLibraryExA", "LoadLibraryExW", "dlopen"]
+args = [0]
+category = "lib"
+label = "{method}()"
+
+[[sink]]
+types = ["libc"]
+methods = ["ldap_search_s", "ldap_search_sA", "ldap_search_sW", "ldap_search_ext_s", "ldap_search_ext_sA",
+           "ldap_search_ext_sW", "ldap_search", "ldap_searchA", "ldap_search_st"]
+args = [3]
+category = "ldap"
+label = "{method}() filter"
+
+[[sink]]
+types = ["libc"]
+methods = ["SetComputerNameA", "SetComputerNameW", "putenv", "_putenv", "setenv", "SetEnvironmentVariableA",
+           "SetEnvironmentVariableW"]
+args = "all"
+category = "setting"
+label = "{method}()"
+
+# -- numbers: no longer an injection, still an attacker-chosen size ------------------------------
+
+[[sanitizer]]
+types = ["libc"]
+methods = ["atoi", "atol", "atoll", "atof", "strtol", "strtoll", "strtoul", "strtoull", "strtod", "strtof",
+           "_wtoi", "_wtol", "wcstol", "wcstoul", "wcstod", "abs", "labs"]
+safe_for = "all"
+numeric = true
+
+[[sanitizer]]                  # a string's length: data[strlen(data) - 1] is in bounds by construction
+types = ["libc"]
+methods = ["strlen", "wcslen", "strnlen", "sizeof"]
+safe_for = "all"
+
+# -- SQL ----------------------------------------------------------------------------------------
+
+[[sink]]
+types = ["libc"]
+methods = ["sqlite3_exec", "sqlite3_prepare", "sqlite3_prepare_v2", "sqlite3_prepare_v3", "mysql_query",
+           "mysql_real_query", "PQexec", "PQprepare"]
+args = [1]
+category = "sql"
+label = "{method}()"
+
+[[sanitizer]]
+types = ["libc"]
+methods = ["basename", "PathFindFileNameA", "PathFindFileNameW"]
+safe_for = ["path"]
+
+# -- passing data on ----------------------------------------------------------------------------
+
+[[propagator]]
+types = ["libc"]
+methods = ["strdup", "_strdup", "wcsdup", "_wcsdup", "strndup", "strchr", "strrchr", "strstr", "wcschr",
+           "wcsrchr", "wcsstr", "strtok", "wcstok", "strpbrk", "toupper", "tolower", "fgets", "fgetws"]
+
+[[propagator]]
+types = ["std.string", "std.wstring", "std.basic_string"]
+methods = ["c_str", "data", "substr", "append", "assign", "insert", "replace", "<init>"]
