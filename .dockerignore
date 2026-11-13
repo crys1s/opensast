@@ -16,3 +16,6 @@ bench-out
 opensast-report.*
 opensast.json
 .opensast-ai.json
+
+# Semgrep-derived rules: internal use only, never in an image (THIRD_PARTY.md)
+rules-internal/

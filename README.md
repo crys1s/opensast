@@ -1125,3 +1125,12 @@ lowered (C# lambdas are). Minified JavaScript is skipped unless `--include-minif
 does not see checks, and treats a container as tainted as soon as any element is. It models
 a limited set of framework APIs. Treat findings as leads to review, and an empty
 report as "nothing found", not "secure".
+
+## Licence
+
+OpenSAST is licensed under the GNU Affero General Public License v3.0 or later (`LICENSE`).
+Earlier releases were MIT-licensed and stay so. Some model packs and detectors are derived from
+other projects under their own licences (GitHub CodeQL's models, MIT; find-sec-bugs, LGPL-3.0;
+TruffleHog, AGPL-3.0); `THIRD_PARTY.md` lists each source, its licence and where it is used.
+Rules adapted from Semgrep's rules are kept apart in `rules-internal/semgrep/` under the Semgrep
+Rules License, for internal use only, and are never packaged or distributed.

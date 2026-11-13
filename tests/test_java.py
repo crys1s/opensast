@@ -55,9 +55,12 @@ def servlet(body, extra=""):
 class Packs(unittest.TestCase):
     def test_builtin_java_packs_load(self):
         m = java_model.default()
-        own = [p for p in m.packs if not p.startswith("codeql-")]      # CodeQL packs: THIRD_PARTY.md
+        # OpenSAST's own packs; codeql-* and fsb-* are generated from CodeQL and find-sec-bugs (THIRD_PARTY.md)
+        own = [p for p in m.packs if not p.startswith(("codeql-", "fsb-"))]
         self.assertEqual(len(own), 10)                                  # 9 + el-deser-templates
-        self.assertEqual(len(java_model.load(codeql=False).packs), 10)
+        no_codeql = java_model.load(codeql=False).packs
+        self.assertFalse([p for p in no_codeql if p.startswith("codeql-")])
+        self.assertGreater(len(m.packs), len(no_codeql))
         self.assertIn(("java.sql.Statement", "executeQuery"), m.sinks)
         self.assertIn(("javax.servlet.ServletRequest", "getParameter"), m.sources)
         self.assertIn("RequestParam", m.param_sources)
@@ -69,7 +72,7 @@ class Packs(unittest.TestCase):
     def test_each_loader_skips_the_other_languages_packs(self):
         both = [packs.PACK_DIR, java_model.PACK_DIR]
         self.assertEqual(len(packs.load(both, builtin=False).packs), len(packs.load().packs))
-        self.assertEqual(len(java_model.load(both, builtin=False).packs), 10)
+        self.assertEqual(len(java_model.load(both, builtin=False).packs), len(java_model.load(codeql=False).packs))
 
     def test_a_bad_java_pack_is_rejected_with_its_location(self):
         d = tempfile.mkdtemp()

@@ -18,6 +18,7 @@ Custom detectors can be loaded from JSON with ``--detectors-config`` (see ``load
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Pattern, Tuple
@@ -170,6 +171,13 @@ DETECTORS: List[Detector] = [
       r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqps?|mssql|sqlserver|ftp|sftp|https?|ldaps?|smtps?)"
       r"://[^:@\s/\"'<>]{1,64}:(?P<secret>[^@\s\"'/$<>{}]{3,128})@[\w.\-]+", rule=GENERIC),
 ]
+
+# Self-identifying detectors ported from TruffleHog (AGPL-3.0; THIRD_PARTY.md), after OpenSAST's own.
+# scripts/import_trufflehog.py regenerates them and sets OPENSAST_OWN_DETECTORS_ONLY to read only these.
+OWN_DETECTORS = list(DETECTORS)
+if os.environ.get("OPENSAST_OWN_DETECTORS_ONLY") != "1":
+    from .trufflehog_detectors import TRUFFLEHOG_DETECTORS  # noqa: E402
+    DETECTORS.extend(TRUFFLEHOG_DETECTORS)
 
 # Values that look like credentials but are documentation, tests or templates. A hit lowers
 # confidence instead of dropping the finding, because real secrets are sometimes named this way.
