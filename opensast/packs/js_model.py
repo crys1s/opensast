@@ -84,10 +84,17 @@ def _named_types(model: JSModel, path: str, data: dict, section: str, table: Dic
         model.known_types.add(e["type"])
 
 
-def load(extra: Sequence[str] = (), builtin: bool = True) -> JSModel:
+def load(extra: Sequence[str] = (), builtin: bool = True, codeql: bool = True, codeql_sources: bool = False) -> JSModel:
     from .. import rules
+    from .java_model import CODEQL_DIR
     model = JSModel()
-    files = (pack_files([PACK_DIR]) if builtin else []) + pack_files(extra)
+    files = []
+    if builtin:
+        files = pack_files([PACK_DIR])
+        d = os.path.join(CODEQL_DIR, "javascript")             # CodeQL models (MIT; THIRD_PARTY.md)
+        if codeql and os.path.isdir(d):
+            files += [f for f in pack_files([d]) if codeql_sources or not f.endswith("-sources.toml")]
+    files += pack_files(extra)
     for path in files:
         data = _read(path)
         pack = data.get("pack")

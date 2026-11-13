@@ -22,7 +22,9 @@ needs_ts = unittest.skipUnless(HAVE_TS, "needs the csharp extra: pip install 'op
 class Packs(unittest.TestCase):
     def test_builtin_csharp_packs_load(self):
         m = java_model.load(language="csharp")
-        self.assertEqual(sorted(p.split(" ")[0] for p in m.packs), ["ado", "aspnet", "lang", "system"])
+        own = sorted(p.split(" ")[0] for p in m.packs if not p.startswith("codeql-"))   # CodeQL packs: THIRD_PARTY.md
+        self.assertEqual(own, ["ado", "aspnet", "lang", "system"])
+        self.assertEqual(sorted(p.split(" ")[0] for p in java_model.load(language="csharp", codeql=False).packs), own)
         self.assertIn(("System.Web.HttpRequest", "QueryString"), m.sources)
         self.assertIn(("System.Data.IDbCommand", "CommandText"), m.sinks)
         self.assertIn(("System.Console", "ReadLine"), m.local)

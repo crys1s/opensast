@@ -133,6 +133,10 @@ def _parser() -> argparse.ArgumentParser:
                          "packs of every language can be mixed; see docs/MODELS.md and `opensast packs`")
     an.add_argument("--no-builtin-models", action="store_true",
                     help="load only the packs given with --models (to test a pack on its own)")
+    an.add_argument("--no-codeql-models", action="store_true",
+                    help="leave out the packs generated from GitHub CodeQL's models (opensast/packs/codeql)")
+    an.add_argument("--codeql-sources", action="store_true",
+                    help="also load the CodeQL packs' sources (off by default: a source affects every sink)")
     ru = s.add_argument_group("rules and checks")
     ru.add_argument("--rule", action="append", default=[], metavar="ID", help="only run these rules (see `opensast rules`)")
     ru.add_argument("--disable", action="append", default=[], metavar="ID", help="disable a rule (repeatable)")
@@ -655,6 +659,8 @@ def main(argv=None) -> int:
             opts.engines = parse_engines(args.engine)
             opts.models = args.models
             opts.builtin_models = not args.no_builtin_models
+            opts.codeql_models = not getattr(args, "no_codeql_models", False)
+            opts.codeql_sources = getattr(args, "codeql_sources", False)
             opts.include_minified = getattr(args, "include_minified", False)
             opts.routes = not getattr(args, "no_routes", False)
             if args.compare:

@@ -16,7 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import score_owasp, score_labels, score_sard, score_juliet, score_php2022, score_manifest  # noqa: E402
+import score_owasp, score_labels, score_sard, score_juliet, score_php2022, score_manifest, score_precision  # noqa: E402
 
 CACHE = Path(os.environ.get("OPENSAST_BENCH_CACHE", HERE / ".cache"))
 SUITES = {}                                          # --suite NAME=PATH: a suite downloaded by hand
@@ -86,6 +86,23 @@ def fetch(t):
         subprocess.run(["git", "-C", str(dest), "checkout", "-q", "FETCH_HEAD"], check=True)
     return dest
 
+SCAN_TIMEOUT = None          # seconds per scan (--scan-timeout); None waits for ever
+
+
+class ScanTimeout(Exception):
+    pass
+
+
+def _kill_tree(proc):
+    """Stop a scan and everything it started (on Windows a venv's python.exe starts the real
+    interpreter as a child, which killing the parent alone would leave running)."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        proc.kill()
+    proc.wait()
+
+
 def scan(tool, target_dir, out, semgrep_config="p/default", extra=()):
     t0 = time.time()
     if os.path.exists(out):
@@ -94,9 +111,14 @@ def scan(tool, target_dir, out, semgrep_config="p/default", extra=()):
         cmd = [sys.executable, "-m", "opensast", "scan", str(target_dir), "-f", "json", "-o", str(out), "--fail-on", "NEVER", *extra]
     else:
         cmd = ["semgrep", "scan", "--config", semgrep_config, "--json", "-o", str(out), "--metrics=off", "-q", str(target_dir)]
-    proc = subprocess.run(cmd, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    try:
+        _out, err = proc.communicate(timeout=SCAN_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        raise ScanTimeout(f"{target_dir}: no result after {SCAN_TIMEOUT} s")
     if not os.path.exists(out):
-        sys.exit(f"{tool} produced no report for {target_dir} (exit {proc.returncode}):\n{proc.stderr[-2000:]}")
+        sys.exit(f"{tool} produced no report for {target_dir} (exit {proc.returncode}):\n{(err or '')[-2000:]}")
     return round(time.time() - t0, 1)
 
 def scan_split(tool, target_dir, out, pattern, semgrep_config="p/default", extra=()):
@@ -209,18 +231,35 @@ def score(t, src, report, scanned=None):
         return score_php2022.score(str(scanned or src / t["scan"]), str(report), cats)
     if t["scorer"] == "manifest":                     # NIST's per-case layout (manifest.sarif)
         return score_manifest.score(str(scanned or src / t["scan"]), str(report), cats)
+    if t["scorer"] == "precision":                    # healthy code: findings per 10k lines, no labels
+        return score_precision.score(str(scanned or src / t["scan"]), str(report), t["lang"])
     return score_labels.score(str(HERE / t["labels"]), str(report), str(src / t["scan"]).rstrip("/.") + "/")
 
 def gate(cur, base, tol):
-    """Regression = any category whose recall drops, or whose precision drops, by more than tol."""
+    """Regression = any category whose recall drops, or whose precision drops, by more than tol;
+    on healthy code (scorer "precision"), any rule reported more often than in the baseline,
+    including a rule the baseline did not have."""
     bad = []
+    for name, c in cur["targets"].items():
+        b = base["targets"].get(name)
+        if b is None or "_overall" not in c["scores"] or "loc" not in c["scores"]["_overall"]:
+            continue
+        for rule, cm in c["scores"].items():
+            if rule.startswith("_") or not isinstance(cm, dict):
+                continue
+            was = (b["scores"].get(rule) or {}).get("findings", 0)
+            if cm["findings"] > was:
+                bad.append(f"{name}/{rule} findings {was} -> {cm['findings']} (healthy code)")
     for name, b in base["targets"].items():
         c = cur["targets"].get(name)
         if c is None:
             continue
+        if c.get("timeout") and not b.get("timeout"):
+            bad.append(f"{name} timed out (the baseline finished)")
+            continue
         for cat, bm in b["scores"].items():
             cm = c["scores"].get(cat)
-            if not isinstance(bm, dict) or cm is None:
+            if not isinstance(bm, dict) or cm is None or "findings" in bm:
                 continue
             for k in ("recall", "precision"):
                 if k == "precision" and not cm.get("TP", 0) + cm.get("FP", 0):
@@ -245,7 +284,13 @@ def main():
     ap.add_argument("--suite", action="append", default=[], metavar="NAME=PATH",
                     help="use a suite you downloaded yourself (.zip or unpacked folder) for target NAME")
     ap.add_argument("--list", action="store_true", help="list the targets and exit")
+    ap.add_argument("--set", dest="target_set", metavar="NAME",
+                    help="run the targets of a set, e.g. healthy (every pinned healthy-code project)")
+    ap.add_argument("--scan-timeout", type=int, metavar="SECONDS",
+                    help="stop a scan that runs longer and record the target as timed out")
     a = ap.parse_args()
+    global SCAN_TIMEOUT
+    SCAN_TIMEOUT = a.scan_timeout
     for item in a.suite:
         name, _, path = item.partition("=")
         SUITES[name] = path
@@ -257,6 +302,8 @@ def main():
         return 0
     if a.only:
         corpus = [t for t in corpus if t["name"] in a.only.split(",")]
+    elif a.target_set:
+        corpus = [t for t in corpus if t.get("set") == a.target_set]
     else:
         corpus = [t for t in corpus if not t.get("optional")]   # large suites run only when named
     outdir = Path(a.out); outdir.mkdir(parents=True, exist_ok=True)
@@ -268,16 +315,26 @@ def main():
         if t.get("models") and not a.no_project_packs:
             extra += ["--models", str(HERE / t["models"])]   # the target's own helpers, see bench/packs/
         scanned = prepare(t, src)
-        if t.get("batch"):
-            secs = scan_batches(a.tool, scanned, report, t["batch"], a.semgrep_config, extra, t["name"])
-        elif t.get("split"):
-            secs = scan_split(a.tool, scanned, report, t["split"], a.semgrep_config, extra)
-        else:
-            secs = scan(a.tool, scanned, report, a.semgrep_config, extra)
+        try:
+            if t.get("batch"):
+                secs = scan_batches(a.tool, scanned, report, t["batch"], a.semgrep_config, extra, t["name"])
+            elif t.get("split"):
+                secs = scan_split(a.tool, scanned, report, t["split"], a.semgrep_config, extra)
+            else:
+                secs = scan(a.tool, scanned, report, a.semgrep_config, extra)
+        except ScanTimeout as exc:                   # recorded, and the run goes on to the next target
+            res["targets"][t["name"]] = {"commit": t["commit"], "seconds": SCAN_TIMEOUT, "timeout": True,
+                                         "scores": {"_overall": {"timeout": True, "recall": None, "precision": None}}}
+            print(f"{t['name']:28} TIMED OUT ({exc})", flush=True)
+            continue
         s = score(t, src, report, scanned)
         res["targets"][t["name"]] = {"commit": t["commit"], "seconds": secs, "scores": s}
         o = s["_overall"]
-        print(f"{t['name']:16} recall={o['recall']} precision={o['precision']} ({secs}s)")
+        if "loc" in o:
+            print(f"{t['name']:28} findings={o['findings']} per10k={o['per10k']} loc={o['loc']} "
+                  f"(tests: {o['test_findings']}) ({secs}s)", flush=True)
+        else:
+            print(f"{t['name']:16} recall={o['recall']} precision={o['precision']} ({secs}s)", flush=True)
     json.dump(res, open(outdir / f"latest.{a.tool}.json", "w"), indent=1)
     if a.write_baseline:
         stable = {"tool": res["tool"], "targets": {}}

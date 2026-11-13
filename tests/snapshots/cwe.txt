@@ -156,6 +156,7 @@ java/src/AccountController.java:42 SAST-FMT-001 CWE-134 MEDIUM/HIGH
 java/src/AccountController.java:43 SAST-REDIR-001 CWE-601 MEDIUM/HIGH
 java/src/AccountController.java:44 SAST-SSRF-001 CWE-918 HIGH/HIGH
 java/src/AccountController.java:45 SAST-NET-001 CWE-319 MEDIUM/LOW
+java/src/AccountController.java:45 SAST-SSRF-001 CWE-918 HIGH/HIGH
 java/src/AccountController.java:45 SAST-SSRF-002 CWE-941 MEDIUM/HIGH
 java/src/AccountController.java:46 SAST-DESIGN-003 CWE-472 LOW/MEDIUM
 java/src/AccountController.java:46 SAST-TRUST-001 CWE-501 LOW/HIGH

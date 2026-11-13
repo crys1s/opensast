@@ -180,7 +180,10 @@ def write(out_dir, lang, commit, sinks, sources, props, have):
     for (fam, typ, kind), meths in sorted(grouped.items()):
         local = "local = true\n" if kind in LOCAL_SOURCES else ""
         label = f"{SOURCE_LABEL[kind]} ({typ.split('.')[-1]}.{{method}}())"
-        packs[fam].append(f"[[source]]\ntypes = [{q(typ)}]\nmethods = {q(sorted(meths))}\nlabel = {q(label)}\n{local}")
+        # sources in packs of their own: a source affects every sink downstream, so they land
+        # (and are gated) apart from the sinks
+        packs[(fam, "sources")].append(f"[[source]]\ntypes = [{q(typ)}]\nmethods = {q(sorted(meths))}\n"
+                                       f"label = {q(label)}\n{local}")
         counts["source"] += len(meths)
     for (fam, typ), meths in sorted(props.items()):
         ms = sorted(m for m in meths if (typ, m) not in have["prop"])
@@ -189,8 +192,10 @@ def write(out_dir, lang, commit, sinks, sources, props, have):
             counts["propagator"] += len(ms)
     url = f"https://github.com/github/codeql/tree/{commit}/{lang}/ql/lib/ext"
     written = []
-    for fam, chunks in sorted(packs.items()):
-        name = "codeql-" + re.sub(r"[^a-z0-9]+", "-", fam.lower()).strip("-")
+    for key, chunks in sorted(packs.items(), key=lambda kv: (kv[0] if isinstance(kv[0], str) else kv[0][0],
+                                                            isinstance(kv[0], tuple))):
+        fam, suffix = (key, "") if isinstance(key, str) else (key[0], "-" + key[1])
+        name = "codeql-" + re.sub(r"[^a-z0-9]+", "-", fam.lower()).strip("-") + suffix
         path = os.path.join(out_dir, lang, name + ".toml")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="\n") as fh:
@@ -204,18 +209,83 @@ def write(out_dir, lang, commit, sinks, sources, props, have):
     return written, counts
 
 
+JS_SINK = re.compile(r"^(?:Member\[([^\]]+)\]\.)?Argument\[(\d+)(?:\.\.(\d+))?\]$")
+JS_SOURCE = re.compile(r"^(?:Member\[([^\]]+)\]\.)?ReturnValue$")
+
+
+def convert_js(root, include_generated=False):
+    """CodeQL's JavaScript models are access paths on a package. The JS packs express a package's
+    function (``Member[exec].Argument[0]`` on ``child_process``), the package called itself
+    (``Argument[0]``) and a function's result (``Member[f].ReturnValue``); deeper paths
+    (``ReturnValue.Member[...]``, callbacks' ``Parameter[n]``, instance members) are skipped."""
+    files = sorted(glob.glob(os.path.join(root, "javascript", "ql", "lib", "ext", "**", "*.model.*"), recursive=True))
+    rows = [(ext, r) for p in files for ext, r in read_models(p)]
+    aliases = {r[0] for ext, r in rows if ext == "typeModel" and len(r) >= 1}   # types, not packages
+    sinks = collections.defaultdict(set)
+    sources = {}
+    skipped = collections.Counter()
+    for ext, r in rows:
+        if ext not in ("sinkModel", "sourceModel"):
+            skipped[ext] += 1
+            continue
+        if len(r) < 3:
+            continue
+        pkg, path, kind = r[0], r[1], r[2]
+        if pkg in aliases:
+            skipped[f"{ext}: a type defined by typeModel"] += 1
+            continue
+        fam = pkg.split("/")[0] if not pkg.startswith("@") else "/".join(pkg.split("/")[:2])
+        if ext == "sinkModel":
+            m, cat = JS_SINK.match(path), KIND.get(kind)
+            if cat is None:
+                skipped[f"sink kind {kind}"] += 1
+            elif not m:
+                skipped["sink path deeper than member.argument"] += 1
+            else:
+                lo = int(m.group(2))
+                for meth in (m.group(1).split(",") if m.group(1) else ["()"]):
+                    for a in range(lo, int(m.group(3) or lo) + 1):
+                        sinks[(fam, pkg, cat)].add((meth.strip(), a))
+        else:
+            m = JS_SOURCE.match(path)
+            if kind != "remote" and kind not in LOCAL_SOURCES:
+                skipped[f"source kind {kind}"] += 1
+            elif not m:
+                skipped["source path deeper than member.returnvalue"] += 1
+            else:
+                for meth in (m.group(1).split(",") if m.group(1) else ["()"]):
+                    sources[(pkg, meth.strip())] = (fam, kind)
+    return sinks, sources, {}, skipped, len(files)
+
+
+def existing_js():
+    from opensast.packs import js_model
+    m = js_model.load()
+    return {"sink": {(t, mm, s.category) for (t, mm), ss in m.sinks.items() for s in ss},
+            "source": set(m.sources), "prop": set(m.propagators)}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("codeql")
     ap.add_argument("out")
-    ap.add_argument("--language", action="append", choices=["java", "csharp"])
+    ap.add_argument("--language", action="append", choices=["java", "csharp", "javascript"])
     ap.add_argument("--include-generated", action="store_true")
     ap.add_argument("--propagators", action="store_true")
     a = ap.parse_args(argv)
     commit = subprocess.run(["git", "-C", a.codeql, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() \
         or "unknown"
-    from opensast.packs import java_model
-    for lang in a.language or ["java", "csharp"]:
+    from opensast.packs import java_model, js_model
+    for lang in a.language or ["java", "csharp", "javascript"]:
+        if lang == "javascript":
+            sinks, sources, props, skipped, nfiles = convert_js(a.codeql, a.include_generated)
+            written, counts = write(a.out, lang, commit, sinks, sources, props, existing_js())
+            model = js_model.load([os.path.join(a.out, lang)], builtin=True)              # must validate
+            print(f"{lang}: {nfiles} CodeQL files -> {len(written)} packs; new entries: "
+                  f"{dict(counts)}; loaded with the built-in packs: {len(model.packs)} packs")
+            for k, n in skipped.most_common():
+                print(f"  skipped {n:6}  {k}")
+            continue
         sinks, sources, props, skipped, nfiles = convert(a.codeql, lang, a.include_generated, a.propagators)
         written, counts = write(a.out, lang, commit, sinks, sources, props, existing(lang))
         model = java_model.load([os.path.join(a.out, lang)], builtin=True, language=lang)   # must validate

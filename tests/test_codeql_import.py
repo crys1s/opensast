@@ -82,7 +82,44 @@ class CodeqlImport(unittest.TestCase):
         self.assertIn(("Acme.Data.Cmd", "Text"), cs.sinks)                      # set_Text -> property Text
         self.assertIn(("Acme.Data.Cmd", "<init>"), cs.sinks)                    # Cmd<T> constructor
         with open(os.path.join(out, "java", "codeql-com-acme.toml"), encoding="utf-8") as fh:
-            self.assertIn("abc123 (MIT licence", fh.read())
+            text = fh.read()
+        self.assertIn("abc123 (MIT licence", text)
+        self.assertNotIn("[[source]]", text)                                     # sources have packs of their own
+        with open(os.path.join(out, "java", "codeql-com-acme-sources.toml"), encoding="utf-8") as fh:
+            self.assertIn("[[source]]", fh.read())
+
+    def test_javascript_access_paths(self):
+        d = os.path.join(self.tmp, "codeql", "javascript", "ql", "lib", "ext")
+        os.makedirs(d)
+        with open(os.path.join(d, "acme.model.json"), "w", encoding="utf-8") as fh:
+            fh.write("""{"extensions": [
+  {"addsTo": {"pack": "codeql/javascript-all", "extensible": "typeModel"},
+   "data": [
+     ["acme.Client", "acme-client", "Instance"]
+   ]},
+  {"addsTo": {"pack": "codeql/javascript-all", "extensible": "sinkModel"},
+   "data": [
+     ["acme-shell", "Member[run,exec].Argument[0]", "command-injection"],
+     ["acme-shell", "Argument[1]", "command-injection"],
+     ["acme-shell", "Member[x].ReturnValue.Member[y].Argument[0]", "command-injection"],
+     ["acme.Client", "Member[query].Argument[0]", "sql-injection"]
+   ]},
+  {"addsTo": {"pack": "codeql/javascript-all", "extensible": "sourceModel"},
+   "data": [
+     ["acme-http", "Member[readBody].ReturnValue", "remote"]
+   ]}
+]}""")
+        sinks, sources, _p, skipped, _n = imp.convert_js(os.path.join(self.tmp, "codeql"))
+        self.assertEqual(sinks[("acme-shell", "acme-shell", "cmd")], {("run", 0), ("exec", 0), ("()", 1)})
+        self.assertEqual(sources[("acme-http", "readBody")], ("acme-http", "remote"))
+        self.assertEqual(skipped["sinkModel: a type defined by typeModel"], 1)
+        self.assertEqual(skipped["sink path deeper than member.argument"], 1)
+        out = os.path.join(self.tmp, "out")
+        imp.write(out, "javascript", "abc123", sinks, sources, {}, imp.existing_js())
+        from opensast.packs import js_model
+        m = js_model.load([os.path.join(out, "javascript")], builtin=False)
+        self.assertIn(("acme-shell", "exec"), m.sinks)
+        self.assertIn(("acme-shell", "()"), m.sinks)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,92 @@
+# OpenSAST model pack (Java): the core expression-language, deserialisation and template sinks.
+# The regex engine used to report these categories in Java; once any pack (the CodeQL ones
+# included) has a sink in a category, the Java engine takes the category over, so the common
+# entry points must be modelled here.
+
+[pack]
+name = "el-deser-templates"
+language = "java"
+description = "SpEL, Jakarta/JSP EL, OGNL, MVEL; Java serialisation, XMLDecoder, XStream, SnakeYAML; Velocity, FreeMarker template strings."
+
+# -- expression languages ------------------------------------------------------------------------
+
+[[sink]]
+types = ["org.springframework.expression.ExpressionParser", "org.springframework.expression.spel.standard.SpelExpressionParser",
+         "org.springframework.expression.common.TemplateAwareExpressionParser"]
+methods = ["parseExpression", "parseRaw"]
+category = "el"
+label = "SpEL {method}()"
+
+[[sink]]
+types = ["javax.el.ExpressionFactory", "jakarta.el.ExpressionFactory"]
+methods = ["createValueExpression", "createMethodExpression"]
+args = [1]
+category = "el"
+label = "ExpressionFactory.{method}()"
+
+[[sink]]
+types = ["javax.el.ELProcessor", "jakarta.el.ELProcessor"]
+methods = ["eval", "getValue", "setValue"]
+category = "el"
+label = "ELProcessor.{method}()"
+
+[[sink]]
+types = ["ognl.Ognl"]
+methods = ["getValue", "setValue", "parseExpression"]
+category = "el"
+label = "Ognl.{method}()"
+
+[[sink]]
+types = ["org.mvel2.MVEL"]
+methods = ["eval", "compileExpression", "executeExpression"]
+category = "el"
+label = "MVEL.{method}()"
+
+# -- deserialisation -------------------------------------------------------------------------------
+
+[[sink]]
+types = ["java.io.ObjectInputStream"]
+methods = ["<init>"]
+category = "deser"
+label = "new ObjectInputStream() over untrusted bytes"
+
+[[sink]]
+types = ["java.beans.XMLDecoder"]
+methods = ["<init>"]
+category = "deser"
+label = "new XMLDecoder()"
+
+[[sink]]
+types = ["com.thoughtworks.xstream.XStream"]
+methods = ["fromXML"]
+category = "deser"
+label = "XStream.fromXML()"
+
+[[sink]]
+types = ["org.yaml.snakeyaml.Yaml"]
+methods = ["load", "loadAll", "loadAs"]
+category = "deser"
+label = "SnakeYAML Yaml.{method}()"
+
+[[sink]]
+types = ["org.apache.commons.lang3.SerializationUtils", "org.apache.commons.lang.SerializationUtils",
+         "org.springframework.util.SerializationUtils"]
+methods = ["deserialize"]
+category = "deser"
+label = "SerializationUtils.deserialize()"
+
+# -- templates built from a string -----------------------------------------------------------------
+
+[[sink]]
+types = ["org.apache.velocity.app.Velocity", "org.apache.velocity.app.VelocityEngine"]
+methods = ["evaluate"]
+args = [2, 3]
+category = "ssti"
+label = "Velocity.evaluate()"
+
+[[sink]]
+types = ["freemarker.template.Template"]
+methods = ["<init>"]
+args = [1, 2]
+category = "ssti"
+label = "new freemarker Template() from a string"

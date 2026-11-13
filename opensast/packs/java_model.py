@@ -266,12 +266,27 @@ def add_pack(model: JavaModel, path: str, data: dict, categories: Iterable[str])
     model.packs.append(f"{name} ({os.path.basename(path)})")
 
 
-def load(extra: Sequence[str] = (), builtin: bool = True, language: str = "java") -> JavaModel:
+CODEQL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "codeql")
+
+
+def builtin_files(language: str, codeql: bool = True, codeql_sources: bool = False) -> List[str]:
+    """The built-in packs of a language, plus the packs generated from GitHub CodeQL's models
+    (``packs/codeql/<language>``; MIT, THIRD_PARTY.md) unless ``codeql`` is off. CodeQL sources
+    (``*-sources.toml``) are left out unless ``codeql_sources``: a source affects every sink."""
+    files = pack_files([PACK_DIRS[language]]) if language in PACK_DIRS else []
+    d = os.path.join(CODEQL_DIR, language)
+    if codeql and os.path.isdir(d):
+        files += [f for f in pack_files([d]) if codeql_sources or not f.endswith("-sources.toml")]
+    return files
+
+
+def load(extra: Sequence[str] = (), builtin: bool = True, language: str = "java", codeql: bool = True,
+         codeql_sources: bool = False) -> JavaModel:
     """The built-in packs of ``language`` ("java" or "csharp") plus that language's packs
     among ``extra`` (packs of other languages are skipped)."""
     from .. import rules
     model = JavaModel()
-    files = (pack_files([PACK_DIRS[language]]) if builtin else []) + pack_files(extra)
+    files = (builtin_files(language, codeql, codeql_sources) if builtin else []) + pack_files(extra)
     for path in files:
         data = _read(path)
         pack = data.get("pack")

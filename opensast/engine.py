@@ -76,6 +76,8 @@ class ScanOptions:
     models: List[str] = field(default_factory=list)         # extra model pack files or folders (--models)
     builtin_models: bool = True                              # load opensast/packs/python (--no-builtin-models)
     include_minified: bool = False                           # analyse minified/bundled JavaScript (--include-minified)
+    codeql_models: bool = True                               # packs from CodeQL's models (--no-codeql-models)
+    codeql_sources: bool = False                             # also their sources (--codeql-sources)
     routes: bool = True                                      # route inventory and access-control checks (--no-routes)
     checklist: Optional[Set[str]] = None                     # keep only findings for these checklist ids or families
 
@@ -156,7 +158,7 @@ class _TreeSitterProjects:
         self.opts = opts
         self.projects: Dict[str, object] = {}
         self.models: Dict[str, object] = {}
-        if opts.models or not opts.builtin_models:
+        if opts.models or not opts.builtin_models or not opts.codeql_models or opts.codeql_sources:
             for lang in TREE_SITTER_LANGS:
                 self.models[lang] = self._load_model(lang)
 
@@ -166,9 +168,11 @@ class _TreeSitterProjects:
             return php_model.load(self.opts.models, builtin=self.opts.builtin_models)
         if lang == "javascript":
             from .packs import js_model
-            return js_model.load(self.opts.models, builtin=self.opts.builtin_models)
+            return js_model.load(self.opts.models, builtin=self.opts.builtin_models, codeql=self.opts.codeql_models,
+                                 codeql_sources=self.opts.codeql_sources)
         from .packs import java_model
-        return java_model.load(self.opts.models, builtin=self.opts.builtin_models, language=lang)
+        return java_model.load(self.opts.models, builtin=self.opts.builtin_models, language=lang,
+                               codeql=self.opts.codeql_models, codeql_sources=self.opts.codeql_sources)
 
     def get(self, ext: str):
         lang = EXT_LANG.get(ext)
