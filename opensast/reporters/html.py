@@ -7,8 +7,8 @@ from __future__ import annotations
 import html
 
 from .. import __version__, rules
-from .common import (LEADS_NOTE, LEADS_TITLE, SEVERITY_ORDER, TRIAGE_LABEL, VERDICT_LABEL, by_file, found_via_note,
-                     generated_at, owasp_label, triage_head)
+from .common import (COVERAGE_NOTE, COVERAGE_TITLE, LEADS_NOTE, LEADS_TITLE, SEVERITY_ORDER, TRIAGE_LABEL,
+                     VERDICT_LABEL, by_file, found_via_note, generated_at, owasp_label, split_tier, triage_head)
 
 CSS = """
 :root{--bg:#fbfbfa;--fg:#1d1d1f;--muted:#6b6b70;--line:#e3e3e0;--card:#fff;--code:#f4f4f2;
@@ -195,8 +195,14 @@ def render(result, **_) -> str:
                     f'<select id="sev"><option value="">All severities</option>{opts}</select>'
                     '<button id="expand" type="button" style="font:inherit;padding:6px 12px;border-radius:8px;'
                     'border:1px solid var(--line);background:var(--card);color:var(--fg)">Expand all</button></div>')
-        for path, fs in by_file(result.findings).items():
+        main, coverage = split_tier(result.findings)
+        for path, fs in by_file(main).items():
             body.append(f'<section class="file"><h3>{e(path)}</h3>' + "".join(_finding(f) for f in fs) + "</section>")
+        if coverage:
+            body.append(f'<h2>{e(COVERAGE_TITLE)} ({len(coverage)})</h2><div class="note">{e(COVERAGE_NOTE)}</div>')
+            for path, fs in by_file(coverage).items():
+                body.append(f'<section class="file"><h3>{e(path)}</h3>' + "".join(_finding(f) for f in fs)
+                            + "</section>")
     else:
         body.append("<p>No findings.</p>")
     if getattr(result, "triage_leads", None):

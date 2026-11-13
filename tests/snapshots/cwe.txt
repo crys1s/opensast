@@ -184,6 +184,7 @@ java/src/AccountController.java:88 SAST-CRYPTO-009 CWE-325 MEDIUM/MEDIUM
 java/src/AccountController.java:89 SAST-CRYPTO-010 CWE-335 MEDIUM/HIGH
 java/src/AccountController.java:90 SAST-CRYPTO-012 CWE-1204 MEDIUM/HIGH
 java/src/AccountController.java:91 SAST-CRYPTO-013 CWE-916 HIGH/HIGH
+java/src/AccountController.java:91 SAST-SECRET-001 CWE-798 HIGH/HIGH
 java/src/AccountController.java:92 SAST-CRYPTO-014 CWE-208 LOW/MEDIUM
 java/src/AccountController.java:93 SAST-CRYPTO-003 CWE-338 LOW/LOW
 java/src/AccountController.java:94 SAST-AUTH-001 CWE-287 HIGH/MEDIUM

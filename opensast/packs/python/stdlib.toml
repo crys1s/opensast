@@ -208,6 +208,20 @@ category = "log"
 args = [0, 1, 2, 3]
 condition = "logger"
 
+[[sink]]
+# XML parsed from text the code builds (CWE-91); a whole document from the client is not reported
+names = [
+    "xml.etree.ElementTree.fromstring", "xml.etree.ElementTree.XML", "xml.etree.cElementTree.fromstring",
+    "xml.dom.minidom.parseString", "xml.sax.parseString", "lxml.etree.fromstring", "lxml.etree.XML",
+    "defusedxml.ElementTree.fromstring", "defusedxml.minidom.parseString",
+]
+category = "xmli"
+condition = "markup"
+
+[[sanitizer]]
+names = ["xml.sax.saxutils.escape", "xml.sax.saxutils.quoteattr"]
+safe_for = ["xmli", "xss"]
+
 [[sanitizer]]
 # convert the value to a non-string type: safe for every sink
 names = [
@@ -228,7 +242,7 @@ safe_for = ["cmd"]
 
 [[sanitizer]]
 names = ["html.escape", "cgi.escape"]
-safe_for = ["xss"]
+safe_for = ["xss", "xmli"]
 
 [[sanitizer]]
 name = "os.path.basename"

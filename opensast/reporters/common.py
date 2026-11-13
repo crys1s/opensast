@@ -49,6 +49,20 @@ def by_file(findings) -> Dict[str, list]:
     return out
 
 
+COVERAGE_TITLE = "Coverage tier"
+COVERAGE_NOTE = ("Found only by the broader --profile coverage pass (local and CodeQL sources, coverage packs "
+                 "and rules). Low confidence: listed here until AI triage confirms them.")
+
+
+def split_tier(findings):
+    """(findings, coverage-tier findings that triage has not confirmed)."""
+    main, extra = [], []
+    for f in findings:
+        confirmed = (getattr(f, "triage", None) or {}).get("verdict") == "true_positive"
+        (extra if f.extra.get("tier") == "coverage" and not confirmed else main).append(f)
+    return main, extra
+
+
 def generated_at() -> str:
     return datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z").strip()
 

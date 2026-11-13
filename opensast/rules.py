@@ -60,6 +60,16 @@ _RULES = [
          "A SQL query is built with string formatting or concatenation.", 89, S.MEDIUM,
          "injection", "Even if the values look trusted today, use bound parameters so the query "
          "stays safe when the data source changes.", owasp=_A03),
+    Rule("SAST-XMLI-001", "xml-injection",
+         "Untrusted data is concatenated into XML markup that is then parsed or written raw.", 91, S.HIGH,
+         "injection", "Build XML with a DOM or streaming writer (createElement/setTextContent, XMLStreamWriter."
+         "writeCharacters, ElementTree.SubElement), which escapes values; or escape <, >, &, \" and ' "
+         "(StringEscapeUtils.escapeXml11, xml.sax.saxutils.escape, htmlspecialchars) before inserting them.",
+         owasp=_A03),
+    Rule("SAST-SQLI-003", "hql-injection",
+         "Untrusted data reaches a Hibernate (HQL) or JPA (JPQL) query string.", 564, S.CRITICAL,
+         "injection", "Use named or positional parameters (createQuery(\"... where id = :id\").setParameter(\"id\", v)) "
+         "or the Criteria API; never concatenate request data into HQL/JPQL.", owasp=_A03, cwes=(89,)),
     Rule("SAST-CMDI-001", "command-injection",
          "Untrusted data reaches an OS command.", 78, S.CRITICAL, "injection",
          "Pass an argument list to subprocess without shell=True, validate input against an "
@@ -124,7 +134,7 @@ _RULES = [
     Rule("SAST-CRYPTO-003", "insecure-random",
          "A non-cryptographic random generator is used for a security value.", 338, S.MEDIUM,
          "crypto", "Use the secrets module (Python), crypto.randomBytes (Node) or SecureRandom (Java).",
-         owasp=_A02, cwes=(330,)),
+         owasp=_A02, cwes=(330, 331)),
     Rule("SAST-CRYPTO-004", "tls-verification-disabled",
          "TLS certificate verification is disabled.", 295, S.HIGH, "crypto",
          "Keep certificate verification on; supply a CA bundle if you use a private CA.", owasp=_A07),
@@ -140,6 +150,10 @@ _RULES = [
          "A recognisable API key or cloud credential is present in source.", 798, S.CRITICAL,
          "secrets", "Revoke and rotate the key immediately, then move it to a secret manager.",
          owasp=_A07),
+    Rule("SAST-SECRET-004", "default-credential",
+         "A password is set to a well-known default (admin, root, postgres, changeme).", 1392, S.HIGH,
+         "secrets", "Generate a unique password per deployment and read it from the environment or a secret "
+         "store; refuse to start while a default is in place.", owasp=_A07),
     Rule("SAST-SECRET-003", "private-key",
          "A private key is embedded in the repository.", 321, S.CRITICAL, "secrets",
          "Remove the key, rotate it, and store keys outside the repository.", owasp=_A02),
@@ -173,6 +187,11 @@ _RULES = [
          "Check a per-session token on every state-changing request (hash_equals($_SESSION['token'], $_POST['token'])) "
          "or use the framework's CSRF middleware; a Referer check is not enough, and GET must not change state.",
          owasp=_A01),
+    Rule("SAST-CSRF-002", "route-without-csrf-protection",
+         "A state-changing route in an app with cookie sessions has no CSRF defence.", 352, S.MEDIUM, "auth",
+         "Enable the framework's CSRF protection (csrf-csrf/lusca for Express, Flask-WTF CSRFProtect, "
+         "Django's CsrfViewMiddleware, Spring Security's default csrf(), [AutoValidateAntiforgeryToken], "
+         "gorilla/csrf), or set the session cookie SameSite=Strict.", owasp=_A01, tier="coverage"),
     Rule("SAST-SESS-001", "predictable-session-token",
          "A session or token cookie is set to a value built only from a counter, the time or other guessable inputs.",
          330, S.HIGH, "auth",
@@ -197,7 +216,7 @@ _RULES = [
     # --- A06 Vulnerable and Outdated Components -------------------------------------------
     Rule("SAST-DEP-001", "vulnerable-dependency",
          "A dependency version has a known, published vulnerability.", 1035, S.HIGH, "dependencies",
-         "Upgrade to the fixed version shown in the advisory, then re-run the tests.", owasp=_A06),
+         "Upgrade to the fixed version shown in the advisory, then re-run the tests.", owasp=_A06, cwes=(1395,)),
     Rule("SAST-DEP-002", "unpinned-dependency",
          "A dependency is not pinned to an exact version.", 1357, S.LOW, "dependencies",
          "Pin exact versions in a lock file so builds are reproducible and can be audited.", owasp=_A06),
@@ -257,7 +276,7 @@ _RULES = [
          languages=("javascript",), owasp=_A08),
     Rule("SAST-CRLF-001", "http-response-splitting",
          "Untrusted data is written into an HTTP response header.", 113, S.MEDIUM, "injection",
-         "Reject or strip CR/LF from header values, or let the framework encode them.", owasp=_A03),
+         "Reject or strip CR/LF from header values, or let the framework encode them.", owasp=_A03, cwes=(93,)),
     Rule("SAST-REFL-001", "unsafe-reflection",
          "Untrusted data selects the class, type or method to load or invoke.", 470, S.HIGH, "injection",
          "Map user input to an allow-list of known classes instead of loading names directly.", owasp=_A03),
@@ -367,6 +386,33 @@ _RULES = [
     Rule("SAST-CONF-008", "insecure-platform-configuration",
          "An insecure platform setting is enabled (backups, cleartext traffic, debuggable).", 16, S.MEDIUM,
          "config", "Turn the setting off for release builds.", owasp=_A05),
+    Rule("SAST-CONF-009", "web-root-exposes-project",
+         "The project folder itself is served as static files, so source, .env and .git can be downloaded.", 538,
+         S.HIGH, "config", "Serve a dedicated public/ or static/ folder that holds only the files meant for clients.",
+         owasp=_A05, cwes=(552,)),
+    Rule("SAST-DOS-003", "request-size-unlimited",
+         "The request body or upload size limit is removed or set very high.", 770, S.MEDIUM, "config",
+         "Keep a body limit sized to the endpoint (100 kB for JSON, a few MB for uploads); raise it per route only.",
+         owasp=_A05, cwes=(400,)),
+    Rule("SAST-HDR-001", "clickjacking-protection-disabled",
+         "X-Frame-Options / frame-ancestors protection is switched off, so the site can be framed.", 1021, S.MEDIUM,
+         "config", "Keep X-Frame-Options DENY (or SAMEORIGIN) or a CSP frame-ancestors directive.", owasp=_A05,
+         cwes=(693,)),
+    Rule("SAST-HDR-002", "security-headers-disabled",
+         "A browser protection header (CSP, HSTS, nosniff) is switched off.", 693, S.LOW, "config",
+         "Leave the framework's security headers on (helmet defaults, Spring Security headers(), Django SECURE_*).",
+         owasp=_A05),
+    Rule("SAST-HDR-003", "http-trace-enabled",
+         "The HTTP TRACE method is enabled.", 650, S.LOW, "config",
+         "Disable TRACE (Tomcat allowTrace=\"false\", Apache TraceEnable Off).", owasp=_A05, cwes=(693,)),
+    Rule("SAST-RESET-001", "reset-link-from-host-header",
+         "A password-reset or verification link is built from the request's Host header.", 640, S.HIGH, "auth",
+         "Build links from a configured base URL, never from Host or X-Forwarded-Host, which the client sets.",
+         owasp=_A07, cwes=(644,)),
+    Rule("SAST-AUTHZ-004", "authorization-on-raw-path",
+         "Access is decided by matching the raw request path, which encoding and path tricks can bypass.", 863,
+         S.MEDIUM, "auth", "Let the router or the security framework match routes; if you must, compare the "
+         "normalised, decoded servlet path, not getRequestURI() or req.url.", owasp=_A01, cwes=(41,)),
     Rule("SAST-MOBILE-001", "exported-component",
          "An Android component is exported without a permission.", 926, S.MEDIUM, "config",
          "Set android:exported=\"false\" or protect it with android:permission.", owasp=_A05),
@@ -407,10 +453,11 @@ _RULES = [
          "Keep hostname verification on.", owasp=_A07),
     Rule("SAST-NET-001", "cleartext-transmission",
          "Data is sent over an unencrypted protocol (http://, ftp://, telnet, plain sockets).", 319, S.MEDIUM,
-         "crypto", "Use HTTPS/TLS for every connection that carries data.", owasp=_A02),
+         "crypto", "Use HTTPS/TLS for every connection that carries data.", owasp=_A02, cwes=(311,)),
     Rule("SAST-STORE-001", "cleartext-storage",
          "A secret is stored in cleartext (local storage, preferences, cookies, files).", 312, S.MEDIUM,
-         "crypto", "Do not persist secrets client-side; if you must, use the platform keystore.", owasp=_A04),
+         "crypto", "Do not persist secrets client-side; if you must, use the platform keystore.", owasp=_A04,
+         cwes=(311, 922)),
     Rule("SAST-STORE-002", "plaintext-password-storage",
          "Passwords are stored without hashing.", 256, S.HIGH, "crypto",
          "Store only a slow, salted hash (argon2id/bcrypt) of each password.", owasp=_A04),
@@ -561,6 +608,8 @@ TAINT_RULE_FOR = {
     "fmtc": "SAST-MEM-002",
     "session_id": "SAST-AUTH-003",
     "xxe": "SAST-XXE-001",           # a parser told to expand entities, given untrusted XML (JavaScript engine)
+    "predictable": "SAST-SESS-001",  # the clock as a session cookie or token (Java/C# engines; PHP has its own)
+    "xmli": "SAST-XMLI-001",         # untrusted data inside XML markup the code builds (only when built with markup)
 }
 
 # Sinks where a number is still dangerous: int(x) does not make an allocation size safe.

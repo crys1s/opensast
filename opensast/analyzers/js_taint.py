@@ -685,6 +685,8 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
                         continue
                     if s.category == "xxe" and not self.expands_entities(ops):
                         continue
+                    if s.category == "xmli" and (op is None or not self.markup_built(op)):
+                        continue
                     if s.category == "ssti" and member == "render" and op is not None and self.dict_defs(op, 0):
                         continue                             # res.render(v, {name: x}): x is escaped in the view
                     shown = rt if anc == rt and rt and not rt.startswith("<") else anc

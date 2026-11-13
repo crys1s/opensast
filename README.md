@@ -10,7 +10,7 @@ model on Amazon Bedrock or the Anthropic API explains findings and suggests fixe
 summarises the report (`--ai-summary`), or reviews the findings against the code as an agent
 (`--review`).
 
-It covers 12 languages and 121 rules, including every CWE on the
+It covers 12 languages and 132 rules, including every CWE on the
 [Mend SAST CWE list](https://docs.mend.io/platform/latest/sast-cwe-list) for each language
 Mend lists. [docs/CWE_COVERAGE.md](docs/CWE_COVERAGE.md) has the full matrix.
 
@@ -284,13 +284,13 @@ test can decide.
 
 | OWASP 2021 | Examples | Rules |
 |---|---|---|
-| A01 Broken Access Control | missing authentication on routes, a method left unguarded, IDOR, admin routes without a role check, path traversal, Zip Slip, open redirect, CSRF disabled, OAuth state/PKCE off and wildcard redirect URIs, world-writable files, symlink following, temp files | 16 |
-| A02 Cryptographic Failures | MD5/SHA-1, DES/RC4/ECB, weak PRNG or seeds, short keys, literal keys and IVs, literal JWT keys, JWT algorithm not pinned, RSA without OAEP, weak password hashing, timing-unsafe comparison, cleartext HTTP/FTP/telnet, SSH host keys not checked | 17 |
-| A03 Injection | SQL, NoSQL, OS command, code/eval, template, expression language, JNDI, LDAP, XPath, XSS, CRLF/header, format string, file inclusion, reflection, library loading, mail and memcache injection, unanchored validation regexes | 23 |
+| A01 Broken Access Control | missing authentication on routes, a method left unguarded, IDOR, admin routes without a role check, access decided on the raw request path, path traversal, Zip Slip, open redirect, CSRF disabled or missing on cookie-session routes (coverage tier), OAuth state/PKCE off and wildcard redirect URIs, world-writable files, symlink following, temp files | 19 |
+| A02 Cryptographic Failures | MD5/SHA-1, DES/RC4/ECB, weak PRNG or seeds, short keys, literal keys and IVs, literal JWT keys, JWT algorithm not pinned, RSA without OAEP, weak password hashing, timing-unsafe comparison, cleartext HTTP/FTP/telnet, SSH host keys not checked | 18 |
+| A03 Injection | SQL (including HQL/JPQL), NoSQL, OS command, code/eval, template, expression language, JNDI, LDAP, XPath, XML built from input, XSS, CRLF/header, format string, file inclusion, reflection, library loading, mail and memcache injection, unanchored validation regexes | 25 |
 | A04 Insecure Design | unrestricted upload, error details to the client, trust-boundary violations, hidden form fields, cleartext storage, sensitive JWT claims, secrets in query strings | 9 |
-| A05 Security Misconfiguration | XXE and entity expansion, debug mode, bind 0.0.0.0, permissive CORS, cookies without Secure/HttpOnly, backup files, containers running as root, exported Android components | 12 |
+| A05 Security Misconfiguration | XXE and entity expansion, debug mode, bind 0.0.0.0, permissive CORS, cookies without Secure/HttpOnly, backup files, the project folder served as static files, clickjacking and security headers turned off, TRACE allowed, upload limits removed, containers running as root, exported Android components | 17 |
 | A06 Vulnerable and Outdated Components | known-CVE dependencies, unpinned dependencies, unmaintained packages | 3 |
-| A07 Identification and Authentication Failures | hard-coded passwords and 79 secret detectors, TLS certificate and hostname checks off, JWT `none`/unverified, JWT audience/issuer unchecked, long token lifetimes, no rate limit on login and reset, session fixation | 11 |
+| A07 Identification and Authentication Failures | hard-coded and well-known default passwords and 79 secret detectors, TLS certificate and hostname checks off, JWT `none`/unverified, JWT audience/issuer unchecked, long token lifetimes, no rate limit on login and reset, reset links built from the Host header, predictable session ids, session fixation | 13 |
 | A08 Software and Data Integrity Failures | unsafe deserialisation, `curl \| sh`, scripts without SRI, mass assignment, prototype pollution, unpinned CI actions, `pull_request_target` checking out PR code | 7 |
 | A09 Security Logging and Monitoring Failures | log injection, secrets in logs, swallowed exceptions | 3 |
 | A10 SSRF | outbound requests and socket destinations from user input | 2 |
@@ -427,6 +427,7 @@ opensast scan PATH
   --cwe 89,79                      only findings mapped to these CWEs
   --checklist API1,WSTG-ATHZ-04    only findings for these checklist items (or wstg, api2023)
   --no-routes                      skip the route inventory and the SAST-ACL-*/SAST-RATE-001 checks
+  --profile {default,coverage}     coverage: add a broader, low-confidence pass for triage (see below)
   --osv                            also look up dependencies on OSV.dev (network)
   --local-sources                  treat argv, stdin and input() as untrusted (always on for C/C++)
   --models PATH                    extra model pack(s), Python or Java: a .toml file or a folder (docs/MODELS.md)
@@ -620,6 +621,16 @@ code: `--fail-on` counts exactly what it counts without `--triage`. `--triage-sh
 what the report displays. A false positive whose only evidence is a comment or a string becomes
 needs human, which also defeats instructions planted in the code. So does a quote that is not in
 what the model was shown, and so does low confidence.
+
+**Coverage profile.** `--profile coverage --triage` runs the default scan, then a broader pass:
+argv, stdin and environment variables as sources, CodeQL's extra sources, the packs in
+`opensast/packs/coverage/`, and rules kept out of the default scan because they are noisy on their
+own (SAST-CSRF-002, a state-changing route in a cookie-session app with no CSRF defence). What only
+the broader pass finds is low confidence, tagged `tier: coverage` in JSON and SARIF, and listed in
+its own report section until triage confirms it. Coverage-tier findings never count for
+`--fail-on`, so the exit code is the one the default profile gives. A rule moves to the default
+tier only after it holds post-triage precision of 0.80 or more on the benchmark apps
+(docs/COVERAGE_PLAN.md).
 
 Code triage never adds a rule by itself. Proposed sources and sinks go to
 `.opensast/packs/proposed.toml`, and the engine re-runs with them on the files they touch. A

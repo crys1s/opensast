@@ -696,10 +696,66 @@ class FunctionAnalysis:
                     candidates.append((kw_t[k], kwarg(c, k)))
         if s.condition == "numeric":
             candidates = [(t, n) for t, n in candidates if t is not None and "numeric" in t.sanitized]
+        if s.condition == "markup":
+            candidates = [(t, n) for t, n in candidates if self.markup_built(n)]
         for t, node in candidates:
             if t is not None and s.category not in t.sanitized:
                 self.sink_reached(t, s.category, s.describe(), c)
                 return
+
+    def markup_built(self, node, depth: int = 0) -> bool:
+        """``f"<user>{name}</user>"``: an unescaped untrusted piece after literal markup."""
+        if node is None or depth > 4:
+            return False
+        if isinstance(node, ast.Name):
+            last = None
+            for st in ast.walk(ast.Module(body=self.body, type_ignores=[])):
+                if isinstance(st, ast.Assign) and any(isinstance(x, ast.Name) and x.id == node.id
+                                                      for x in st.targets):
+                    if getattr(st, "lineno", 0) <= getattr(node, "lineno", 0):
+                        last = st
+            return last is not None and self.markup_built(last.value, depth + 1)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "encode":
+            return self.markup_built(node.func.value, depth + 1)
+
+        def unescaped(piece) -> bool:
+            t = self.expr(piece)
+            return t is not None and not {"xmli", "xss"} & set(t.sanitized)
+
+        def literal(piece) -> str:
+            return piece.value if isinstance(piece, ast.Constant) and isinstance(piece.value, str) else ""
+
+        if isinstance(node, ast.JoinedStr):
+            text = ""
+            for v in node.values:
+                if isinstance(v, ast.FormattedValue):
+                    if "<" in text and unescaped(v.value):
+                        return True
+                    text += "x"
+                else:
+                    text += literal(v)
+            return False
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            flat, stack = [], [node]
+            while stack:
+                n = stack.pop()
+                if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add):
+                    stack += [n.right, n.left]
+                else:
+                    flat.append(n)
+            text = ""
+            for p in flat:
+                if literal(p):
+                    text += literal(p)
+                elif "<" in text and unescaped(p):
+                    return True
+            return False
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod) and "<" in literal(node.left):
+            return unescaped(node.right)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format" \
+                and "<" in literal(node.func.value):
+            return any(unescaped(a) for a in list(node.args) + [k.value for k in node.keywords])
+        return False
 
     def sink_reached(self, t: Taint, category: str, sink: str, node: ast.AST):
         step = self.ts(node, f"sink: {sink}")
@@ -971,6 +1027,12 @@ WEAK_RANDOM_FUNCS = {"random", "randint", "choice", "choices", "randrange", "get
                      "normalvariate", "gauss", "triangular", "betavariate", "expovariate", "gammavariate",
                      "lognormvariate", "paretovariate", "vonmisesvariate", "weibullvariate", "randbytes"}
 WEAK_HASHES = {"md5", "sha1", "md4", "md2", "sha"}
+SESSION_COOKIE = re.compile(r"sess|token|auth|sid\b|remember|login", re.I)
+CLOCK_CALLS = {"time.time", "time.time_ns", "time.monotonic", "time.perf_counter", "datetime.datetime.now",
+               "datetime.datetime.utcnow", "datetime.now", "datetime.utcnow"}
+RANDOM_CALL = re.compile(r"^(?:secrets|os\.urandom|uuid\.uuid4|random\.SystemRandom)")
+RESET_FUNC = re.compile(r"reset|recover|forgot|verif|confirm|activat|magic_link|invite", re.I)
+HOST_ATTRS = {"host", "host_url", "url_root", "base_url"}
 MEMCACHE_NAME = re.compile(r"(?:^|\.)(?:mc|memcache\w*|memcached|mc_client|\w*_mc|pymemcache\w*|cache)$", re.I)
 SOCKET_NAME = re.compile(r"(?:^|\.)(?:s|sock\w*|\w*_sock(?:et)?|socket|conn_sock)$", re.I)
 MONGO_NAME = re.compile(r"(?:^|\.)(?:db|mongo\w*|collection|coll|\w+_collection|\w+_coll)$|(?:^|\.)db\.\w+$|\bdb\b", re.I)
@@ -1019,6 +1081,7 @@ class PatternChecker(ast.NodeVisitor):
                 self.add("SAST-AUTHZ-001", dec, f"@csrf_exempt removes CSRF protection from {node.name}().",
                          Confidence.MEDIUM)
         self._weak_random_into_session(node)
+        self._host_header_in_reset_link(node)
         self.func_stack.append(node.name)
         self.route_stack.append(is_route_handler(node, self.m.aliases, self.model))
         self.generic_visit(node)
@@ -1062,6 +1125,25 @@ class PatternChecker(ast.NodeVisitor):
                 c = calls[name]
                 self.add("SAST-CRYPTO-003", c, f"{self.qn(c.func)}() is predictable but its value is stored "
                          "in a cookie or session; use the secrets module.", Confidence.MEDIUM)
+
+    def _host_header_in_reset_link(self, fn):
+        """request.host / the Host header inside a string built in a reset or verification view (CWE-640)."""
+        if not RESET_FUNC.search(fn.name):
+            return
+        for st in ast.walk(fn):
+            if not isinstance(st, (ast.JoinedStr, ast.BinOp, ast.Call)):
+                continue
+            if isinstance(st, ast.Call) and not (isinstance(st.func, ast.Attribute) and st.func.attr == "format"):
+                continue
+            for n in ast.walk(st):
+                host = isinstance(n, ast.Attribute) and n.attr in HOST_ATTRS and dotted(n.value) == "request"
+                if not host and isinstance(n, ast.Subscript) and dotted(n.value) == "request.headers" and \
+                        isinstance(n.slice, ast.Constant) and str(n.slice.value).lower() in ("host", "x-forwarded-host"):
+                    host = True
+                if host:
+                    self.add("SAST-RESET-001", n, "A reset or verification link is built from the Host header, "
+                             "which the client controls.", Confidence.MEDIUM)
+                    return
 
     # -- exception handling (A04 error leaks, A09 swallowed exceptions) ---------------------
 
@@ -1214,6 +1296,14 @@ class PatternChecker(ast.NodeVisitor):
                                                    dotted(getattr(kw.value, "func", kw.value)) or "", self.model):
                 self.add("SAST-INTEG-004", c, "All request fields are passed as keyword arguments.")
 
+        # CWE-330: a session or token cookie set from the clock
+        if attr == "set_cookie" and len(c.args) >= 2 and isinstance(c.args[0], ast.Constant) and \
+                isinstance(c.args[0].value, str) and SESSION_COOKIE.search(c.args[0].value):
+            calls = {self.qn(n.func) or "" for n in ast.walk(c.args[1]) if isinstance(n, ast.Call)}
+            if calls & CLOCK_CALLS and not any(RANDOM_CALL.search(q) for q in calls):
+                self.add("SAST-SESS-001", c, f"The '{c.args[0].value}' cookie is set from the clock: anyone can guess "
+                         "the next one. Use secrets.token_urlsafe().")
+
         # A04: saving an upload under the client's file name
         if attr == "save" and c.args:
             arg_src = ast.unparse(c.args[0])
@@ -1322,6 +1412,11 @@ class PatternChecker(ast.NodeVisitor):
         # CWE-676: deprecated, dangerous APIs
         if q in ("ssl.wrap_socket", "os.tempnam", "os.tmpnam", "imp.load_source", "imp.load_module"):
             self.add("SAST-MEM-004", c, f"{q}() is deprecated and unsafe.", Confidence.MEDIUM)
+        # CWE-538: the project folder served as static files
+        root = kwarg(c, "directory") if q.endswith("StaticFiles") else \
+            kwarg(c, "static_folder") if q.endswith(("Flask", "Blueprint")) else None
+        if isinstance(root, ast.Constant) and str(root.value).rstrip("/") in (".", "..", "./", ""):
+            self.add("SAST-CONF-009", c, "The project folder is served as static files.")
         # CWE-1004: cookies without HttpOnly (Secure is CONF-004)
         if attr == "set_cookie" and is_false(kwarg(c, "httponly")):
             self.add("SAST-CONF-007", c, "set_cookie(..., httponly=False).")
@@ -1442,6 +1537,14 @@ class PatternChecker(ast.NodeVisitor):
             self.add("SAST-CONF-003", node, "CORS allows every origin.")
         if name == "DEBUG" and is_true(value):
             self.add("SAST-CONF-001", node, "DEBUG = True.", Confidence.MEDIUM)
+        if name == "X_FRAME_OPTIONS" and isinstance(value, ast.Constant) and \
+                str(value.value).upper() not in ("DENY", "SAMEORIGIN"):
+            self.add("SAST-HDR-001", node, f"X_FRAME_OPTIONS = {value.value!r} lets other sites frame these pages.")
+        if name in ("SECURE_CONTENT_TYPE_NOSNIFF", "SECURE_BROWSER_XSS_FILTER") and is_false(value):
+            self.add("SAST-HDR-002", node, f"{name} = False.", Confidence.MEDIUM)
+        if name in ("DATA_UPLOAD_MAX_MEMORY_SIZE", "DATA_UPLOAD_MAX_NUMBER_FIELDS") and \
+                isinstance(value, ast.Constant) and value.value is None:
+            self.add("SAST-DOS-003", node, f"{name} = None removes the request size limit.", Confidence.HIGH)
         if name in ("WTF_CSRF_ENABLED", "CSRF_ENABLED", "WTF_CSRF_CHECK_DEFAULT") and is_false(value):
             self.add("SAST-AUTHZ-001", node, f"{name} = False disables CSRF protection.")
         if name in ("SESSION_COOKIE_SECURE", "CSRF_COOKIE_SECURE", "REMEMBER_COOKIE_SECURE") and is_false(value):

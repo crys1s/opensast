@@ -1,0 +1,11 @@
+<!doctype html>
+<html>
+<body>
+<select id="lang">
+<script>
+  var lang = document.location.href.substring(document.location.href.indexOf("lang=") + 5);
+  document.write("<option value='" + lang + "'>" + decodeURI(lang) + "</option>");  // expect: SAST-XSS-001
+</script>
+</select>
+</body>
+</html>

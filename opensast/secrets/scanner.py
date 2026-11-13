@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional
 
 from ..models import Confidence
-from .detectors import FALSE_POSITIVE_WORDS, GENERIC, Detector
+from .detectors import DEFAULT, FALSE_POSITIVE_WORDS, GENERIC, Detector
 
 # ---------------------------------------------------------------------------------------------
 # Generic "keyword = value" detection (no provider prefix to anchor on)
@@ -70,6 +70,31 @@ def mask(value: str) -> str:
 
 
 GENERIC_DETECTOR = Detector("Generic secret", (), KEYWORD, GENERIC)
+
+# A password key set to a vendor or framework default: POSTGRES_PASSWORD=postgres,
+# spring.security.user.password=admin, 'password' => 'changeme'.
+DEFAULT_PASSWORD = re.compile(
+    r"""(?imx)
+    (?P<key>[\w.\-]*(?:password|passwd|pwd)[\w.\-]*)["']?\s*(?::=|=>|=|:)\s*
+    (?P<q>["']?)(?P<val>admin|administrator|admin123|password|password1|passw0rd|root|toor|postgres|mysql|
+        changeme|change_me|changeit|guest|letmein|qwerty|123456|12345678|oracle|tomcat|manager|s3cr3t)(?P=q)
+    (?=\s*(?:$|[,;#)}\]]))""")
+DEFAULT_DETECTOR = Detector("Default credential", (), DEFAULT_PASSWORD, DEFAULT)
+
+
+def _default_hits(text: str, bare_values: bool) -> List[SecretHit]:
+    out = []
+    for m in DEFAULT_PASSWORD.finditer(text):
+        keyname = m.group("key")
+        if not m.group("q"):
+            end = text.find("\n", m.end())
+            rest = text[m.end():end if end != -1 else None].strip()
+            if not bare_values or (rest and not rest.startswith("#")):
+                continue   # userPassword = password; is a variable in source code
+        if is_credential_name(keyname) and "/" not in keyname:
+            out.append(SecretHit(DEFAULT_DETECTOR, m.group("val"), m.start("key"), Confidence.MEDIUM,
+                                 key_name=keyname))
+    return out
 
 # ---------------------------------------------------------------------------------------------
 # Results
@@ -197,7 +222,7 @@ def find_secrets(text: str, detectors: List[Detector], generic: bool = True, bar
                  decode: bool = True) -> List[SecretHit]:
     """All secrets in ``text``. ``generic`` enables keyword=value matching; ``bare_values``
     also accepts unquoted values (config files)."""
-    hits = _signature_hits(text, detectors, "plain")
+    hits = _signature_hits(text, detectors, "plain") + _default_hits(text, bare_values)
     if generic:
         signature_lines = {text.count("\n", 0, h.offset) for h in hits}
         hits += [h for h in _generic_hits(text, bare_values)

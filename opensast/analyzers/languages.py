@@ -524,6 +524,10 @@ JAVASCRIPT.patterns += _common_patterns("\"'`") + [
       "Cookie configured with httpOnly: false.", C.MEDIUM),
     P(rx(r"(?:path\.(?:join|resolve)|fs\.\w+|\.mv)\s*\([^)\n]*\.(?:originalname|name)\b"), "SAST-DESIGN-001",
       "The upload is stored under the client-supplied file name.", C.MEDIUM),
+    P(rx(r"\.cookie\s*\((?![^\n]*(?:random|uuid|nanoid|crypto\.))\s*['\"][^'\"\n]*(?:sess|token|auth|sid\b|remember)"
+         r"[^'\"\n]*['\"]\s*,[^\n]*\b(?:Date\.now\(\)|new\s+Date\(\)\.getTime\(\)|process\.hrtime|performance\.now\(\))",
+         I), "SAST-SESS-001", "A session or token cookie is set from the clock: anyone can guess the next one. "
+      "Use crypto.randomBytes() or crypto.randomUUID().", C.MEDIUM),
     P(rx(r"(?:\bres|\.status\([^)\n]*\))\.(?:send|json|write|end)\s*\(\s*(?:err|error|e|ex|exception)(?:\.(?:stack|message))?\s*\)|\bres\.\w+\([^)\n]*\.stack\b"),
       "SAST-DESIGN-002", "Error details are sent to the client.", C.MEDIUM),
     P(rx(r"\bres\.(?:send|json|jsonp)\s*\(\s*process\.env\b"), "SAST-INFO-001", "process.env is sent to the client."),
@@ -1330,4 +1334,67 @@ RUBY.patterns += _OAUTH_COMMON + [
     P(rx(r"\bJWT\.(?:encode|decode)\s*\(?\s*[^,\n]+,\s*['\"][^'\"\n]{1,64}['\"]"), "SAST-JWT-002", "The JWT key is a string literal.",
       C.HIGH, view="code"),
     P(rx(r"\bJWT\.decode\s*\(?\s*[^,\n]+,\s*[^,\n]+,\s*false\b"), "SAST-AUTH-001", "JWT.decode() with verification off.", C.HIGH),
+]
+
+
+# ----------------------------------------------------------------------------------------------
+# docs/COVERAGE_PLAN.md 4.3/4.4: headers, request limits, static roots, reset links, raw-path checks
+# ----------------------------------------------------------------------------------------------
+_RESET_CTX = r"(?:reset|recover|forgot|verify|confirm|activat|magic|invite)"
+_RESET_MSG = "A reset or verification link is built from the Host header, which the client controls."
+_RAW_PATH_MSG = "Access is decided on the raw request path; encoded or doubled slashes can slip past this check."
+_ADMIN_PREFIX = r"['\"`]/(?:admin|internal|manage|api/admin|private|actuator)"
+
+
+def _reset(host):
+    """The Host header and a reset or verification word on one line, in either order."""
+    return rx(rf"{_RESET_CTX}[^\n]*(?:{host})|(?:{host})[^\n]*{_RESET_CTX}", I)
+JAVASCRIPT.patterns += [
+    P(rx(r"\bhelmet\s*\(\s*\{[^)]*\b(?:frameguard|xFrameOptions)\s*:\s*false"), "SAST-HDR-001",
+      "helmet's X-Frame-Options protection is turned off.", C.HIGH),
+    P(rx(r"\bhelmet\s*\(\s*\{[^)]*\b(?:contentSecurityPolicy|hsts|strictTransportSecurity|noSniff|xContentTypeOptions)\s*:\s*false"),
+      "SAST-HDR-002", "A helmet security header is turned off.", C.HIGH),
+    P(rx(r"\b(?:express|serve)\.static\s*\(\s*(?:__dirname|['\"`]\.{1,2}/?['\"`]|process\.cwd\(\))\s*[,)]"), "SAST-CONF-009",
+      "The project folder is served as static files.", C.HIGH),
+    P(rx(r"\b(?:fileSize|maxFileSize|maxFieldsSize)\s*:\s*(?:Infinity|Number\.MAX_SAFE_INTEGER)\b"), "SAST-DOS-003",
+      "The upload size limit is removed.", C.HIGH),
+    P(_reset(r"req\.headers\s*(?:\.host|\[\s*['\"`](?:host|x-forwarded-host)['\"`]\s*\])|req\.get\s*\(\s*['\"`]"
+             r"(?:host|x-forwarded-host)['\"`]\s*\)|req\.hostname\b"), "SAST-RESET-001", _RESET_MSG, C.MEDIUM),
+    P(rx(r"\breq\.(?:url|originalUrl)\s*\.\s*(?:startsWith|indexOf|includes)\s*\(\s*" + _ADMIN_PREFIX, I), "SAST-AUTHZ-004",
+      _RAW_PATH_MSG, C.MEDIUM),
+]
+JAVA.patterns += [
+    P(rx(r"\.frameOptions\s*\(\s*\)\s*\.\s*disable\s*\(\s*\)|\.frameOptions\s*\(\s*\w+\s*->\s*\w+\.disable\s*\(\s*\)\s*\)"),
+      "SAST-HDR-001", "Spring Security's X-Frame-Options header is turned off.", C.HIGH),
+    P(rx(r"\.headers\s*\(\s*\)\s*\.\s*disable\s*\(\s*\)|\.headers\s*\(\s*\w+\s*->\s*\w+\.disable\s*\(\s*\)\s*\)|"
+         r"\.headers\s*\(\s*AbstractHttpConfigurer::disable\s*\)"), "SAST-HDR-002",
+      "Spring Security's security headers are all turned off.", C.HIGH),
+    P(rx(r"\.setAllowTrace\s*\(\s*true\s*\)"), "SAST-HDR-003", "TRACE is allowed on the connector.", C.HIGH),
+    P(_reset(r"getHeader\s*\(\s*\"(?:Host|X-Forwarded-Host)\"\s*\)|getServerName\s*\(\s*\)|getRequestURL\s*\(\s*\)"),
+      "SAST-RESET-001", _RESET_MSG, C.MEDIUM),
+    P(rx(r"\.getRequestURI\s*\(\s*\)\s*\.\s*(?:startsWith|contains|matches|equals)\s*\(\s*\"/(?:admin|internal|manage|private|actuator)",
+         I), "SAST-AUTHZ-004", _RAW_PATH_MSG, C.MEDIUM),
+]
+CSHARP.patterns += [
+    P(rx(r"\.Remove\s*\(\s*\"X-Frame-Options\"\s*\)|SuppressXFrameOptionsHeader\s*=\s*true", I), "SAST-HDR-001",
+      "The X-Frame-Options protection is turned off.", C.HIGH),
+    P(rx(r"\b(?:MultipartBodyLengthLimit|ValueLengthLimit|MultipartHeadersLengthLimit)\s*=\s*(?:long|int)\.MaxValue"),
+      "SAST-DOS-003", "The upload size limit is removed.", C.HIGH),
+    P(_reset(r"\bRequest\.(?:Host\b|Headers\s*\[\s*\"(?:Host|X-Forwarded-Host)\"\s*\])"), "SAST-RESET-001",
+      _RESET_MSG, C.MEDIUM),
+]
+PHP.patterns += [
+    P(_reset(r"\$_SERVER\s*\[\s*['\"](?:HTTP_HOST|HTTP_X_FORWARDED_HOST|SERVER_NAME)['\"]\s*\]"),
+      "SAST-RESET-001", _RESET_MSG, C.MEDIUM),
+    P(rx(r"\bstrpos\s*\(\s*\$_SERVER\s*\[\s*['\"]REQUEST_URI['\"]\s*\]\s*,\s*['\"]/(?:admin|internal|manage|private)", I),
+      "SAST-AUTHZ-004", _RAW_PATH_MSG, C.MEDIUM),
+]
+RUBY.patterns += [
+    P(rx(r"\bconfig\.action_dispatch\.default_headers\s*=\s*\{\s*\}|default_headers\.delete\s*\(\s*['\"]X-Frame-Options['\"]", I),
+      "SAST-HDR-001", "The X-Frame-Options default header is removed.", C.HIGH),
+    P(_reset(r"\brequest\.(?:host|host_with_port|base_url)\b"), "SAST-RESET-001", _RESET_MSG, C.MEDIUM),
+]
+GO.patterns += [
+    P(_reset(r"\b(?:r|req)\.(?:Host\b|Header\.Get\s*\(\s*\"(?:Host|X-Forwarded-Host)\"\s*\))"),
+      "SAST-RESET-001", _RESET_MSG, C.MEDIUM),
 ]

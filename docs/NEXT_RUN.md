@@ -4,6 +4,60 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## Checklist coverage work from COVERAGE_PLAN.md (13 November 2026, `autonomous` worktree, not committed)
+
+Rules 121 -> 132; full suite 437 OK; default gate passes with every score unchanged and the same
+finding counts on the healthy apps. No live model call was made.
+
+- **Phase 0:** `bench.run --triage` scores the triaged report next to the raw one (retention of
+  true positives, false positives removed); the cached-rerun bug is fixed. The coverage-tier gate is
+  in CLAUDE.md: post-triage precision >= 0.80 and retention >= 0.98 before a rule is promoted.
+- **Coverage tier:** `--profile coverage` (`Rule.tier`, `ScanOptions.profile`, `opensast/packs/coverage/`)
+  adds a broader low-confidence pass tagged `tier: coverage`, shown in its own report section and
+  never counted for `--fail-on`. `bench.run` refuses `--write-baseline` for a coverage run.
+- **New rules:**
+  - SAST-XMLI-001: XML built from input, CWE-91; Java, C#, PHP, JS and Python.
+  - SAST-SECRET-004: well-known default passwords in config files, CWE-1392.
+  - SAST-SQLI-003: HQL/JPQL.
+  - SAST-CSRF-002: a cookie-session route with no CSRF defence; coverage tier.
+  - SAST-HDR-001, -002 and -003: clickjacking, security headers turned off, TRACE allowed; CWE-1021, 693, 650.
+  - SAST-CONF-009: the project folder served as static files, CWE-538.
+  - SAST-DOS-003: upload limits removed, CWE-770.
+  - SAST-RESET-001: a reset link built from the Host header, CWE-640.
+  - SAST-AUTHZ-004: access decided on the raw request path, CWE-863; Java, JS and PHP only, because
+    Go's ServeMux and ASP.NET Core clean the path first.
+  - SAST-SESS-001 also reports session ids and reset tokens made from the clock (Java, C#, JS, Python).
+
+  Probes are in `tests/probes/coverage/`; config-file probes (web.config, server.xml, httpd.conf,
+  application.properties) are in its `conf/` folders.
+- **Inline scripts:** JavaScript in HTML, JSP, Razor, ERB, EJS, Handlebars, Twig and Jinja
+  templates is now analysed.
+- **Tags:** CWE 1395, 564, 311 and 331 added to existing rules. Juliet Java misses 400, 789, 259,
+  321 and 329 are fixed; 256 and 598 are still open.
+- **SAST-CSRF-002 on real apps:**
+  - DVNA reports 5, including the documented modifyproduct and useredit flaws.
+  - NodeGoat reports 4, including the documented `/profile`.
+  - PyGoat and the Flask tutorial report 3 each, all real.
+  - JuiceShop, RailsGoat, JHipster, eShopOnWeb, Koa, Express and Laravel report 0.
+
+  These are not labelled in `bench/labels` yet.
+- **Noise check:** the headers, CONF-009, DOS-003, RESET-001 and AUTHZ-004 rules were run over 47
+  benchmark and healthy apps (all but commons-text and gson). They found only 2 hits, both in
+  Flask's own tests (`static_folder=""`).
+- **Performance:** the Java `predictable` name sink first walked every definition for a CSPRNG
+  call on every tainted store. On commons-text that made summary rounds 2 and 3 about 9x slower.
+  The name and category are now checked first, and the walk keeps a visited set.
+  Separately, commons-text and gson still crawl in summary round 4 on `StrBuilder`-style fluent
+  classes (2 methods/s and falling). This happens at both earlier commits too, so it is the
+  `apply_summaries` growth in plan 1.6, not new.
+- **Open:**
+  - CWE 620 (password change without the old password), 1236 (CSV injection), and 539, 204, 138,
+    213, 436, 362 and 1059, all coverage tier or documented as runtime-only.
+  - Language parity for E2 (Flask session, Java `setAttribute`), E4 (stored flows and ORMs outside PHP)
+    and E9 beyond routes.
+  - CSRF and ACL labels for DVNA and NodeGoat.
+  - A first `--profile coverage --triage` benchmark run against a live model.
+
 ## Engine work E0-E9 from EngineWork.md (13 November 2026, `autonomous` worktree, not committed)
 
 DVWA: recall 0.306 -> **0.944** (11 -> 34 of 36), precision 0.917 -> **1.0**. `bench/baseline.json`

@@ -85,6 +85,10 @@ class ScanOptions:
     record_unmodelled: bool = False                          # list tainted calls no pack models (code triage)
     only_files: Optional[Set[str]] = None                    # scan only these relative paths (code triage re-run)
     local_packs: bool = True                                 # load the approved entries in .opensast/packs/local.toml
+    profile: str = "default"                                 # "coverage": add the broader pass (--profile)
+    coverage_rules: bool = False                             # report tier = "coverage" rules (the broader pass)
+    profile: str = "default"                                 # "coverage": add the broader pass (--profile)
+    coverage_rules: bool = False                             # report tier = "coverage" rules (the broader pass)
 
 
 @dataclass
@@ -392,6 +396,38 @@ def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
     """Scan a file or directory. The project's approved model entries (``.opensast/packs/local.toml``,
     written by ``opensast packs approve``) are loaded on top of the other packs."""
     opts = opts or ScanOptions()
+    if opts.profile == "coverage" and not opts.secrets_only:
+        return _scan_coverage(root, opts)
+    return _scan_with_local_packs(root, opts)
+
+
+COVERAGE_PACKS = os.path.join(os.path.dirname(__file__), "packs", "coverage")
+
+
+def _scan_coverage(root: str, opts: ScanOptions) -> ScanResult:
+    """The default scan, plus what a broader pass finds on top of it: local sources, CodeQL's
+    sources, the coverage packs and tier = "coverage" rules. Those extra findings are marked
+    ``extra["tier"] = "coverage"`` at low confidence; triage is expected to filter them."""
+    from dataclasses import replace
+    strict = _scan_with_local_packs(root, replace(opts, profile="default", coverage_rules=False))
+    broad = _scan_with_local_packs(root, replace(
+        opts, profile="default", coverage_rules=True, local_sources=True, codeql_sources=True,
+        models=list(opts.models) + [COVERAGE_PACKS], min_confidence=Confidence.LOW))
+    known = {(f.rule.id, f.file, f.line) for f in strict.findings}
+    extra = []
+    for f in broad.findings:
+        if (f.rule.id, f.file, f.line) in known or Confidence.LOW < opts.min_confidence:
+            continue
+        f.confidence = Confidence.LOW
+        f.extra["tier"] = "coverage"
+        extra.append(f)
+    strict.findings = sorted(strict.findings + extra, key=lambda f: (-int(f.severity), f.file, f.line, f.rule.id))
+    strict.duration += broad.duration
+    strict.errors += [e for e in broad.errors if e not in strict.errors]
+    return strict
+
+
+def _scan_with_local_packs(root: str, opts: ScanOptions) -> ScanResult:
     base = os.path.abspath(root) if os.path.isdir(root) else os.path.dirname(os.path.abspath(root))
     local = os.path.join(base, LOCAL_PACK)
     if not opts.local_packs or opts.secrets_only or not os.path.isfile(local):
@@ -477,11 +513,11 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
                     ts.add_file(rel, text)
                     found = [f for f in found if f.rule.id not in ts.replaces]
                 raw.extend(found)
-                if ext in inline_scripts.EXTS:
-                    js = inline_scripts.extract(text)        # DOM flows in the page's own <script> blocks
-                    jsp = typed.get(".js") if js else None
-                    if jsp is not None:
-                        jsp.add_file(rel, js)
+            if not opts.secrets_only and os.path.splitext(full)[1].lower() in inline_scripts.EXTS:
+                js = inline_scripts.extract(text)            # DOM flows in the page's own <script> blocks
+                jsp = typed.get(".js") if js else None
+                if jsp is not None:
+                    jsp.add_file(rel, js)
             if (opts.scan_secrets or opts.secrets_only) and os.path.basename(full).lower() not in SECRET_SKIP_NAMES:
                 # Python's keyword=value secrets are found more precisely on the AST
                 found_secrets.extend(secrets.scan_text(rel, text, opts.detectors,
@@ -601,7 +637,19 @@ def _assign_identity(findings: List[Finding], sources: Dict[str, List[str]]):
         seen[key] = f.occurrence + 1
 
 
+_HQL_SINK = re.compile(r"\b(?:Hibernate Session|EntityManager|QueryProducer|Session)\."
+                       r"create(?:Query|SelectionQuery|MutationQuery)\(\)")
+
+
+def _refine_rule(f: Finding) -> None:
+    """A finding of a general rule whose sink says it is a more specific weakness."""
+    if f.rule.id == "SAST-SQLI-001" and f.trace and _HQL_SINK.search(f.trace[-1].message):
+        f.rule = rules.get("SAST-SQLI-003")
+
+
 def _triage(raw: List[Finding], sources: Dict[str, List[str]], opts: ScanOptions) -> List[Finding]:
+    for f in raw:
+        _refine_rule(f)
     # 1. de-duplicate: keep the most confident finding per (rule, file, line)
     best: Dict[tuple, Finding] = {}
     for f in raw:
@@ -619,6 +667,8 @@ def _triage(raw: List[Finding], sources: Dict[str, List[str]], opts: ScanOptions
     # 3. filters
     out = []
     for f in findings:
+        if f.rule.tier == "coverage" and not opts.coverage_rules:
+            continue
         if opts.enabled_rules and f.rule.id not in opts.enabled_rules and f.rule.name not in opts.enabled_rules:
             continue
         if f.rule.id in opts.disabled_rules or f.rule.name in opts.disabled_rules:

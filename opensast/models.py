@@ -54,6 +54,8 @@ class Rule:
     cwes: tuple = ()          # related CWEs this rule also detects (e.g. path traversal -> CWE-73)
     owasp2025: str = ""       # the OWASP Top 10:2025 category, filled in by rules.py
     checklist: tuple = ()     # OWASP WSTG test ids and API Top 10 2023 risks, filled in by rules.py
+    tier: str = "default"     # "coverage": reported only with --profile coverage, at low confidence
+    tier: str = "default"     # "coverage": reported only with --profile coverage, at low confidence
 
     @property
     def cwe_id(self) -> str:
@@ -142,8 +144,9 @@ class Finding:
             "remediation": self.rule.remediation,
             "fingerprint": self.fingerprint(),
             "legacy_fingerprint": self.legacy_fingerprint(),
-            **({"secret": {k: v for k, v in self.extra.items() if not k.startswith("_")}}
-               if any(not k.startswith("_") for k in self.extra) else {}),
+            **({"secret": {k: v for k, v in self.extra.items() if not k.startswith("_") and k != "tier"}}
+               if any(not k.startswith("_") and k != "tier" for k in self.extra) else {}),
+            **({"tier": self.extra["tier"]} if self.extra.get("tier") else {}),
             **({"other_sources": self.extra["_other_sources"].split("\n")}
                if self.extra.get("_other_sources") else {}),
             "trace": [

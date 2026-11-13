@@ -32,6 +32,12 @@ OWASP Top 10 2021 and 2025, and OWASP WSTG / API Top 10 2023 ids.
   JavaScript are retired; their pattern rules still run beside the tree-sitter engines.
 - Every detection change ships with a vulnerable and a safe probe (`tests/probes/...`) and a test.
   Precision matters more than recall: a rule that is noisy on the benchmark apps does not ship.
+- That precision rule is for the **default tier**. A rule or pack entry that is too noisy for it may
+  ship in the **coverage tier** (`tier="coverage"` on the rule, or a pack in `opensast/packs/coverage/`;
+  only `--profile coverage` reports it, at low confidence, tagged `tier=coverage`). Its gate: probes
+  and a test as usual, plus, on the benchmarks that label it, **post-triage precision of 0.80 or more
+  and true-positive retention of 0.98 or more** (`python -m bench.run --triage`; owner-approved
+  13 Nov 2026). It is promoted to the default tier once its engine-only precision passes the default gate.
 - The PT-Web / PT-API checklists are the owner's documents; `docs/CHECKLIST_COVERAGE.md` quotes
   shortened case descriptions from them. Check with the owner before publishing that file.
 - Windows line endings are fine: the test suite passes on CRLF copies. Don't mass-convert files.

@@ -43,5 +43,10 @@ functions = ["escapeHtml", "escapeHTML", "htmlEscape", "escape_html", "encodeHTM
 safe_for = ["xss"]
 
 [[sanitizer]]
+types = ["xml-escape", "xml-escape-string", "xmlbuilder2", "xml"]
+methods = ["()", "escape"]
+safe_for = ["xss"]
+
+[[sanitizer]]
 functions = ["shellEscape", "shellescape", "shellQuote", "escapeShellArg"]
 safe_for = ["cmd"]

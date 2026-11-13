@@ -99,6 +99,8 @@ TEMPLATE = [
 ]
 
 WEB_CONFIG = [
+    _c(r"<remove\s+name\s*=\s*\"X-Frame-Options\"", "SAST-HDR-001", "The X-Frame-Options header is removed.", C.HIGH),
+    _c(r"<add\s+verb\s*=\s*\"TRACE\"[^>]*\ballowed\s*=\s*\"true\"", "SAST-HDR-003", "TRACE is allowed.", C.HIGH),
     _c(r"<customErrors\b[^>]*\bmode\s*=\s*\"Off\"", "SAST-DESIGN-002", "customErrors is Off: stack traces are shown to users."),
     _c(r"<compilation\b[^>]*\bdebug\s*=\s*\"true\"", "SAST-CONF-001", "Debug compilation is enabled."),
     _c(r"<trace\b[^>]*\benabled\s*=\s*\"true\"", "SAST-INFO-002", "ASP.NET tracing is enabled."),
@@ -122,7 +124,17 @@ WEB_CONFIG = [
     _c(r"<machineKey\b[^>]*\bvalidation\s*=\s*\"(?:MD5|SHA1)\"", "SAST-CRYPTO-001", "Weak machineKey validation algorithm."),
 ]
 
+SERVER = [
+    _c(r"<Connector\b[^>]*\ballowTrace\s*=\s*\"true\"", "SAST-HDR-003", "The Tomcat connector allows TRACE.", C.HIGH),
+    _c(r"(?im)^\s*TraceEnable\s+(?:On|extended)\b", "SAST-HDR-003", "Apache allows TRACE.", C.HIGH),
+    _c(r"(?im)^\s*Header\s+(?:always\s+)?unset\s+X-Frame-Options\b", "SAST-HDR-001", "X-Frame-Options is removed.", C.HIGH),
+]
+
 SPRING = [
+    _c(r"^\s*spring\.servlet\.multipart\.max-(?:file|request)-size\s*[=:]\s*-1\b", "SAST-DOS-003",
+       "The multipart upload size limit is removed (-1).", C.HIGH),
+    _c(r"^\s*server\.tomcat\.max-swallow-size\s*[=:]\s*-1\b|^\s*server\.tomcat\.max-http-form-post-size\s*[=:]\s*-1\b",
+       "SAST-DOS-003", "The request body size limit is removed (-1).", C.HIGH),
     _c(r"redirect-uri\s*[:=]\s*\S*\*", "SAST-OAUTH-002", "An OAuth redirect URI contains a wildcard.", C.MEDIUM),
     _c(r"authorization-grant-type\s*[:=]\s*implicit\b", "SAST-OAUTH-001", "The OAuth implicit flow is enabled.", C.MEDIUM, S.LOW),
     _c(r"^\s*server\.error\.include-(?:stacktrace|exception|message)\s*[=:]\s*(?:always|true)\b", "SAST-DESIGN-002",
@@ -195,6 +207,8 @@ def kind_of(path: str) -> Optional[str]:
         return "android"
     if name.endswith(".ini") and "php" in name:
         return "phpini"
+    if name in ("server.xml", "httpd.conf", "apache2.conf", ".htaccess") or rel.endswith("/conf.d/security.conf"):
+        return "server"
     if name.startswith(("application", "bootstrap")) and name.endswith((".properties", ".yml", ".yaml")):
         return "spring"
     if name.endswith((".yml", ".yaml")):
@@ -212,6 +226,7 @@ CHECKS = {
     "webconfig": WEB_CONFIG,
     "android": ANDROID,
     "phpini": PHP_INI,
+    "server": SERVER,
     "spring": SPRING,
     "yaml": CONTAINER + SHELL,
 }

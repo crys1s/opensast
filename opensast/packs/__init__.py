@@ -32,6 +32,7 @@ CONDITIONS = {
     "socket": "only calls on socket-like objects",
     "mongo": "only calls on MongoDB collections, with a query that is not a plain equality match",
     "numeric": "only an attacker-chosen number is dangerous (sizes, counts, delays)",
+    "markup": "only text built from literal markup and an unescaped untrusted piece",
 }
 
 

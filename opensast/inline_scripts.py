@@ -21,8 +21,10 @@ TYPE = re.compile(r"""\btype\s*=\s*["']?([\w/+.-]+)""", re.I)
 JS_TYPES = {"text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript", "module"}
 DOM_HINT = re.compile(r"\blocation\b|document\s*\.\s*(?:URL|documentURI|baseURI|referrer)\b|window\s*\.\s*name\b|"
                       r"addEventListener\s*\(\s*['\"]message['\"]|\bonmessage\b")
-PHP_TAG = re.compile(r"<\?(?:php|=)?.*?(?:\?>|$)", re.S)
-EXTS = (".php", ".phtml", ".php5", ".inc")
+PHP_TAG = re.compile(r"<\?(?:php|=)?.*?(?:\?>|$)|<%.*?%>|\{\{.*?\}\}|\{%.*?%\}", re.S)   # and JSP/ERB/EJS, Jinja
+EXTS = (".php", ".phtml", ".php5", ".inc", ".html", ".htm", ".xhtml", ".jsp", ".jspx", ".cshtml", ".razor", ".aspx",
+        ".ascx", ".erb", ".ejs", ".hbs", ".handlebars", ".mustache", ".twig", ".j2", ".jinja", ".jinja2", ".njk",
+        ".liquid", ".gohtml", ".tmpl")
 
 
 def _blank(text: str) -> str:

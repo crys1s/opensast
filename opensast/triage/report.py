@@ -35,7 +35,7 @@ def load(path: str, opts) -> "object":
                     Confidence[d.get("confidence", "MEDIUM")], end_line=d.get("end_line"),
                     trace=[TraceStep(s["file"], int(s["line"]), int(s.get("column", 1)), s.get("message", ""))
                            for s in d.get("trace", [])],
-                    suppressed=bool(d.get("suppressed", False)), extra=dict(d.get("secret", {})),
+                    suppressed=bool(d.get("suppressed", False)), extra=dict(d.get("secret", {}), **({"tier": d["tier"]} if d.get("tier") else {})),
                     review=d.get("review"), ai=d.get("ai"))
         prev = d.get("triage") or {}
         if prev.get("found_via"):

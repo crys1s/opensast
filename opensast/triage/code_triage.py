@@ -569,6 +569,7 @@ class CodeReport:
     cached: int = 0
     unverified: int = 0
     proposals: int = 0
+    pending: int = 0
     confirmed: int = 0
     noisy: int = 0
     sanitisers: int = 0
@@ -578,7 +579,8 @@ class CodeReport:
 
     def to_dict(self) -> dict:
         return {"candidates": len(self.candidates), "reviewed": self.reviewed, "cached": self.cached,
-                "unverified": self.unverified, "proposals": self.proposals, "confirmed": self.confirmed,
+                "unverified": self.unverified, "proposals": self.proposals, "pending": self.pending,
+                "confirmed": self.confirmed,
                 "noisy": self.noisy, "sanitiser_proposals": self.sanitisers, "leads": self.leads,
                 "new_findings": self.new_findings}
 
@@ -773,16 +775,24 @@ class CodeTriage:
             proposals.load(proposals.paths(self.result.root)[0])
         new_ids = {e.id for e in known_entries}
         rep.proposals = len(new_ids)
+        rep.pending = sum(1 for e in merged if e.id not in new_ids and e.status == "proposed")
         confirmed_ids: Set[str] = set()
         if self.opts.code_auto_rerun and scan_opts is not None:
             confirmed_ids = self.rerun(merged, cand_of_entry, scan_opts)
         for e in merged:
-            if e.id in new_ids and e.section in ("sources", "sinks") and e.id not in confirmed_ids and e.status != "noisy":
-                c = cand_of_entry.get(e.id)
-                where = c.sites[0] if c and c.sites else (c.file, c.line) if c else ("", 0)
-                ev_file, _, ev_line = e.evidence.partition(" ")[0].rpartition(":")
-                evidence = [{"file": ev_file, "line": int(ev_line) if ev_line.isdigit() else 0,
-                             "quote": e.evidence.partition(" ")[2][:200]}]
+            if e.section not in ("sources", "sinks") or e.id in confirmed_ids:
+                continue
+            if not (e.id in new_ids and e.status != "noisy") and e.status != "proposed":
+                continue
+            c = cand_of_entry.get(e.id)
+            ev_file, _, ev_line = e.evidence.partition(" ")[0].rpartition(":")
+            ev_no = int(ev_line) if ev_line.isdigit() else 0
+            if c is not None:
+                where = c.sites[0] if c.sites else (c.file, c.line)
+            else:
+                where = (ev_file, ev_no)
+            if where[0]:
+                evidence = [{"file": ev_file, "line": ev_no, "quote": e.evidence.partition(" ")[2][:200]}]
                 leads.append(_lead("missing_model", f"{e.call} may be a {e.kind or e.section[:-1]} the packs do not "
                                    "model (the engine found no trace with it)", where[0], where[1], where[1],
                                    evidence, e.evidence, e.id))
@@ -899,7 +909,10 @@ def estimate(cands: List[Candidate], opts) -> dict:
 def run(result, opts, client, cache, ws, tools, summary_text, scan_opts, dry_run=False) -> CodeReport:
     ct = CodeTriage(result, opts, client, cache, ws, tools, summary_text)
     ct.rep.candidates = select(result, ws, tools, opts, ct.rep.errors)
-    if dry_run or not ct.rep.candidates:
+    if dry_run:
+        return ct.rep
+    if not ct.rep.candidates and not any(e.status == "proposed" and e.section in ("sources", "sinks")
+                                         for e in proposals.load(proposals.paths(result.root)[0])):
         return ct.rep
     try:
         ct.run(scan_opts)

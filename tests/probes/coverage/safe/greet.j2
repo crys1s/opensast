@@ -1,0 +1,7 @@
+<h1>{{ title }}</h1>
+<div id="out"></div>
+<script>
+  var user = "{{ user.name }}";
+  var who = new URLSearchParams(location.search).get("who");
+  document.getElementById("out").textContent = "Hello " + who;
+</script>

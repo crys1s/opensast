@@ -25,6 +25,12 @@ class Extract(unittest.TestCase):
         self.assertIn("var u = '0", js)
         self.assertNotIn("$user", js)
 
+    def test_template_tags_inside_a_block_become_a_value(self):
+        for tag in ("<%= user %>", "{{ user }}", "{% if a %}"):
+            js = inline_scripts.extract(f"<script>var u = '{tag}'; document.write(location.hash);</script>")
+            self.assertIn("var u = '0", js)
+            self.assertNotIn("user", js.replace("var u", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

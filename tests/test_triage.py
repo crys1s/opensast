@@ -686,6 +686,16 @@ class CodeTriage(Base):
         self.assertEqual(leads[0]["status"], "needs_human")
         self.assertEqual(summary.code["confirmed"], 0)
 
+    def test_pending_proposal_keeps_its_lead_on_a_second_run(self):
+        cache = os.path.join(self.root, "c.sqlite")
+        self.run_code(code_handler(arg=3), cache=cache, cache_from_cli=True)
+        e = next(x for x in proposals.load(proposals.paths(self.root)[0]) if x.name == "os.system")
+        result = scan(self.root, self.scan_opts)
+        summary = triage.run(result, opts(findings=False, code=True, cache=cache, cache_from_cli=True), self.scan_opts)
+        self.assertEqual((summary.code["proposals"], summary.code["pending"]), (0, 1))
+        self.assertEqual(len([ld for ld in result.triage_leads if ld.get("suggested_rule") == e.id]), 1)
+        self.assertIn("1 pending from earlier runs", summary.line())
+
     def test_found_via_findings_do_not_change_the_exit_code(self):
         self.fake(code_handler())
         args = ("scan", self.root, "--models", self.packs, "--no-builtin-models", "--fail-on", "LOW",

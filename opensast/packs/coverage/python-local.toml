@@ -1,0 +1,24 @@
+# OpenSAST coverage pack (Python), loaded only by --profile coverage. These sources are often
+# controlled by an operator rather than an attacker, so their findings go to triage at low
+# confidence instead of the default tier.
+
+[pack]
+name = "coverage-python-local"
+language = "python"
+description = "The environment and the contents of files as taint sources."
+
+[[source]]
+call = "os.getenv"
+label = "environment variable (os.getenv())"
+
+[[source]]
+call = "os.environ.get"
+label = "environment variable (os.environ.get())"
+
+[[source]]
+attr = "os.environ"
+label = "environment variable (os.environ)"
+
+[[source]]
+call = "pathlib.Path.read_text"
+label = "file contents (Path.read_text())"

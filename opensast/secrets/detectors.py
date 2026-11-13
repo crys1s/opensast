@@ -28,6 +28,7 @@ from ..models import Severity
 SIG = "SAST-SECRET-002"      # recognisable provider credential
 GENERIC = "SAST-SECRET-001"  # password / generic token / credentials in URL
 KEY = "SAST-SECRET-003"      # private key material
+DEFAULT = "SAST-SECRET-004"  # a password left at a vendor or framework default
 
 
 @dataclass(frozen=True)

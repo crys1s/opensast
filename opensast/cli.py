@@ -136,6 +136,9 @@ def _parser() -> argparse.ArgumentParser:
     an.add_argument("--local-sources", action="store_true",
                     help="threat model: also treat command-line arguments, stdin, files, the environment and "
                          "command output as untrusted (always on for C/C++)")
+    an.add_argument("--profile", choices=("default", "coverage"), default="default",
+                    help="coverage: also report what a broader pass finds (local and CodeQL sources, coverage "
+                         "packs and rules) at low confidence, tagged tier=coverage; meant to be used with --triage")
     an.add_argument("--models", action="append", default=[], metavar="PATH",
                     help="extra model pack (sources, sinks, sanitisers): a .toml file or a folder (repeatable); "
                          "packs of every language can be mixed; see docs/MODELS.md and `opensast packs`")
@@ -738,6 +741,10 @@ def main(argv=None) -> int:
             opts.codeql_sources = getattr(args, "codeql_sources", False)
             opts.include_minified = getattr(args, "include_minified", False)
             opts.routes = not getattr(args, "no_routes", False)
+            opts.profile = getattr(args, "profile", "default")
+            if opts.profile == "coverage" and not args.triage and not args.triage_only:
+                print("warning: --profile coverage without --triage: the coverage-tier findings "
+                      "(tier=coverage, low confidence) are unfiltered", file=sys.stderr)
             if args.compare:
                 if not opts.engines:
                     raise ValueError("--compare needs --engine, e.g. --engine python=v1")

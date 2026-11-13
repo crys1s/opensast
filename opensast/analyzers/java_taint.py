@@ -27,6 +27,7 @@ from __future__ import annotations
 import copy
 import os
 import math
+import re
 from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -55,6 +56,15 @@ MAP_TYPES = {"java.util.HashMap", "java.util.TreeMap", "java.util.LinkedHashMap"
 NUMERIC_TYPES = {"int", "long", "short", "byte", "double", "float", "char", "boolean",
                  "java.lang.Integer", "java.lang.Long", "java.lang.Double", "java.lang.Boolean"}
 JAVA_NORMALISING = ("getCanonicalPath", "getCanonicalFile", "normalize", "toRealPath")
+SESSION_COOKIE = re.compile(r"sess|token|auth|sid\b|remember|login", re.I)
+RANDOM_METHODS = frozenset({"randomUUID", "nextBytes", "generateSeed", "NewGuid", "GetBytes", "GetNonZeroBytes",
+                            "GetRandomBytes", "GetInt32", "Fill", "randomBytes", "getRandomValues"})
+ORDERING = ("<", "<=", ">", ">=")
+BOUNDED = {"dos", "alloc"}                 # what an upper bound on a number makes safe
+
+
+def _number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
 def _java_str(v) -> str:
@@ -760,7 +770,10 @@ class JavaProject:
                 src = t.steps[0] if t.steps else None
                 where = f" (line {src.line})" if src and src.file == hit.file else \
                     (f" ({src.file}:{src.line})" if src else "")
-                if hit.category in self.scoped_categories:
+                if hit.category == "predictable":
+                    msg = (f"{t.origin}{where} is used as {hit.sink}: anyone can guess the next one. "
+                           "Generate it from a CSPRNG (SecureRandom, RandomNumberGenerator).")
+                elif hit.category in self.scoped_categories:
                     msg = f"{t.origin}{where} is used as {hit.sink}. Use java.security.SecureRandom for secrets."
                 else:
                     msg = f"{t.origin}{where} flows into {hit.sink} without sanitisation."
@@ -854,6 +867,8 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
         "trim": lambda r: (lambda: r.strip()),
         "isEmpty": lambda r: (lambda: not r),
         "concat": lambda r: (lambda x: r + x),
+        "toCharArray": lambda r: (lambda: r),          # the same characters: a constant stays known
+        "getBytes": lambda r: (lambda *charset: r),
     }
 
     def __init__(self, project: JavaProject, method: JavaMethod, env, summary_mode: bool):
@@ -883,6 +898,22 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
         for name, defs in assigned.items():
             if defs and all(isinstance(d, il.Call) and d.method in self.p.NORMALISING for d in defs):
                 self.normalised.add(name)
+        self.loop_branches = {id(b.instrs[-1]) for b in self.fn.blocks
+                              if b.note in ("loop header", "loop condition") and b.instrs and
+                              isinstance(b.instrs[-1], il.Branch)}
+
+    def loop_bound(self, ins: il.Branch):
+        """``for (i = 0; i < n; i++)`` with ``n`` a number the attacker chose (CWE-400)."""
+        if id(ins) not in getattr(self, "loop_branches", ()) or not isinstance(ins.cond, il.Var):
+            return
+        d = self.fn.defs.get(ins.cond.name)
+        if not isinstance(d, il.Compare) or len(d.ops) != 1 or d.ops[0] not in ORDERING:
+            return
+        for op in d.operands:
+            t = self.val(op) if isinstance(op, il.Var) else None
+            if t is not None and "numeric" in t.sanitized and "dos" not in t.sanitized:
+                self.sink_reached(t, "dos", "a loop bound", ins.node)
+                return
 
     def is_outbound(self, d) -> bool:
         return False
@@ -910,13 +941,16 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
         not a predictable secret."""
         return category not in self.p.scoped_categories or self.scoped(t)
 
-    def name_sinks(self, name: str, t: Optional[Taint], node):
+    def name_sinks(self, name: str, t: Optional[Taint], node, op=None):
         if t is None or not self.scoped(t) or not name or name.startswith(("$", "@")):
             return
         for ns in self.p.model.name_sinks:
-            if ns.category not in t.sanitized and self.accepts(ns.category, t) and ns.matches(name.rsplit(".", 1)[-1]):
-                self.sink_reached(t, ns.category, f"{ns.label} ('{name.rsplit('.', 1)[-1]}')", node)
-                return
+            if ns.category in t.sanitized or not self.accepts(ns.category, t) or not ns.matches(name.rsplit(".", 1)[-1]):
+                continue
+            if ns.category == "predictable" and self.has_random_part(op):
+                continue
+            self.sink_reached(t, ns.category, f"{ns.label} ('{name.rsplit('.', 1)[-1]}')", node)
+            return
 
     def check_values_store(self, ins: il.StoreAttr, ancestors):
         """[[value_check]] on a property: ``aes.Mode = "ECB"`` is ``set Mode`` with argument 0."""
@@ -933,9 +967,9 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
                 if vc.arg >= len(args):
                     continue
                 v = self.cval(args[vc.arg])
-                if isinstance(v, str) and vc.pattern.search(v):
+                if vc.matches(v) or vc.constant and self.may_be_literal(args[vc.arg]):
                     rule = rules.get(vc.rule)
-                    msg = vc.message.replace("{value!r}", f'"{v}"').replace("{value}", v)
+                    msg = vc.message if vc.constant else vc.message.replace("{value!r}", f'"{v}"').replace("{value}", v)
                     origin = self.value_origin(args[vc.arg])
                     if origin:
                         msg += f" The value comes from {origin}."
@@ -947,6 +981,25 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             if found:
                 break
         self.value_hits[id(ins)] = found
+
+    def may_be_literal(self, op, depth: int = 0) -> bool:
+        """A non-empty literal on some path: ``pw = "x"`` in one branch, or ``pw.toCharArray()`` of it.
+        For hard-coded credentials, where a literal fallback is as bad as a literal."""
+        if depth > 6:
+            return False
+        if isinstance(op, il.Const):
+            return isinstance(op.value, str) and op.value != ""
+        if not isinstance(op, il.Var):
+            return False
+        if op.is_temp:
+            d = self.fn.defs.get(op.name)
+            if isinstance(d, il.Call) and d.method in ("toCharArray", "getBytes") and d.receiver is not None:
+                return self.may_be_literal(d.receiver, depth + 1)
+            if isinstance(d, il.Build) and d.kind == "list":
+                return bool(d.parts) and all(isinstance(p, il.Const) for p in d.parts)
+            return False
+        return any(isinstance(x, il.Assign) and x.dst == op.name and self.may_be_literal(x.src, depth + 1)
+                   for x in self.fn.instructions())
 
     def value_origin(self, op) -> Optional[str]:
         """Where a constant came from, when it is not written at the call (a .properties key)."""
@@ -1036,7 +1089,7 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
                                       ins.node)
         elif isinstance(ins, il.Assign) and not ins.dst.startswith(("$", "@")) and "@" not in ins.dst:
             super().transfer(ins)
-            self.name_sinks(ins.dst, self.env.get(ins.dst), ins.node)
+            self.name_sinks(ins.dst, self.env.get(ins.dst), ins.node, ins.src)
         elif isinstance(ins, il.StoreSub):
             super().transfer(ins)
             self.note_store(ins.obj, ins.src)
@@ -1047,12 +1100,15 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             if ancestors:                                    # cmd.CommandText = query
                 self.check_values_store(ins, ancestors)
                 self.model_sinks(ancestors, ins.attr, [self.val(ins.src)], ins.node, ancestors[0], [ins.src])
-            self.name_sinks(ins.attr, self.val(ins.src), ins.node)
+            self.name_sinks(ins.attr, self.val(ins.src), ins.node, ins.src)
         elif isinstance(ins, il.BinOp):
             self.consts.pop(ins.dst, None)
             self.bind(ins.dst, merge(self.val(ins.left), self.val(ins.right)))
             a, b = self.cval(ins.left), self.cval(ins.right)
             self.set_const(ins.dst, java_binop(ins.op, a, b) if a is not _NO and b is not _NO else _NO)
+        elif isinstance(ins, il.Branch):
+            super().transfer(ins)
+            self.loop_bound(ins)
         else:
             super().transfer(ins)
 
@@ -1080,6 +1136,13 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
         if not isinstance(cond, il.Var) or not cond.is_temp:
             return out
         d = self.fn.defs.get(cond.name)
+        if isinstance(d, il.Compare) and len(d.ops) == 1 and d.ops[0] in ORDERING:
+            a, b = d.operands
+            ca, cb = self.cval(a), self.cval(b)
+            if isinstance(a, il.Var) and not a.is_temp and _number(cb):     # n < 100: bounded where it holds
+                out.append((d.ops[0] in ("<", "<="), a.name, ("sanitize", BOUNDED)))
+            elif isinstance(b, il.Var) and not b.is_temp and _number(ca):   # 100 > n
+                out.append((d.ops[0] in (">", ">="), b.name, ("sanitize", BOUNDED)))
         if isinstance(d, il.Compare) and len(d.ops) == 1 and d.ops[0] in ("!=", "==") and \
                 isinstance(d.operands[0], il.Var) and not d.operands[0].is_temp and \
                 isinstance(d.operands[1], il.Const) and d.operands[1].value is None:
@@ -1292,14 +1355,83 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             for s in self.p.model.sinks.get((anc, member), []):
                 for i in s.positions(len(arg_t)):
                     t = arg_t[i]
+                    if t is not None and s.category in BOUNDED and self.p.LANG in ("java", "csharp") and \
+                            "numeric" not in t.sanitized:
+                        continue                             # only a number can be a size: new ArrayList(list) is not
+                    if s.category == "xmli" and not (ops is not None and i < len(ops) and self.markup_built(ops[i])):
+                        continue
+                    if s.category == "predictable" and not self.session_value(ops, i):
+                        continue
                     if t is not None and s.category not in t.sanitized and self.accepts(s.category, t) and \
-                            not (("numeric" in t.sanitized) and s.category not in rules.NUMERIC_SINKS) and \
+                            not (("numeric" in t.sanitized) and s.category not in rules.NUMERIC_SINKS and
+                                 s.category not in self.p.scoped_categories) and \
                             not (s.category in QUOTED_CATEGORIES and ops is not None and i < len(ops) and
                                  self.quoted_safe(ops[i])):
                         self.sink_reached(t, s.category, s.describe(rt if anc == rt else anc, member), node)
                         break
 
+    def session_value(self, ops, i: int) -> bool:
+        """``new Cookie("JSESSIONID"-like name, value)`` whose value has no CSPRNG part."""
+        if ops is None or i >= len(ops) or self.has_random_part(ops[i]):
+            return False
+        if i == 0:
+            return True
+        name = self.cval(ops[0])
+        return isinstance(name, str) and bool(SESSION_COOKIE.search(name))
+
+    def has_random_part(self, op, depth: int = 0, seen=None) -> bool:
+        """Some part of the value comes from a CSPRNG call (UUID.randomUUID(), SecureRandom, Guid.NewGuid())."""
+        if depth > 8 or not isinstance(op, il.Var):
+            return False
+        seen = set() if seen is None else seen
+        if op.name in seen:
+            return False
+        seen.add(op.name)
+        defs = [self.fn.defs.get(op.name)] if op.is_temp else \
+            [ins for ins in self.fn.instructions() if isinstance(ins, il.Assign) and ins.dst == op.name]
+        for d in defs:
+            if isinstance(d, il.Assign):
+                parts = [d.src]
+            elif isinstance(d, il.Call):
+                if d.method in RANDOM_METHODS:
+                    return True
+                parts = list(d.args) + [d.receiver]
+            elif isinstance(d, il.BinOp):
+                parts = [d.left, d.right]
+            elif isinstance(d, il.Build):
+                parts = getattr(d, "parts", None) or []
+            else:
+                continue
+            if any(self.has_random_part(p, depth + 1, seen) for p in parts):
+                return True
+        return False
+
     # -- quoting context ---------------------------------------------------------------------
+
+    def markup_built(self, op, depth: int = 0) -> bool:
+        """``"<user>" + name + "</user>"``: an unescaped untrusted piece after literal markup.
+        Looks through the wrappers a parser is given (new StringReader(s), new InputSource(r), s.getBytes())."""
+        if depth > 4 or not isinstance(op, il.Var):
+            return False
+        d = self.fn.defs.get(op.name) if op.is_temp else None
+        if isinstance(d, il.Call) and len(d.args) == 1 and (d.new or d.method in ("getBytes", "toString")):
+            if self.markup_built(d.args[0], depth + 1):
+                return True
+        if isinstance(d, il.Call) and d.method == "getBytes" and d.receiver is not None:
+            if self.markup_built(d.receiver, depth + 1):
+                return True
+        parts = self.pieces(op, 0)
+        if not parts:
+            return False
+        text = ""
+        for p in parts:
+            if isinstance(p, str):
+                text += p
+            elif p is not None:
+                if "<" in text and not {"xmli", "xss"} & set(p.sanitized):
+                    return True
+                text += "x"
+        return False
 
     def quoted_safe(self, op) -> bool:
         """True when every untrusted piece of ``op`` sits inside quotes its value cannot close:

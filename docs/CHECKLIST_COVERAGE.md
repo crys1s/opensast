@@ -16,8 +16,14 @@ case to OpenSAST's rules; the plan items (G6.x) are in [NEXT_RUN.md](NEXT_RUN.md
 
 | Checklist | Covered | Partial | Gap (planned) | Runtime only | P1 covered or partial |
 |---|---:|---:|---:|---:|---:|
-| PT-Web (111) | 34 | 34 | 25 | 18 | 32 of 35 |
-| PT-API (95) | 27 | 31 | 24 | 13 | 22 of 26 |
+| PT-Web (111) | 35 | 39 | 19 | 18 | 32 of 35 |
+| PT-API (95) | 28 | 33 | 21 | 13 | 22 of 26 |
+
+Updated 13 November 2026 for the COVERAGE_PLAN.md rules: XML injection (SAST-XMLI-001), default
+passwords (SAST-SECRET-004), CSRF missing on cookie-session routes (SAST-CSRF-002, coverage
+tier), clickjacking and security headers (SAST-HDR-001..003), the project folder served as
+static files (SAST-CONF-009), removed upload limits (SAST-DOS-003) and Host-header reset links
+(SAST-RESET-001). Two rows moved to Covered and nine from Gap to Partial.
 
 Updated 12 November 2026 after the route inventory (SAST-ACL-001..004, SAST-RATE-001) and the
 JWT/OAuth rules (SAST-JWT-001..005, SAST-OAUTH-001/002) landed: 14 rows moved to Covered and 30
@@ -34,7 +40,7 @@ The P1 cases that are still not fully covered:
 - **JWT/OAuth details** (web 101, 105; API 13, 27): jku/x5u trust, kid injection and prefix
   matching of redirect URIs in custom code: G6.9.
 - **Injection variants**: stored and DOM XSS (web 52, 53: second-order flows and SPA template
-  sinks), XML built by string concatenation (API 88): G6.4, plan 2.4 and 3.8.
+  sinks): G6.4, plan 2.4 and 3.8.
 - **Exposed management and default accounts** (web 13, 14, 22; API 67, 68) and cloud metadata
   SSRF wording (API 56): G6.2, G6.3, G6.4.
 
@@ -50,33 +56,33 @@ test whatever SAST does.
 |---:|---|---|---|---|---|---|---|
 | 1 | WSTG-INFO | P3 | Fingerprint web server, application framework and third-party components. Cross-reference against public ... | Partial | SAST-DEP-001/002/003 | Dependency manifests and lockfiles are checked against advisories (OSV opt-in); server banners are runtime |  |
 | 2 | WSTG-INFO | P3 | Review HTML, JavaScript, source maps, comments and metadata for information leakage - internal hostnames, ... | Partial | SAST-SECRET-*, SAST-INFO-001 | Secrets and keys in code are found; source maps shipped to production and internal hostnames in templates are not checked | G6.10 |
-| 3 | WSTG-INFO | P2 | Enumerate content and functionality: robots.txt, sitemap.xml, .git, .svn, .env, backup files, WebDAV, ... | Partial | SAST-CONF-006 | Backup files in the tree are flagged; static-file middleware serving dotfiles (.git, .env) is not | G6.10 |
+| 3 | WSTG-INFO | P2 | Enumerate content and functionality: robots.txt, sitemap.xml, .git, .svn, .env, backup files, WebDAV, ... | Partial | SAST-CONF-006, SAST-CONF-009 | Backup files in the tree and the project folder served as static files are flagged; dotfile options on static middleware are not | G6.10 |
 | 4 | WSTG-INFO | P4 | Identify all application entry points, HTTP methods and file extensions for later focused testing. | Covered | `opensast routes` | Route inventory: method, path, handler and guards for 15 frameworks (text, JSON, CSV) |  |
 | 5 | WSTG-CONF | P2 | Review common paths for exposed configuration, backup and unreferenced files that may leak credentials or ... | Covered | SAST-CONF-006 | Backup and unreferenced copies of source/config files |  |
 | 6 | WSTG-CONF | P2 | HTTPS is available for all client connectivity. | Runtime only | SAST-NET-001 | Whether the site serves HTTPS is deployment; cleartext http:// URLs in code are flagged |  |
-| 7 | WSTG-CONF | P2 | HTTPS is enforced - plaintext HTTP is refused or redirected and HSTS is applied with an adequate max-age and ... | Gap (planned) |  | HTTPS redirect and HSTS settings in framework config (Django SECURE_*, Spring requiresChannel, UseHsts, helmet) | G6.2 |
-| 8 | WSTG-CONF | P3 | HTTP methods are restricted to those required. TRACE must be disabled and OPTIONS should not disclose ... | Gap (planned) |  | TRACE enabled / mappings that accept every method (web.xml, @RequestMapping without method) | G6.2 |
+| 7 | WSTG-CONF | P2 | HTTPS is enforced - plaintext HTTP is refused or redirected and HSTS is applied with an adequate max-age and ... | Partial | SAST-HDR-002 | HSTS turned off in helmet and Spring's headers turned off are flagged; Django SECURE_HSTS_*, requiresChannel and UseHsts missing are not | G6.2 |
+| 8 | WSTG-CONF | P3 | HTTP methods are restricted to those required. TRACE must be disabled and OPTIONS should not disclose ... | Partial | SAST-HDR-003 | TRACE allowed in Tomcat (allowTrace, setAllowTrace), Apache (TraceEnable) and IIS (verbs) is flagged; mappings that accept every method are not | G6.2 |
 | 9 | WSTG-CONF | P2 | The CORS policy does not combine a wildcard origin with credentials, does not reflect the Origin header ... | Partial | SAST-CONF-003 | Wildcard and reflected origin with credentials in JS; Spring @CrossOrigin, ASP.NET AllowAnyOrigin+AllowCredentials, Flask-CORS and the null origin are not modelled | G6.2 |
 | 10 | WSTG-CONF | P3 | CORS does not expose sensitive HTTP response headers and does not permit dangerous request methods or headers ... | Gap (planned) |  | CORS exposedHeaders / allowedMethods too broad | G6.2 |
-| 11 | WSTG-CONF | P4 | Appropriate security headers are returned - HSTS, X-Content-Type-Options, Referrer-Policy, Permissions-Policy ... | Gap (planned) |  | Security headers disabled or never set (helmet off, X-Content-Type-Options, Referrer-Policy) | G6.2 |
-| 12 | WSTG-CONF | P3 | A Content Security Policy is defined, is not bypassable via unsafe-inline, unsafe-eval, data: URIs or overly ... | Gap (planned) |  | CSP strings with unsafe-inline, unsafe-eval, * or data: script sources; CSP disabled | G6.2 |
+| 11 | WSTG-CONF | P4 | Appropriate security headers are returned - HSTS, X-Content-Type-Options, Referrer-Policy, Permissions-Policy ... | Partial | SAST-HDR-002 | Security headers turned off (helmet options, Spring headers().disable(), Django SECURE_CONTENT_TYPE_NOSNIFF = False) are flagged; headers never set are not | G6.2 |
+| 12 | WSTG-CONF | P3 | A Content Security Policy is defined, is not bypassable via unsafe-inline, unsafe-eval, data: URIs or overly ... | Partial | SAST-HDR-002 | CSP turned off in helmet is flagged; CSP strings with unsafe-inline, unsafe-eval, * or data: script sources are not | G6.2 |
 | 13 | WSTG-CONF | P1 | Management, monitoring and diagnostic interfaces (actuator, admin, metrics, debug consoles, /server-status) ... | Partial | SAST-INFO-001, SAST-CONF-001 | Actuator exposure=*, H2 console, debug modes; heapdump/env endpoints, /server-status and GraphQL playground in production are not | G6.2 |
-| 14 | WSTG-CONF | P1 | Default credentials, sample accounts and default configurations have been removed from the web server, ... | Partial | SAST-SECRET-001 | Hard-coded passwords; default accounts in tomcat-users.xml, seed files and admin/admin pairs are not singled out | G6.3 |
-| 15 | WSTG-CONF | P3 | Clickjacking is prevented via X-Frame-Options or an appropriate frame-ancestors CSP directive. | Gap (planned) |  | Clickjacking protection disabled (frameOptions().disable(), xframe_options_exempt, frameguard: false) | G6.2 |
+| 14 | WSTG-CONF | P1 | Default credentials, sample accounts and default configurations have been removed from the web server, ... | Partial | SAST-SECRET-001, SAST-SECRET-004 | Hard-coded passwords, and well-known default passwords (admin, root, changeme) in config files; default accounts in seed files are not singled out | G6.3 |
+| 15 | WSTG-CONF | P3 | Clickjacking is prevented via X-Frame-Options or an appropriate frame-ancestors CSP directive. | Partial | SAST-HDR-001 | Clickjacking protection turned off (frameOptions().disable(), frameguard: false, X_FRAME_OPTIONS, the header removed in IIS, Apache, Rails or ASP.NET); xframe_options_exempt and pages that never set it are not | G6.2 |
 | 16 | WSTG-CONF | P4 | Unnecessary services on the same host are disabled and that HTTP responses do not disclose internal IP ... | Runtime only | SAST-INFO-002 | Internal IPs in responses are runtime; hard-coded private IPs are low value |  |
 | 17 | WSTG-IDNT | P3 | Role definitions and provisioning workflows enforce least privilege and that role changes are logged. | Runtime only |  | Role model and provisioning workflow review |  |
 | 18 | WSTG-IDNT | P2 | Account provisioning cannot be abused to create privileged accounts or link accounts owned by others. | Partial | SAST-INTEG-004 | Role/isAdmin bound from the registration body is mass assignment; linking accounts is runtime | G6.1 |
 | 19 | WSTG-IDNT | P3 | The application does not allow enumeration of valid users via login, registration or password reset - via ... | Gap (planned) |  | Login/reset handlers that return different messages or status codes for unknown user vs wrong password | G6.3 |
 | 20 | WSTG-IDNT | P3 | The account registration flow enforces uniqueness, email or phone verification, and cannot be abused to ... | Runtime only |  | Registration verification flow |  |
 | 21 | WSTG-ATHN | P1 | Credentials, session identifiers and any secret material are transmitted only over TLS - never in URL ... | Covered | SAST-WEB-002, SAST-NET-001 | Credentials or session ids in query strings; cleartext transport in code |  |
-| 22 | WSTG-ATHN | P1 | Default credentials, sample accounts and demo accounts are removed from the application and any bundled admin ... | Partial | SAST-SECRET-001 | As 14 | G6.3 |
+| 22 | WSTG-ATHN | P1 | Default credentials, sample accounts and demo accounts are removed from the application and any bundled admin ... | Partial | SAST-SECRET-001, SAST-SECRET-004 | As 14 | G6.3 |
 | 23 | WSTG-ATHN | P2 | Account lockout, rate limiting, CAPTCHA or equivalent anti-automation controls mitigate credential stuffing ... | Covered | SAST-RATE-001 | Plain PHP login queries with no failed-attempt count or lockout; login, reset, OTP and token routes in a project with no rate limiter or lockout |  |
 | 24 | WSTG-ATHN | P1 | The application does not bypass authentication via forced browsing, parameter manipulation, header injection ... | Partial | SAST-ACL-001, SAST-AUTHZ-003 | State-changing and sensitive routes with no authentication in an app that authenticates other routes; apps with no authentication anywhere are not flagged | G6.1 |
 | 25 | WSTG-ATHN | P3 | 'remember me' functionality, if present, does not store credentials in reversible form and can be invalidated ... | Gap (planned) |  | Password or credential written into a cookie (remember-me storing the password) | G6.3 |
 | 26 | WSTG-ATHN | P4 | The browser cache does not retain sensitive data (Cache-Control: no-store on authenticated responses) and ... | Gap (planned) |  | Password inputs without autocomplete=off/new-password; authenticated responses without Cache-Control: no-store | G6.2 |
 | 27 | WSTG-ATHN | P3 | Password policy: minimum length, blocking of common breached passwords, and prevention of trivial passwords. | Partial | SAST-AUTH-002 | Disabled/weak validators in Django, ASP.NET Identity and similar; custom length checks are not read |  |
 | 28 | WSTG-ATHN | P4 | Security questions and secondary knowledge factors, if used, are not the sole recovery mechanism and cannot ... | Runtime only |  | Knowledge-based recovery |  |
-| 29 | WSTG-ATHN | P2 | The password reset and account recovery flow: token entropy, single use, short expiry, binding to the ... | Partial | SAST-CRYPTO-003 | Predictable reset tokens are flagged; reset links built from the Host header are not | G6.3 |
+| 29 | WSTG-ATHN | P2 | The password reset and account recovery flow: token entropy, single use, short expiry, binding to the ... | Partial | SAST-CRYPTO-003, SAST-SESS-001, SAST-RESET-001 | Predictable reset tokens and reset links built from the Host header are flagged; single use, expiry and binding are runtime | G6.3 |
 | 30 | WSTG-ATHN | P2 | A change-password function requires the current password and re-authenticates for step-up sensitive changes ... | Runtime only |  | Change-password flow (business logic) |  |
 | 31 | WSTG-ATHN | P3 | The application does not email credentials in cleartext during registration or reset. | Gap (planned) |  | A password or credential variable sent in a mail body | G6.3 |
 | 32 | WSTG-ATHN | P1 | Any second factor cannot be bypassed by calling the post-auth endpoint directly, replaying a pre-MFA token, ... | Runtime only |  | MFA bypass |  |
@@ -89,7 +95,7 @@ test whatever SAST does.
 | 39 | WSTG-ATHZ | P1 | Horizontal isolation - a user cannot read, modify or delete another user's records by manipulating ... | Partial | SAST-ACL-003 | A record loaded by an id from the URL with no owner, tenant or permission check in the handler (heuristic, low confidence); ids in the body are not followed yet | G6.1 |
 | 40 | WSTG-ATHZ | P1 | The application enforces authorization consistently for both read and state-changing methods ... | Covered | SAST-ACL-002 | A path guarded for one HTTP method and not for another |  |
 | 41 | WSTG-ATHZ | P2 | Resources not intended to be reachable without authentication (backups, exports, admin pages, staging ... | Partial | SAST-CONF-006 | As 3 | G6.10 |
-| 42 | WSTG-ATHZ | P2 | CSRF protection is implemented and correctly validated on all state-changing requests - synchronizer tokens, ... | Partial | SAST-AUTHZ-001, SAST-CSRF-001 | SQL writes driven by request data with no token check (PHP pages); CSRF explicitly disabled; missing CSRF middleware on cookie-session apps is plan 2.3 | G6.1 |
+| 42 | WSTG-ATHZ | P2 | CSRF protection is implemented and correctly validated on all state-changing requests - synchronizer tokens, ... | Partial | SAST-AUTHZ-001, SAST-CSRF-001, SAST-CSRF-002 | SQL writes driven by request data with no token check (PHP pages); CSRF explicitly disabled; state-changing routes in cookie-session apps with no CSRF defence (coverage tier) | G6.1 |
 | 43 | WSTG-ATHZ | P2 | Mass assignment protection - a request cannot set privileged properties (role, isAdmin, verified, balance, ... | Partial | SAST-INTEG-004 | JS, PHP, Ruby, Python bodies bound to models; Spring @RequestBody entities, Django ModelForm fields='__all__' and ASP.NET binding are not | G6.1 |
 | 44 | WSTG-SESS | P2 | Session cookies have Secure, HttpOnly, and appropriately restrictive SameSite attributes and Path/Domain ... | Partial | SAST-CONF-004, SAST-CONF-007 | Secure and HttpOnly; SameSite=None and broad Domain= scope are not | G6.3 |
 | 45 | WSTG-SESS | P2 | Session identifiers have sufficient entropy and are unpredictable. | Partial | SAST-CRYPTO-003, SAST-SESS-001 | Session/token ids from non-cryptographic random, or (PHP) session cookies built only from a counter, the time or uniqid() |  |
@@ -105,7 +111,7 @@ test whatever SAST does.
 | 55 | WSTG-INPV | P1 | The application is not vulnerable to SQL injection in any parameter, header or JSON field, including blind, ... | Covered | SAST-SQLI-001/002 | Every engine, ORMs and raw SQL |  |
 | 56 | WSTG-INPV | P1 | The application is not vulnerable to NoSQL injection - operator injection ($ne, $gt, $where, $regex) via JSON ... | Covered | SAST-NOSQL-001 | MongoDB/Mongoose operators and query objects |  |
 | 57 | WSTG-INPV | P3 | The application is not vulnerable to LDAP injection where directory queries are constructed from user input. | Covered | SAST-LDAP-001 |  |  |
-| 58 | WSTG-INPV | P3 | The application is not vulnerable to XML injection or XPath injection. | Partial | SAST-XPATH-001 | XPath is covered; XML built by string concatenation (XML injection, CWE-91) is not | G6.4 |
+| 58 | WSTG-INPV | P3 | The application is not vulnerable to XML injection or XPath injection. | Covered | SAST-XPATH-001, SAST-XMLI-001 | XPath, and XML markup built from request data (CWE-91) |  |
 | 59 | WSTG-INPV | P1 | XML External Entity attacks are prevented by disabling external entity resolution in all XML parsers. | Covered | SAST-XXE-001 | Parser settings per language |  |
 | 60 | WSTG-INPV | P1 | The XML parser limits entity expansion, preventing XML entity expansion (billion laughs) denial of service. | Covered | SAST-XXE-002 | Entity expansion limits |  |
 | 61 | WSTG-INPV | P4 | XSD schema validation is applied to XML payloads and that the application is not susceptible to XML schema ... | Runtime only |  | XSD validation (design) |  |
@@ -137,7 +143,7 @@ test whatever SAST does.
 | 87 | WSTG-CLNT | P3 | WebSockets, EventSource and Server-Sent Events endpoints enforce authentication, origin validation and rate ... | Gap (planned) |  | WebSocket/Socket.IO servers without origin check or authentication (verifyClient, cors origin '*') | G6.5 |
 | 88 | WSTG-CLNT | P3 | Included third-party JavaScript is loaded from trusted sources with Subresource Integrity where possible, and ... | Covered | SAST-INTEG-002 | Script and stylesheet tags without integrity |  |
 | 89 | WSTG-CONF | P1 | File uploads validate type by content rather than extension, store files outside the web root, rename them, ... | Covered | SAST-DESIGN-001 | Uploads stored under client names / in the web root |  |
-| 90 | WSTG-CONF | P2 | File uploads enforce limits on size, count, dimensions and decompressed size (zip and image bombs). | Gap (planned) |  | Upload and body-size limits missing or disabled (multer without limits, MAX_CONTENT_LENGTH, RequestSizeLimit) | G6.6 |
+| 90 | WSTG-CONF | P2 | File uploads enforce limits on size, count, dimensions and decompressed size (zip and image bombs). | Partial | SAST-DOS-001, SAST-DOS-003 | Upload and body-size limits removed (Infinity, -1, MaxValue, None) or set very high; limits that are simply missing (multer without limits) are not | G6.6 |
 | 91 | WSTG-CONF | P3 | Uploaded content is not served with a Content-Type that enables active content, and that anti-malware ... | Gap (planned) |  | Uploaded files served back with a client-supplied Content-Type or from the app origin | G6.6 |
 | 92 | WSTG-APIT | P1 | Backing APIs consumed by the web front-end enforce authentication and authorization on every request and are ... | Partial | SAST-ACL-001/003/004 | As 24, 38 and 39, for API routes | G6.1 |
 | 93 | WSTG-APIT | P4 | Alternate or deprecated API versions are not exposed unintentionally alongside the current API. | Partial | `opensast routes` | The inventory lists /v1 and /v2 trees side by side; flagging retired versions needs an OpenAPI diff | G6.1 |
@@ -173,7 +179,7 @@ test whatever SAST does.
 | 7 | API2:2023 | P2 | Anti-automation controls are effective at mitigating breached credential testing, brute force and account ... | Covered | SAST-RATE-001 | As web 23 |  |
 | 8 | API2:2023 | P3 | The API does not allow an attacker to enumerate valid users of the system via the login, registration or ... | Gap (planned) |  | As web 19 | G6.3 |
 | 9 | API2:2023 | P3 | Weak credentials are not accepted and that the password policy enforces sufficient length and complexity. | Partial | SAST-AUTH-002 | As web 27 |  |
-| 10 | API2:2023 | P2 | The password reset and account recovery flow: token entropy, single use, short expiry, binding to the ... | Partial | SAST-CRYPTO-003 | As web 29 | G6.3 |
+| 10 | API2:2023 | P2 | The password reset and account recovery flow: token entropy, single use, short expiry, binding to the ... | Partial | SAST-CRYPTO-003, SAST-SESS-001, SAST-RESET-001 | As web 29 | G6.3 |
 | 11 | API2:2023 | P2 | Multi-factor and step-up authentication cannot be bypassed by calling the post-authentication endpoint ... | Runtime only |  | MFA bypass |  |
 | 12 | API2:2023 | P3 | An expired or revoked token is not accepted by the API, and that logout invalidates the session server-side ... | Partial | SAST-AUTH-001 | As web 102 |  |
 | 13 | API2:2023 | P1 | Stateless session tokens use digital signatures, encryption and other countermeasures to protect against ... | Partial | SAST-AUTH-001, SAST-JWT-001/002 | Unverified/unsigned tokens, algorithm list, literal keys | G6.9 |
@@ -203,7 +209,7 @@ test whatever SAST does.
 | 37 | API4:2023 | P2 | API services have anti-automation controls to protect against excessive calls, applied per user, per token ... | Partial | SAST-RATE-001 | Authentication routes without a limiter; other expensive routes are not checked | G6.1 |
 | 38 | API4:2023 | P2 | Pagination enforces a server-side maximum page size, and that limit / offset / pageSize parameters cannot be ... | Gap (planned) |  | limit/pageSize/offset from the request into a query without a maximum (CWE-770) | G6.6 |
 | 39 | API4:2023 | P3 | Expensive operations (search, report generation, bulk export, PDF rendering, image processing) are throttled ... | Runtime only |  | Throttling expensive operations |  |
-| 40 | API4:2023 | P3 | File uploads enforce limits on size, count, dimensions and decompressed size (zip and image bombs). | Gap (planned) |  | As web 90 | G6.6 |
+| 40 | API4:2023 | P3 | File uploads enforce limits on size, count, dimensions and decompressed size (zip and image bombs). | Partial | SAST-DOS-001, SAST-DOS-003 | As web 90 | G6.6 |
 | 41 | API4:2023 | P3 | Operations invoking billable third-party services (SMS, email, push notification, AI inference) are rate ... | Partial |  | LLM calls without max_tokens (plan 2.5 LLM-005); SMS/email rate limits are runtime | G6.6 |
 | 42 | API4:2023 | P2 | GraphQL endpoints enforce query depth, complexity and node limits, disable or throttle batching and aliasing, ... | Gap (planned) |  | As web 94 | G6.5 |
 | 43 | API5:2023 | P2 | The principle of least privilege exists - users should only be able to access functions, data files, URLs, ... | Gap (planned) |  | Least privilege per route (plan 2.3) | G6.1 |
@@ -227,8 +233,8 @@ test whatever SAST does.
 | 61 | API8:2023 | P3 | Old versions of SSL and TLS protocols, algorithms, ciphers and configuration are disabled, such as SSLv2, ... | Runtime only | SAST-CRYPTO-006 | As web 75 |  |
 | 62 | API8:2023 | P3 | Connections to and from the server use trusted TLS certificates, with correct hostnames, adequate key sizes ... | Runtime only | SAST-CRYPTO-004/015 | As web 77 |  |
 | 63 | API8:2023 | P2 | The CORS policy: no wildcard origin combined with credentials, no unvalidated reflection of the Origin ... | Partial | SAST-CONF-003 | As web 9 | G6.2 |
-| 64 | API8:2023 | P4 | Appropriate security headers are returned (HSTS, X-Content-Type-Options, and Cache-Control / Pragma on ... | Gap (planned) |  | As web 11 | G6.2 |
-| 65 | API8:2023 | P4 | Unnecessary HTTP methods are disabled at the API and at the gateway (TRACE, and OPTIONS where it discloses ... | Gap (planned) |  | As web 8 | G6.2 |
+| 64 | API8:2023 | P4 | Appropriate security headers are returned (HSTS, X-Content-Type-Options, and Cache-Control / Pragma on ... | Partial | SAST-HDR-002 | As web 11 | G6.2 |
+| 65 | API8:2023 | P4 | Unnecessary HTTP methods are disabled at the API and at the gateway (TRACE, and OPTIONS where it discloses ... | Partial | SAST-HDR-003 | As web 8 | G6.2 |
 | 66 | API8:2023 | P3 | Error handling is consistent and does not return stack traces, framework banners, database errors or internal ... | Covered | SAST-DESIGN-002 |  |  |
 | 67 | API8:2023 | P1 | Default credentials, sample accounts and default configurations have been removed from the API, its gateway, ... | Partial | SAST-SECRET-001 | As web 14 | G6.3 |
 | 68 | API8:2023 | P1 | Management, diagnostic and monitoring endpoints (actuator, health, metrics, env, heapdump, debug consoles, ... | Partial | SAST-INFO-001, SAST-CONF-001 | As web 13 | G6.2 |
@@ -251,7 +257,7 @@ test whatever SAST does.
 | 85 | SUPP-1 | P1 | The API does not deserialize untrusted data into arbitrary types - covering Java, .NET, PHP, Python pickle, ... | Covered | SAST-DESER-001/002 |  |  |
 | 86 | SUPP-1 | P1 | The application correctly restricts XML parsers to only use the most restrictive configuration possible, and ... | Covered | SAST-XXE-001 |  |  |
 | 87 | SUPP-1 | P1 | The XML parser limits entity expansion, preventing XML entity expansion (billion laughs) denial of service. | Covered | SAST-XXE-002 |  |  |
-| 88 | SUPP-1 | P1 | The application protects against XPath injection or XML injection attacks. | Partial | SAST-XPATH-001 | As web 58 | G6.4 |
+| 88 | SUPP-1 | P1 | The application protects against XPath injection or XML injection attacks. | Covered | SAST-XPATH-001, SAST-XMLI-001 | As web 58 |  |
 | 89 | SUPP-1 | P5 | XSD schema validation takes place to ensure a properly formed XML document, followed by validation of each ... | Runtime only |  | XSD validation |  |
 | 90 | SUPP-1 | P3 | Input data returned in a JSON response from the API is properly encoded and not able to change the logical ... | Gap (planned) |  | JSON built by string concatenation from request data (CWE-116/138) | G6.4 |
 | 91 | SUPP-1 | P3 | User-controlled data returned by the API is encoded such that it cannot execute as script when rendered by a ... | Covered | SAST-XSS-001 | JSON responses are recognised and not reported |  |

@@ -78,3 +78,49 @@ safe_for = ["path"]
 types = ["System.Security.SecurityElement"]
 methods = ["Escape"]
 safe_for = ["xss", "xpath"]
+
+# ---- predictable session or token values (CWE-330, SAST-SESS-001) ------------------------------
+# The clock as the whole value of a session cookie or a token; see the Java crypto pack.
+
+[[source]]
+types = ["System.DateTime", "System.DateTimeOffset"]
+methods = ["Now", "UtcNow", "Today"]
+label = "the clock (DateTime.{method})"
+only_for = ["predictable"]
+
+[[source]]
+types = ["System.Environment"]
+methods = ["TickCount", "TickCount64"]
+label = "the clock (Environment.{method})"
+only_for = ["predictable"]
+
+[[source]]
+types = ["System.Diagnostics.Stopwatch"]
+methods = ["GetTimestamp"]
+label = "the clock (Stopwatch.GetTimestamp())"
+only_for = ["predictable"]
+
+[[sink]]
+types = ["System.Web.HttpCookie"]
+methods = ["<init>"]
+args = [1]
+category = "predictable"
+label = "session cookie value (new HttpCookie())"
+
+[[sink]]
+types = ["Microsoft.AspNetCore.Http.IResponseCookies"]
+methods = ["Append"]
+args = [1]
+category = "predictable"
+label = "session cookie value (Response.Cookies.Append())"
+
+[[returns]]
+types = ["Microsoft.AspNetCore.Http.HttpResponse"]
+method = "Cookies"
+returns = "Microsoft.AspNetCore.Http.IResponseCookies"
+
+[[name_sink]]
+pattern = '(?i)(token|session_?id|^sid$|nonce|csrf|otp|reset_?code|api_?key|secret)'
+exclude = '(?i)(expir|time|ttl|date|created|issued|age|count|len|size|type|name|url|header)'
+category = "predictable"
+label = "a variable named like a session id or token"

@@ -9,6 +9,7 @@ Entry points:
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
@@ -20,6 +21,8 @@ from .detectors import DETECTORS, NON_PRODUCTION_PATH, Detector, load_custom, se
 from .scanner import SecretHit, find_secrets, mask
 
 VERIFICATION_STATES = ("verified", "invalid", "unknown", "not_checked")
+detectors_mod = detectors
+_LOCALE_PATH = re.compile(r"(?:^|/)(?:locales?|i18n|l10n|lang|langs|translations?)/", re.I)
 
 
 @dataclass
@@ -39,7 +42,11 @@ def scan_text(path: str, text: str, detectors: Optional[List[Detector]] = None, 
               bare_values: bool = False) -> List[Located]:
     detectors = DETECTORS if detectors is None else detectors
     out = []
+    unix = path.replace("\\", "/")
     for h in find_secrets(text, detectors, generic=generic, bare_values=bare_values):
+        if h.detector.rule_id == detectors_mod.DEFAULT and (NON_PRODUCTION_PATH.search(unix) or
+                                                            _LOCALE_PATH.search(unix)):
+            continue   # documentation, tests and translations name defaults without using them
         line = text.count("\n", 0, h.offset) + 1
         start = text.rfind("\n", 0, h.offset) + 1
         end = text.find("\n", h.offset)
@@ -96,7 +103,9 @@ def to_finding(loc: Located) -> Finding:
     confidence = h.confidence
     if det.rule_id == detectors.GENERIC and NON_PRODUCTION_PATH.search(loc.file):
         confidence = Confidence.LOW   # e.g. SECRET_KEY = 'dev' in docs/ or tests/
-    if det is not None and det.name == "Generic secret":
+    if det.rule_id == detectors.DEFAULT:
+        what = f"'{h.key_name}' is set to a well-known default password"
+    elif det is not None and det.name == "Generic secret":
         what = f"Hard-coded value for '{h.key_name}'"
     else:
         what = f"{det.name} found"

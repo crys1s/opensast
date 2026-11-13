@@ -3,8 +3,8 @@ Suits pull-request comments (``opensast scan . -f markdown -o report.md``)."""
 from __future__ import annotations
 
 from .. import __version__, rules
-from .common import (LEADS_NOTE, LEADS_TITLE, SEVERITY_ORDER, VERDICT_LABEL, by_file, found_via_note, generated_at,
-                     owasp_label, triage_head)
+from .common import (COVERAGE_NOTE, COVERAGE_TITLE, LEADS_NOTE, LEADS_TITLE, SEVERITY_ORDER, VERDICT_LABEL, by_file,
+                     found_via_note, generated_at, owasp_label, split_tier, triage_head)
 
 
 def _code(text: str) -> str:
@@ -52,7 +52,12 @@ def render(result, **_) -> str:
         out += ["## Findings", "", "No findings.", ""]
     else:
         out += ["## Findings", ""]
-        for path, fs in by_file(result.findings).items():
+        main, coverage = split_tier(result.findings)
+        groups = [(path, fs, False) for path, fs in by_file(main).items()] + \
+                 [(path, fs, i == 0) for i, (path, fs) in enumerate(by_file(coverage).items())]
+        for path, fs, first_coverage in groups:
+            if first_coverage:
+                out += [f"## {COVERAGE_TITLE} ({len(coverage)})", "", COVERAGE_NOTE, ""]
             out += [f"### `{path}`", ""]
             for f in fs:
                 tag = " _(suppressed)_" if f.suppressed else ""

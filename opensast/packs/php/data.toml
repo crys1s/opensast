@@ -179,3 +179,18 @@ functions = ["shell_exec", "exec", "system", "passthru", "fgets", "fgetc", "frea
              "file_get_contents", "stream_get_contents", "stream_get_line", "readline", "getenv"]
 label = "command output, file or environment ({method}())"
 local = true
+
+# ---- XML built from strings (CWE-91): reported only when literal markup surrounds the value -----
+
+[[sink]]
+functions = ["simplexml_load_string"]
+args = [0]
+category = "xmli"
+label = "simplexml_load_string() of XML built from strings"
+
+[[sink]]
+types = ["domdocument", "domdocumentfragment", "xmlwriter", "xmlreader", "simplexmlelement"]
+methods = ["loadxml", "appendxml", "writeraw", "xml", "__construct"]
+args = [0]
+category = "xmli"
+label = "{type}::{method}() of XML built from strings"

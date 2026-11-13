@@ -1,0 +1,12 @@
+<!doctype html>
+<html>
+<body>
+<select id="lang"></select>
+<script>
+  var lang = document.location.href.substring(document.location.href.indexOf("lang=") + 5);
+  var opt = document.createElement("option");
+  opt.textContent = decodeURI(lang);
+  document.getElementById("lang").appendChild(opt);
+</script>
+</body>
+</html>

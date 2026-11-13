@@ -22,6 +22,7 @@ from typing import Dict, List, Optional
 
 from ..models import Confidence, Finding, Severity
 from .. import rules
+from ..secrets.detectors import NON_PRODUCTION_PATH
 from .model import (ADMIN_PATH, AUTH_PATH, BODY_AUTH, BODY_LOOKUP, BODY_OWNER, BODY_ROLE, PUBLIC_PATH, SENSITIVE_PATH,
                     Inventory, Route, id_params)
 from . import extract_clike, extract_js, extract_py
@@ -162,9 +163,53 @@ def _snippet(lines: Dict[str, List[str]], r: Route) -> str:
     return ls[r.line - 1].strip() if 0 < r.line <= len(ls) else f"{r.method} {r.path}"
 
 
+# CSRF (SAST-CSRF-002, coverage tier): frameworks that protect state-changing requests by default,
+# what turns that off, what adds it where it is not built in, and what makes auth cookie-based.
+CSRF_BY_DEFAULT = {"django", "rails", "laravel", "nextjs", "minimal-api"}
+CSRF_OFF = re.compile(r"csrf\(\)\s*\.\s*disable\(\)|csrf\s*\(\s*\w+\s*->\s*\w+\.disable\(\)\)|"
+                      r"AbstractHttpConfigurer::disable|@csrf_exempt|skip_forgery_protection|"
+                      r"skip_before_action\s+:verify_authenticity_token|WTF_CSRF_ENABLED\s*=\s*False|"
+                      r"IgnoreAntiforgeryToken", re.I)
+CSRF_ON = re.compile(r"csurf|csrf-csrf|lusca|tiny-csrf|@fastify/csrf|koa-csrf|CSRFProtect|flask_wtf|FlaskForm|"
+                     r"seasurf|gorilla/csrf|nosurf|justinas/nosurf|ValidateAntiForgeryToken|AutoValidateAntiforgery|"
+                     r"EnableWebSecurity|SecurityFilterChain|WebSecurityConfigurerAdapter|csrf_?token|xsrf|"
+                     r"sameSite\s*[:=]\s*['\"]?strict|SameSiteMode\.Strict|samesite\s*=\s*['\"]strict", re.I)
+COOKIE_SESSION = re.compile(r"express-session|cookie-session|passport\.session|\bsession\s*\[|flask_login|"
+                            r"login_user\(|HttpSession|getSession\(|formLogin|AddCookie\(|CookieAuthenticationDefaults|"
+                            r"gorilla/sessions|scs\.|sessions\.NewCookieStore|req\.session\b|request\.session\b", re.I)
+STATELESS = re.compile(r"SessionCreationPolicy\.STATELESS")
+COMMENT_LINE = re.compile(r"^\s*(?://|#|/?\*|<!--)")
+BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+
+
+def _csrf_context(inv: Inventory, lines: Dict[str, List[str]]) -> Dict[str, tuple]:
+    """app -> (cookie sessions seen and the app is not stateless, a CSRF defence seen, where CSRF
+    protection is switched off), from source files only. Comments do not count: NodeGoat ships its
+    ``app.use(csrf())`` inside ``/* ... */``."""
+    out: Dict[str, list] = {}
+    apps = sorted({r.app for r in inv.routes}, key=len, reverse=True)
+    for path, ls in lines.items():
+        if not path.lower().endswith(ROUTE_EXTS):
+            continue                                 # a dependency in package.json is not a defence (DVNA)
+        app = next((a for a in apps if not a or path.startswith(a + "/")), None)
+        if app is None:
+            continue
+        text = BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), "\n".join(ls))
+        text = "\n".join("" if COMMENT_LINE.match(x) else x for x in text.split("\n"))
+        st = out.setdefault(app, [False, False, "", False])
+        st[0] = st[0] or bool(COOKIE_SESSION.search(text))
+        st[3] = st[3] or bool(STATELESS.search(text))
+        st[1] = st[1] or bool(CSRF_ON.search(text))
+        m = CSRF_OFF.search(text)
+        if m and not st[2]:
+            st[2] = f"{path}:{text.count(chr(10), 0, m.start()) + 1}"
+    return {k: (v[0] and not v[3], v[1], v[2]) for k, v in out.items()}
+
+
 def check(inv: Inventory, lines: Dict[str, List[str]]) -> List[Finding]:
     out: List[Finding] = []
     evidence = _evidence(inv)
+    csrf = _csrf_context(inv, lines) if any(r.state_changing() for r in inv.routes) else {}
     guarded_paths: Dict[tuple, Route] = {}
     for r in inv.routes:
         if r.guarded and not any(g.startswith("global: ") for g in r.guards):
@@ -244,4 +289,14 @@ def check(inv: Inventory, lines: Dict[str, List[str]]) -> List[Finding]:
                 add("SAST-RATE-001", r,
                     f"{_describe(r)} accepts credentials or one-time codes, and the project has no rate limiter or "
                     f"account lockout, so it can be brute-forced.", Confidence.MEDIUM)
+
+        # --- SAST-CSRF-002: state-changing route, cookie sessions, no CSRF defence (coverage tier) --
+        cookies, defended, off = csrf.get(r.app, (False, False, ""))
+        if r.state_changing() and r.method != "GET" and cookies and r.framework not in ("fastapi", "nestjs") and \
+                not public_path and not NON_PRODUCTION_PATH.search(r.file) and (off or (r.framework not in CSRF_BY_DEFAULT and not defended)):
+            why = (f"CSRF protection is switched off ({off})" if off else
+                   f"{r.framework} has no CSRF protection by default and none is added in this app")
+            add("SAST-CSRF-002", r,
+                f"{_describe(r)} changes state for a cookie-authenticated session, and {why}: another site can "
+                f"submit it in the user's name.", Confidence.LOW)
     return out

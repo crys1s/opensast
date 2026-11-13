@@ -10,6 +10,66 @@ name = "crypto"
 language = "java"
 description = "Weak hashes, ciphers and modes chosen by name (also from constants and .properties files); predictable random values used as secrets."
 
+# ---- hard-coded passwords, keys and IVs (CWE-259, CWE-321, CWE-329) --------------------------
+# constant = true: reported when the argument's value is known at the call (a literal, a
+# constant, the branch that runs), whatever it is. The message never repeats the value.
+
+[[value_check]]
+types = ["java.sql.DriverManager"]
+methods = ["getConnection"]
+arg = 2
+constant = true
+rule = "SAST-SECRET-001"
+message = "The database password is hard-coded. Read it from the environment or a secret store."
+
+[[value_check]]
+types = ["java.net.PasswordAuthentication"]
+methods = ["<init>"]
+arg = 1
+constant = true
+rule = "SAST-SECRET-001"
+message = "The password given to PasswordAuthentication is hard-coded. Read it from the environment or a secret store."
+
+[[value_check]]
+types = ["javax.security.auth.kerberos.KerberosKey"]
+methods = ["<init>"]
+arg = 1
+constant = true
+rule = "SAST-SECRET-001"
+message = "The Kerberos password is hard-coded. Read it from a keytab or a secret store."
+
+[[value_check]]
+types = ["javax.crypto.spec.SecretKeySpec"]
+methods = ["<init>"]
+arg = 0
+constant = true
+rule = "SAST-CRYPTO-007"
+message = "The encryption key is hard-coded. Load it from a key-management service."
+
+[[value_check]]
+types = ["javax.crypto.spec.PBEKeySpec"]
+methods = ["<init>"]
+arg = 0
+constant = true
+rule = "SAST-SECRET-001"
+message = "The password a key is derived from is hard-coded."
+
+[[value_check]]
+types = ["javax.crypto.spec.IvParameterSpec"]
+methods = ["<init>"]
+arg = 0
+constant = true
+rule = "SAST-CRYPTO-012"
+message = "The IV is fixed. Generate a random IV for every message (SecureRandom.nextBytes)."
+
+[[value_check]]
+types = ["javax.crypto.spec.GCMParameterSpec"]
+methods = ["<init>"]
+arg = 1
+constant = true
+rule = "SAST-CRYPTO-012"
+message = "The GCM nonce is fixed; reusing a nonce under one key breaks GCM. Generate a random one per message."
+
 # ---- algorithm names --------------------------------------------------------------------------
 # The engine checks the argument's value wherever it is known: a literal, a constant, the
 # branch that runs, a collection slot, or Properties.getProperty() of a key in the project's
@@ -105,6 +165,41 @@ pattern = '(?i)(challenge|pass(wd|word|code|phrase)(?!.*question)|token|secret|n
 exclude = '(?i)(hashed|encrypted|crypt)'
 category = "weakrand"
 label = "a variable named like a secret"
+
+# ---- predictable session or token values (CWE-330, SAST-SESS-001) ------------------------------
+# The clock as the whole value of a session cookie or a token. A cookie counts only when its name
+# looks like a session or token; any CSPRNG part (UUID.randomUUID, SecureRandom) clears the value.
+
+[[source]]
+types = ["java.lang.System"]
+methods = ["currentTimeMillis", "nanoTime"]
+label = "the clock (System.{method}())"
+only_for = ["predictable"]
+
+[[source]]
+types = ["java.time.Instant", "java.time.LocalDateTime", "java.time.ZonedDateTime", "java.time.OffsetDateTime"]
+methods = ["now"]
+label = "the clock ({type}.now())"
+only_for = ["predictable"]
+
+[[source]]
+types = ["java.util.Date"]
+methods = ["getTime"]
+label = "the clock (Date.getTime())"
+only_for = ["predictable"]
+
+[[sink]]
+types = ["javax.servlet.http.Cookie", "jakarta.servlet.http.Cookie"]
+methods = ["<init>"]
+args = [1]
+category = "predictable"
+label = "session cookie value (new Cookie())"
+
+[[name_sink]]
+pattern = '(?i)(token|session_?id|^sid$|nonce|csrf|otp|reset_?code|api_?key|secret)'
+exclude = '(?i)(expir|time|ttl|date|created|issued|age|count|len|size|type|name|url|header)'
+category = "predictable"
+label = "a variable named like a session id or token"
 
 [[returns]]
 types = ["java.util.concurrent.ThreadLocalRandom"]

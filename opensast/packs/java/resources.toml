@@ -1,0 +1,47 @@
+# OpenSAST model pack (Java): numbers that size an allocation or a delay (CWE-789, CWE-400).
+# The engine reports these only for a value that went through a number parse (Integer.parseInt
+# and the like) with no upper bound checked on the way: `if (n > 0 && n < 100)` makes it safe.
+
+[pack]
+name = "resources"
+language = "java"
+description = "Allocation sizes (collection capacities, buffers) and delays taken from untrusted numbers."
+
+[[sink]]
+types = ["java.lang.Thread"]
+methods = ["sleep"]
+args = [0]
+category = "dos"
+label = "Thread.sleep() delay"
+
+[[sink]]
+types = ["java.util.concurrent.TimeUnit"]
+methods = ["sleep"]
+args = [0]
+category = "dos"
+label = "TimeUnit.sleep() delay"
+
+[[sink]]
+types = ["java.util.ArrayList", "java.util.HashMap", "java.util.HashSet", "java.util.Vector", "java.util.Hashtable",
+         "java.util.LinkedHashMap", "java.util.LinkedHashSet", "java.util.ArrayDeque", "java.util.PriorityQueue",
+         "java.util.concurrent.ConcurrentHashMap", "java.util.concurrent.ArrayBlockingQueue",
+         "java.lang.StringBuilder", "java.lang.StringBuffer", "java.io.ByteArrayOutputStream",
+         "java.io.BufferedReader", "java.io.BufferedInputStream", "java.io.BufferedOutputStream"]
+methods = ["<init>"]
+args = "all"
+category = "alloc"
+label = "new {type}() capacity"
+
+[[sink]]
+types = ["java.nio.ByteBuffer", "java.nio.CharBuffer"]
+methods = ["allocate", "allocateDirect"]
+args = [0]
+category = "alloc"
+label = "{type}.{method}() size"
+
+[[sink]]
+types = ["java.util.Arrays"]
+methods = ["copyOf"]
+args = [1]
+category = "alloc"
+label = "Arrays.copyOf() length"

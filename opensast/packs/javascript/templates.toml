@@ -69,3 +69,19 @@ methods = ["parseXml", "parseXmlString"]
 args = [0]
 category = "xxe"
 label = "{method}() with noent"
+
+# ---- XML built from strings (CWE-91): reported only when literal markup surrounds the value -----
+
+[[sink]]
+types = ["libxmljs", "libxmljs2", "libxml", "<any>"]
+methods = ["parseXml", "parseXmlString"]
+args = [0]
+category = "xmli"
+label = "{method}() of XML built from strings"
+
+[[sink]]
+types = ["xml2js", "<any>"]
+methods = ["parseString", "parseStringPromise"]
+args = [0]
+category = "xmli"
+label = "xml2js.{method}() of XML built from strings"

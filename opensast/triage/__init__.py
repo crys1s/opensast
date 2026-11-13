@@ -33,8 +33,9 @@ NO_CACHE = ("budget", "model_refused", "invalid_output", "provider_error")
 
 
 def counts_for_fail_on(f: Finding) -> bool:
-    """A finding found only through a proposed rule is not an engine finding until a human approves it."""
-    return not (f.triage or {}).get("found_via")
+    """A finding found only through a proposed rule is not an engine finding until a human approves it,
+    and a coverage-tier finding never counts, so --profile coverage exits as the default profile does."""
+    return not (f.triage or {}).get("found_via") and f.extra.get("tier") != "coverage"
 
 
 @dataclass
@@ -87,8 +88,9 @@ class TriageSummary:
             parts.append(f"AI triage ({models})")
         if self.code:
             c = self.code
-            parts.append(f"code triage: {c.get('candidates', 0)} candidate(s), {c.get('proposals', 0)} proposal(s), "
-                         f"{c.get('confirmed', 0)} confirmed by the engine, {c.get('leads', 0)} AI-only lead(s)")
+            pending = f" (+{c['pending']} pending from earlier runs)" if c.get("pending") else ""
+            parts.append(f"code triage: {c.get('candidates', 0)} candidate(s), {c.get('proposals', 0)} proposal(s)"
+                         f"{pending}, {c.get('confirmed', 0)} confirmed by the engine, {c.get('leads', 0)} AI-only lead(s)")
         m = self.meter
         if m:
             parts.append(f"{m.get('calls', 0)} model call(s), {m.get('input_tokens', 0):,} input / "

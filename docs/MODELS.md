@@ -13,6 +13,10 @@ opensast scan . --models my-packs/      # scan with the built-in packs plus your
 opensast scan . --models a.toml --no-builtin-models   # test one pack on its own
 ```
 
+Packs in `opensast/packs/coverage/` load only with `--profile coverage`. They hold sources that are
+too broad for the default scan, such as environment variables and file contents, and their
+findings are reported in the coverage tier.
+
 The built-in packs are in `opensast/packs/python/`, one per library or framework:
 
 | Pack | Covers |
@@ -110,7 +114,8 @@ Web input is modelled in `[request]`. These are for local input, which only coun
 Conditions: `subprocess` (only the program name matters unless `shell=True`), `yaml_unsafe`
 (only without a safe `Loader`), `receiver` (the object the method is called on is the
 dangerous value, as in `path.read_text()`), `numeric` (only an attacker-chosen number is
-dangerous), and `logger`, `memcache`, `socket`, `mongo`, which check that the receiver
+dangerous), `markup` (the argument is built by concatenation or formatting around `<`, as XML
+markup is), and `logger`, `memcache`, `socket`, `mongo`, which check that the receiver
 looks like that kind of object.
 
 ### `[[store_sink]]`: dangerous subscript assignments

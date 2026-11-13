@@ -6,6 +6,8 @@
   python -m bench.run --tool semgrep        # reference run with Semgrep (p/default)
   python -m bench.run --only DVWA,DSVW      # subset
   python -m bench.run --list                # every target, default or optional (named with --only)
+  python -m bench.run --only DVNA --triage  # also score after AI triage: retention and FP removal
+  python -m bench.run --only DVNA --triage --opensast-args "--profile coverage"   # the coverage-tier gate
   python -m bench.run --only NIST-PHP-2022-full --suite NIST-PHP-2022-full=C:/dl/php-suite.zip
                                             # a full NIST suite you downloaded yourself
   python -m bench.sample C:/dl/php-suite C:/dl/php-sample --every 100
@@ -17,6 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import score_owasp, score_labels, score_sard, score_juliet, score_php2022, score_manifest, score_precision  # noqa: E402
+import triage_eval  # noqa: E402
 
 CACHE = Path(os.environ.get("OPENSAST_BENCH_CACHE", HERE / ".cache"))
 SUITES = {}                                          # --suite NAME=PATH: a suite downloaded by hand
@@ -288,7 +291,12 @@ def main():
                     help="run the targets of a set, e.g. healthy (every pinned healthy-code project)")
     ap.add_argument("--scan-timeout", type=int, metavar="SECONDS",
                     help="stop a scan that runs longer and record the target as timed out")
+    ap.add_argument("--triage", action="store_true",
+                    help="scan with --triage and also score with the findings triage dismissed removed: reports "
+                         "retention (real findings kept) and FP removal per category; never part of the gate")
     a = ap.parse_args()
+    if a.write_baseline and "coverage" in a.opensast_args.split():
+        ap.error("--write-baseline with --profile coverage: the baseline is the default tier's")
     global SCAN_TIMEOUT
     SCAN_TIMEOUT = a.scan_timeout
     for item in a.suite:
@@ -312,6 +320,8 @@ def main():
         src = fetch(t)
         report = outdir / f"{t['name']}.{a.tool}.json"
         extra = a.opensast_args.split() + t.get("args", [])
+        if a.triage and a.tool == "opensast" and "--triage" not in extra:
+            extra.append("--triage")
         if t.get("models") and not a.no_project_packs:
             extra += ["--models", str(HERE / t["models"])]   # the target's own helpers, see bench/packs/
         scanned = prepare(t, src)
@@ -335,12 +345,24 @@ def main():
                   f"(tests: {o['test_findings']}) ({secs}s)", flush=True)
         else:
             print(f"{t['name']:16} recall={o['recall']} precision={o['precision']} ({secs}s)", flush=True)
+        if a.triage and a.tool == "opensast":
+            filtered = outdir / f"{t['name']}.{a.tool}.triaged.json"
+            counts = triage_eval.triaged_report(str(report), str(filtered))
+            s2 = score(t, src, filtered, scanned)
+            cmp = triage_eval.compare(s, s2) if "loc" not in o else {
+                "_overall": {"findings": [o["findings"], s2["_overall"]["findings"]]}}
+            res["targets"][t["name"]]["triage"] = {"verdicts": counts, "compare": cmp}
+            if "loc" in o:
+                print(f"{t['name']:16} triage: findings {o['findings']} -> {s2['_overall']['findings']} (healthy code, "
+                      f"all false positives), about ${counts['cost_usd']:.2f}", flush=True)
+            else:
+                print(triage_eval.line(t["name"], cmp, counts), flush=True)
     json.dump(res, open(outdir / f"latest.{a.tool}.json", "w"), indent=1)
     if a.write_baseline:
         stable = {"tool": res["tool"], "targets": {}}
         if os.path.exists(a.baseline):                # --only X updates X and keeps every other target
             stable = json.load(open(a.baseline))
-        stable["targets"].update({k: {kk: vv for kk, vv in v.items() if kk != "seconds"}
+        stable["targets"].update({k: {kk: vv for kk, vv in v.items() if kk not in ("seconds", "triage")}
                                   for k, v in res["targets"].items()})
         json.dump(stable, open(a.baseline, "w"), indent=1)
         print("baseline written")

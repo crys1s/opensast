@@ -64,6 +64,12 @@ class ValueCheck:
     message: str
     confidence: str = "high"
     pack: str = ""
+    constant: bool = False                 # any known, non-empty value matches (a hard-coded password)
+
+    def matches(self, v) -> bool:
+        if self.constant:
+            return isinstance(v, (str, bytes, tuple)) and len(v) > 0
+        return isinstance(v, str) and bool(self.pattern.search(v))
 
 
 @dataclass
@@ -113,7 +119,7 @@ _FIELDS = {
     "pack": {"name", "language", "description", "url"},
     "source": {"types", "methods", "label", "only_for", "local"},
     "name_sink": {"pattern", "exclude", "category", "label"},
-    "value_check": {"types", "methods", "arg", "pattern", "rule", "message", "confidence"},
+    "value_check": {"types", "methods", "arg", "pattern", "constant", "rule", "message", "confidence"},
     "param_source": {"annotations", "label"},
     "sink": {"types", "methods", "args", "category", "label"},
     "sanitizer": {"types", "methods", "safe_for", "numeric", "escapes"},
@@ -203,8 +209,11 @@ def add_pack(model: JavaModel, path: str, data: dict, categories: Iterable[str])
         conf = e.get("confidence", "high")
         if conf not in ("high", "medium", "low"):
             fail(where, "'confidence' must be high, medium or low")
-        check = ValueCheck(arg, _regex(fail, where, e.get("pattern"), "pattern"), rule,
-                           e.get("message") or fail(where, "'message' is required"), conf, name)
+        constant = e.get("constant", False)
+        if not isinstance(constant, bool) or constant == ("pattern" in e):
+            fail(where, "give a 'pattern', or constant = true (any known value matches)")
+        check = ValueCheck(arg, re.compile("") if constant else _regex(fail, where, e.get("pattern"), "pattern"), rule,
+                           e.get("message") or fail(where, "'message' is required"), conf, name, constant)
         for p in pairs(where, e):
             model.value_checks.setdefault(p, []).append(check)
     for where, e in entries("param_source"):

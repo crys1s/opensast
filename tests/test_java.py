@@ -57,7 +57,7 @@ class Packs(unittest.TestCase):
         m = java_model.default()
         # OpenSAST's own packs; codeql-* and fsb-* are generated from CodeQL and find-sec-bugs (THIRD_PARTY.md)
         own = [p for p in m.packs if not p.startswith(("codeql-", "fsb-"))]
-        self.assertEqual(len(own), 10)                                  # 9 + el-deser-templates
+        self.assertEqual(len(own), 12)                                  # 9 + el-deser-templates, resources, xml
         no_codeql = java_model.load(codeql=False).packs
         self.assertFalse([p for p in no_codeql if p.startswith("codeql-")])
         self.assertGreater(len(m.packs), len(no_codeql))

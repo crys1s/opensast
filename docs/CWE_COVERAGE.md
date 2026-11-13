@@ -17,7 +17,7 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-74 | Injection |  |  | ✅ |  |  |  |  |  |  |  |  |  | SAST-JNDI-001 |
 | CWE-78 | OS Command Injection | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-CMDI-001, SAST-CMDI-002 |
 | CWE-79 | Cross-site Scripting | ✅ | ➕ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | SAST-XSS-001, SAST-XSS-002 |
-| CWE-89 | SQL Injection | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-SQLI-001, SAST-SQLI-002 |
+| CWE-89 | SQL Injection | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-SQLI-001, SAST-SQLI-002, SAST-SQLI-003 |
 | CWE-90 | LDAP Injection | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-LDAP-001 |
 | CWE-94 | Code Injection | ✅ |  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  | ✅ | ✅ |  | SAST-CODE-001, SAST-CODE-002, SAST-EL-001 |
 | CWE-98 | PHP Remote File Inclusion |  |  |  |  |  |  |  |  |  | ✅ |  |  | SAST-INCL-001 |
@@ -52,12 +52,12 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-338 | Use of Cryptographically Weak PRNG | ➕ | ➕ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | SAST-CRYPTO-003 |
 | CWE-346 | Origin Validation Error |  |  |  |  |  |  | ➕ | ✅ |  |  |  |  | SAST-WEB-001 |
 | CWE-347 | Improper Verification of Cryptographic Signature | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ✅ | ➕ |  | ➕ | ➕ | SAST-AUTH-001, SAST-JWT-001 |
-| CWE-352 | Cross-Site Request Forgery | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ➕ |  | ➕ | ➕ |  | SAST-AUTHZ-001, SAST-CSRF-001, SAST-OAUTH-001 |
+| CWE-352 | Cross-Site Request Forgery | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ➕ |  | ➕ | ➕ |  | SAST-AUTHZ-001, SAST-CSRF-001, SAST-CSRF-002, SAST-OAUTH-001 |
 | CWE-367 | Time-of-check Time-of-use Race Condition |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-RACE-001 |
 | CWE-369 | Divide By Zero |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-MEM-007 |
 | CWE-377 | Insecure Temporary File | ✅ | ➕ |  |  |  |  |  |  | ✅ |  |  |  | SAST-TEMP-001 |
 | CWE-384 | Session Fixation |  |  |  |  |  |  |  |  |  | ✅ |  |  | SAST-AUTH-003 |
-| CWE-400 | Uncontrolled Resource Consumption | ✅ |  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | SAST-DOS-001 |
+| CWE-400 | Uncontrolled Resource Consumption | ✅ |  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | SAST-DOS-001, SAST-DOS-003 |
 | CWE-415 | Double Free |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-MEM-008 |
 | CWE-416 | Use After Free |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-MEM-009 |
 | CWE-434 | Unrestricted Upload of File with Dangerous Type | ➕ |  | ✅ | ✅ | ✅ | ✅ | ➕ | ✅ | ✅ | ✅ | ✅ |  | SAST-DESIGN-001 |

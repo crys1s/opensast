@@ -197,3 +197,26 @@ methods = ["EvaluateAsync", "RunAsync", "Create"]
 args = [0]
 category = "code"
 label = "CSharpScript.{method}()"
+
+# ---- XML built from strings (CWE-91): reported only when literal markup surrounds the value -----
+
+[[sink]]
+types = ["System.Xml.XmlDocument"]
+methods = ["LoadXml"]
+args = [0]
+category = "xmli"
+label = "XmlDocument.LoadXml() of XML built from strings"
+
+[[sink]]
+types = ["System.Xml.Linq.XDocument", "System.Xml.Linq.XElement"]
+methods = ["Parse"]
+args = [0]
+category = "xmli"
+label = "{type}.Parse() of XML built from strings"
+
+[[sink]]
+types = ["System.Xml.XmlWriter", "System.Xml.XmlTextWriter"]
+methods = ["WriteRaw"]
+args = [0]
+category = "xmli"
+label = "{type}.WriteRaw()"
