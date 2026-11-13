@@ -215,7 +215,10 @@
    "cwes": [
     79
    ],
-   "real": true
+   "real": true,
+   "covered_by": [
+    "vulnerabilities/xss_d/index.php"
+   ]
   },
   {
    "file": "vulnerabilities/xss_d/source/medium.php",
@@ -223,7 +226,10 @@
    "cwes": [
     79
    ],
-   "real": true
+   "real": true,
+   "covered_by": [
+    "vulnerabilities/xss_d/index.php"
+   ]
   },
   {
    "file": "vulnerabilities/xss_d/source/high.php",
@@ -231,7 +237,10 @@
    "cwes": [
     79
    ],
-   "real": true
+   "real": true,
+   "covered_by": [
+    "vulnerabilities/xss_d/index.php"
+   ]
   },
   {
    "file": "vulnerabilities/xss_d/source/impossible.php",
@@ -410,5 +419,5 @@
    "real": false
   }
  ],
- "note": "DVWA: low/medium/high are vulnerable by design, impossible is the fixed version"
+ "note": "DVWA: low/medium/high are vulnerable by design, impossible is the fixed version. covered_by: other files whose finding counts for a label (owner's decision: the DOM XSS is in xss_d/index.php's inline script, which source/low|medium|high.php do not touch; impossible.php is not mapped, since the engine cannot tell that level's page apart)"
 }

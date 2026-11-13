@@ -142,7 +142,10 @@ class Finding:
             "remediation": self.rule.remediation,
             "fingerprint": self.fingerprint(),
             "legacy_fingerprint": self.legacy_fingerprint(),
-            **({"secret": {k: v for k, v in self.extra.items() if not k.startswith("_")}} if self.extra else {}),
+            **({"secret": {k: v for k, v in self.extra.items() if not k.startswith("_")}}
+               if any(not k.startswith("_") for k in self.extra) else {}),
+            **({"other_sources": self.extra["_other_sources"].split("\n")}
+               if self.extra.get("_other_sources") else {}),
             "trace": [
                 {"file": s.file, "line": s.line, "column": s.column, "message": s.message}
                 for s in self.trace

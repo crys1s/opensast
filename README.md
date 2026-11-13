@@ -10,7 +10,7 @@ model on Amazon Bedrock or the Anthropic API explains findings and suggests fixe
 summarises the report (`--ai-summary`), or reviews the findings against the code as an agent
 (`--review`).
 
-It covers 12 languages and 119 rules, including every CWE on the
+It covers 12 languages and 121 rules, including every CWE on the
 [Mend SAST CWE list](https://docs.mend.io/platform/latest/sast-cwe-list) for each language
 Mend lists. [docs/CWE_COVERAGE.md](docs/CWE_COVERAGE.md) has the full matrix.
 
@@ -1015,6 +1015,25 @@ properties such as `$request->name`, the `request()` helper), `DB::select/statem
   make a value safe inside quotes it cannot close, so `"... WHERE n='" . $e . "'"` is safe and
   `"... WHERE id=" . $e` is not. This holds for SQL, XPath and evaluated code, not for URLs,
   LDAP filters or shell commands.
+- **Includes**: at an `include`/`require` whose file can be worked out (constants, `define()`d
+  names, `__DIR__`, `dirname()`, concatenation, and variables only ever assigned constants, such
+  as a `switch` over level files), the included file's top-level code runs with the includer's
+  variables, and what it sets comes back, joined over the possible files. Paths that end in
+  `exit`/`die` do not come back. A finding lists every file its input can come from in
+  `other_sources` (JSON report).
+- **Session and stored data**: a `$_SESSION` key that some page sets from request data is a
+  source wherever it is read; an `INSERT`/`UPDATE` of request data into a table makes rows
+  fetched from a constant `SELECT` of that table a source for HTML output (stored XSS; second-order
+  SQL injection and ORMs are not followed yet).
+- **Inline scripts**: `<script>` blocks of a PHP page that read `location`, `document.URL` and
+  the like go to the JavaScript engine, so DOM XSS in the page is found on its line.
+- **Request-handler checks**: `move_uploaded_file()` to a client-chosen name with no extension
+  allow-list (SAST-DESIGN-001; a check of `$_FILES[..]['type']` does not count); an
+  `UPDATE`/`INSERT`/`DELETE` driven by request data in a page that checks no anti-CSRF token
+  (SAST-CSRF-001; a Referer check is reported as weak, GET as more severe); a session-like cookie
+  built only from a counter, the time or `uniqid()` (SAST-SESS-001); a login query with no
+  failed-attempt count, lockout, rate limit or CAPTCHA (SAST-RATE-001; `sleep()` is noted, not
+  counted).
 - Packs in `opensast/packs/php/` (`functions = [...]` for global functions, `types`/`methods`
   for `mysqli`, `PDO`, `DOMXPath` ...), following Psalm's taint stubs and progpilot's data
   files (both MIT).
@@ -1041,10 +1060,10 @@ with `--local-sources`, since half of its 16 input kinds are command output, fil
 
 XSS is the weakest because the suite's XSS cases put the value in 21 HTML contexts (inside
 `<script>`, event handlers, CSS, unquoted attributes ...) where `htmlspecialchars` is or is
-not enough; the engine does not model HTML contexts yet. On DVWA the engine raises recall
-from 25% to 31% and precision from 90% to 92%; the rest of DVWA's labelled bugs need flows
-through `include`d files, which are not followed. Cost: about 95 s for the suite against
-55 s with the regex engine.
+not enough; the engine does not model HTML contexts yet. Cost: about 95 s for the suite against
+55 s with the regex engine. On DVWA (48 file-level labels; a label also counts a finding whose
+input entered in its file, and the DOM-XSS labels count `xss_d/index.php`): recall 94% (34 of 36) and precision 100%. The two misses are CSRF and upload at the
+`high` level: one is token theft through XSS, the other needs a second bug to run the file.
 
 ### The JavaScript engine (tree-sitter)
 

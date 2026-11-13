@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set
 
 from . import progress
+from . import inline_scripts
 from . import secrets
 from .secrets.detectors import Detector
 from .analyzers import config_analyzer, deps
@@ -476,6 +477,11 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
                     ts.add_file(rel, text)
                     found = [f for f in found if f.rule.id not in ts.replaces]
                 raw.extend(found)
+                if ext in inline_scripts.EXTS:
+                    js = inline_scripts.extract(text)        # DOM flows in the page's own <script> blocks
+                    jsp = typed.get(".js") if js else None
+                    if jsp is not None:
+                        jsp.add_file(rel, js)
             if (opts.scan_secrets or opts.secrets_only) and os.path.basename(full).lower() not in SECRET_SKIP_NAMES:
                 # Python's keyword=value secrets are found more precisely on the AST
                 found_secrets.extend(secrets.scan_text(rel, text, opts.detectors,

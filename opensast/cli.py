@@ -618,7 +618,26 @@ def _apply_config(parser, args, argv) -> None:
         setattr(args, a.dest, value)
 
 
+def _utf8_output() -> None:
+    """Write UTF-8 when output goes to a file or pipe. A Windows console already takes Unicode,
+    but redirected output defaults to the ANSI code page (cp1252), which cannot encode the
+    report's check marks and arrows: ``opensast cwe -f markdown > docs/CWE_COVERAGE.md`` failed
+    with UnicodeEncodeError. A console, and any stream already UTF-8, is left as it is."""
+    for stream in (sys.stdout, sys.stderr):
+        enc = (getattr(stream, "encoding", None) or "").lower().replace("-", "")
+        if enc == "utf8" or not hasattr(stream, "reconfigure"):
+            continue
+        try:
+            if not stream.isatty():
+                stream.reconfigure(encoding="utf-8")
+            else:
+                stream.reconfigure(errors="replace")   # a legacy console: no crash on a stray character
+        except (ValueError, OSError):
+            pass
+
+
 def main(argv=None) -> int:
+    _utf8_output()
     parser = _parser()
     args = parser.parse_args(argv)
     if args.command in ("scan", "secrets"):

@@ -466,6 +466,10 @@ class PHPLowerer(JavaLowerer):
                 tmp = self.temp()
                 self.emit(BinOp(tmp, "-" if "--" in text(e) else "+", v, Const(1)), jnode(e))
                 self.emit(Assign(_var(target), Var(tmp), label=_var(target), quiet=True), jnode(e))
+            elif target is not None and target.type in ("subscript_expression", "member_access_expression"):
+                tmp = self.temp()                        # $_SESSION['n']++, $this->count++
+                self.emit(BinOp(tmp, "-" if "--" in text(e) else "+", v, Const(1)), jnode(e))
+                self.store(target, Var(tmp), e)
             return v
         if t == "cast_expression":
             ty = text(e.child_by_field_name("type")).strip("() \t").lower()

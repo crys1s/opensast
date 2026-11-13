@@ -52,7 +52,7 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-338 | Use of Cryptographically Weak PRNG | ➕ | ➕ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | SAST-CRYPTO-003 |
 | CWE-346 | Origin Validation Error |  |  |  |  |  |  | ➕ | ✅ |  |  |  |  | SAST-WEB-001 |
 | CWE-347 | Improper Verification of Cryptographic Signature | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ✅ | ➕ |  | ➕ | ➕ | SAST-AUTH-001, SAST-JWT-001 |
-| CWE-352 | Cross-Site Request Forgery | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ➕ |  | ➕ | ➕ |  | SAST-AUTHZ-001, SAST-OAUTH-001 |
+| CWE-352 | Cross-Site Request Forgery | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ➕ |  | ➕ | ➕ |  | SAST-AUTHZ-001, SAST-CSRF-001, SAST-OAUTH-001 |
 | CWE-367 | Time-of-check Time-of-use Race Condition |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-RACE-001 |
 | CWE-369 | Divide By Zero |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-MEM-007 |
 | CWE-377 | Insecure Temporary File | ✅ | ➕ |  |  |  |  |  |  | ✅ |  |  |  | SAST-TEMP-001 |

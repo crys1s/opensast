@@ -19,7 +19,7 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass, field, replace
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple, Set
 
 from .. import progress, rules
 from ..models import Confidence, Finding, Severity, TraceStep
@@ -45,6 +45,10 @@ class Taint:
     steps: Tuple[TraceStep, ...]
     sanitized: frozenset = frozenset()  # sink categories this value is already safe for
     confidence: Confidence = Confidence.HIGH
+    # other ways in: (file, sanitised-for) of data merged into this value that entered in a
+    # file other than the trace's own source (an include() of one of several files); empty in
+    # the common case. A sink reports the files whose data is not safe for it.
+    also: frozenset = frozenset()
 
     def step(self, ts: TraceStep) -> "Taint":
         last = self.steps[-1] if self.steps else None
@@ -57,7 +61,16 @@ class Taint:
         return replace(self, steps=steps)
 
     def sanitize(self, cats: Iterable[str]) -> "Taint":
-        return replace(self, sanitized=self.sanitized | frozenset(cats))
+        cats = frozenset(cats)
+        if self.also:
+            return replace(self, sanitized=self.sanitized | cats,
+                           also=frozenset((f, s | cats) for f, s in self.also))
+        return replace(self, sanitized=self.sanitized | cats)
+
+    def other_sources(self, category: str) -> Set[str]:
+        """Files besides the trace's source whose data reaches a ``category`` sink unsanitised."""
+        main = self.steps[0].file if self.steps else None
+        return {f for f, s in self.also if category not in s and f != main}
 
     def weaken(self) -> "Taint":
         if self.confidence == Confidence.HIGH:
@@ -72,7 +85,18 @@ def merge(*taints: Optional[Taint]) -> Optional[Taint]:
         return None
     best = min(live, key=lambda t: (len(t.sanitized), -int(t.confidence)))
     common = frozenset.intersection(*[t.sanitized for t in live])
-    return replace(best, sanitized=common) if common != best.sanitized else best
+    out = replace(best, sanitized=common) if common != best.sanitized else best
+    if len(live) > 1:
+        ways = set()
+        for t in live:
+            ways |= t.also
+            if t.steps:
+                ways.add((t.steps[0].file, t.sanitized))
+        main = out.steps[0].file if out.steps else None
+        ways = frozenset(w for w in ways if w[0] != main)
+        if ways != out.also:
+            out = replace(out, also=ways)
+    return out
 
 
 Env = Dict[str, Optional[Taint]]

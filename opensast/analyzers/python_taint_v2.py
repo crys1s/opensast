@@ -129,6 +129,11 @@ def key_name(path: str, key: tuple) -> str:
     return f"{path}[{key!r}]"
 
 
+def slot_parent(name: str) -> str:
+    """The container a slot key belongs to: ``d`` for ``d[('user',)]``."""
+    return name[:name.rindex("[(")]
+
+
 def _sig(t: Optional[Taint]):
     """What the fixpoint compares: trace steps differ between iterations but do not matter."""
     return None if t is None else (t.sanitized, t.confidence)
@@ -148,6 +153,13 @@ def join_into(states: Dict[int, Env], block: il.BasicBlock, out: Env) -> bool:
     changed = False
     new: Env = {}
     for k, a in old.items():
+        if k not in out and a is not None and "[(" in k:
+            whole = out.get(slot_parent(k))      # this path never split the slot off: it holds
+            if whole is not None:                # whatever the whole container holds there
+                m = merge(a, whole)
+                new[k] = m
+                changed = changed or _sig(m) != _sig(a)
+                continue
         if k in out:
             b = out[k]
             if a is b:                # unchanged on this path: the common case
@@ -155,7 +167,7 @@ def join_into(states: Dict[int, Env], block: il.BasicBlock, out: Env) -> bool:
                 continue
             m = merge(a, b)
             if a is not None and b is not None and _sig(a) == _sig(b) and len(b.steps) > len(a.steps):
-                m = b                 # equally tainted: keep the path that explains more
+                m = merge(b, a)       # equally tainted: keep the path that explains more
             new[k] = m
             if _sig(m) != _sig(a):
                 changed = True
@@ -165,7 +177,8 @@ def join_into(states: Dict[int, Env], block: il.BasicBlock, out: Env) -> bool:
             changed = True            # the known-clean fact about an attribute or key is lost
     for k, v in out.items():
         if k not in old and v is not None:
-            new[k] = v
+            whole = old.get(slot_parent(k)) if "[(" in k else None
+            new[k] = merge(v, whole) if whole is not None else v
             changed = True
     states[id(block)] = new
     return changed
@@ -197,6 +210,9 @@ class FunctionAnalysisV2(FunctionAnalysis):
         self.converged = True
         self.cur: Optional[il.Instr] = None      # the call instruction being applied
         self.exit_env: Env = {}                  # the state when the function returns
+        # the state at the end on the paths that carry on (not ended by exit(): stops_here)
+        self.fallthrough_env: Env = {}
+        self.fallthrough_consts: dict = {}
         # True once a field of an object is tracked; until then assignments skip the field copy
         self.has_fields = any("." in k for k in env)
         self.has_keys = False                    # True once a container slot is tracked
@@ -243,12 +259,25 @@ class FunctionAnalysisV2(FunctionAnalysis):
         self.exit_env = states.get(id(fn.exit), {})
         self.reporting = True
         self.return_taint = None
+        ft: Dict[int, Env] = {}
+        ftc: Dict[int, dict] = {}
         for b in fn.blocks:
             if id(b) in states:
                 self.env, self.consts = dict(states[id(b)]), dict(cstates[id(b)])
                 for ins in b.instrs:
                     self.transfer(ins)
+                if fn.exit in b.succs and not self.stops_here(b):
+                    for s, env, consts in self.out_edges(b):
+                        if s is fn.exit:
+                            join_into(ft, s, env)
+                            join_consts(ftc, s, consts)
+        self.fallthrough_env = ft.get(id(fn.exit), {})
+        self.fallthrough_consts = ftc.get(id(fn.exit), {})
         return self
+
+    def stops_here(self, b: il.BasicBlock) -> bool:
+        """True when ``b`` ends the whole run, not just this function (PHP's ``exit``)."""
+        return False
 
     # -- edges -------------------------------------------------------------------------------
 
@@ -277,7 +306,11 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 if env is self.env:
                     env, consts = dict(env), dict(consts)
                 kind, arg = action
-                if kind == "sanitize" and env.get(var) is not None:
+                split = kind == "sanitize" and var not in env and "[(" in var
+                if split and env.get(slot_parent(var)) is not None:
+                    env[var] = env[slot_parent(var)].sanitize(arg)   # the slot, split off
+                    self.has_keys = True
+                elif kind == "sanitize" and env.get(var) is not None:
                     env[var] = env[var].sanitize(arg)
                 elif kind == "const":
                     env[var] = None

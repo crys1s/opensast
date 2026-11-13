@@ -3,12 +3,14 @@ functions and classes, PHP's checks and conversions, quoting context, and how it
 a scan. Pack tests run everywhere; the rest need the optional extra
 (pip install 'opensast[php]')."""
 import os
+import re
 import shutil
 import tempfile
 import textwrap
 import unittest
 
 from opensast import packs
+from opensast import rules
 from opensast.engine import ScanOptions, parse_engines, scan
 from opensast.packs import php_model
 
@@ -94,6 +96,34 @@ class Engine(unittest.TestCase):
                                ("SAST-SQLI-001", 4), ("SAST-SQLI-001", 9), ("SAST-XSS-001", 7),
                                ("SAST-XSS-001", 21), ("SAST-XSS-001", 24)])
 
+    def test_heredoc_and_nowdoc_output_contexts(self):
+        # E3: heredocs interpolate like double-quoted strings (nowdocs do not), and the URL and
+        # <script> contexts where an HTML escaper does not help apply inside them too
+        got = self.scan("""\
+            <?php
+            $n = $_GET['n'];
+            $safe = htmlspecialchars($_GET['n']);
+            echo <<<EOT
+            <p>Hello {$n}</p>
+            EOT;
+            echo <<<EOT
+            <a href="{$safe}">link</a>
+            EOT;
+            echo <<<EOT
+            <script>var z = {$safe};</script>
+            EOT;
+            echo <<<EOT
+            <script>var s = '{$safe}';</script>
+            EOT;
+            echo <<<'EOT'
+            <p>{$n}</p>
+            EOT;
+            echo <<<EOT
+            <p>Hello {$safe}</p>
+            EOT;
+            """)
+        self.assertEqual(got, [("SAST-XSS-001", 4), ("SAST-XSS-001", 7), ("SAST-XSS-001", 10)])
+
     def test_escaping_only_protects_inside_quotes(self):
         got = self.scan("""\
             <?php
@@ -138,6 +168,64 @@ class Engine(unittest.TestCase):
         self.assertEqual(self.scan(src), [])
         self.assertEqual(self.scan(src, local=True), [("SAST-SQLI-001", 3), ("SAST-SQLI-001", 4)])
 
+
+PROBES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "probes", "php")
+EXPECT = re.compile(r"expect:\s*([A-Z0-9\-, ]+)")
+
+
+@unittest.skipUnless(HAVE_TS, "needs tree-sitter-php")
+class Probes(unittest.TestCase):
+    """For each topic under tests/probes/php (checks, include, session, ...): every ``expect:``
+    line under <topic>/vulnerable is reported on that line, and nothing else of the rules the
+    topic tests; <topic>/safe has none of them. Each folder is scanned as one project, so
+    includes and session values between its files are followed."""
+
+    def findings(self, folder, wanted_rules):
+        res = scan(folder, ScanOptions(engines={"php": "treesitter"}, scan_secrets=False))
+        self.assertEqual([e for e in res.errors if e["kind"] == "error"], [])
+        return {(os.path.relpath(f.file if os.path.isabs(f.file) else os.path.join(folder, f.file), folder)
+                 .replace(os.sep, "/"), f.line, f.rule.id) for f in res.findings if f.rule.id in wanted_rules}
+
+    @staticmethod
+    def expected(folder):
+        want = set()
+        for dirpath, _dirs, files in os.walk(folder):
+            for name in sorted(files):
+                path = os.path.join(dirpath, name)
+                rel = os.path.relpath(path, folder).replace(os.sep, "/")
+                with open(path, encoding="utf-8") as fh:
+                    for n, line in enumerate(fh, 1):
+                        m = EXPECT.search(line)
+                        want |= {(rel, n, r) for r in (m.group(1).replace(",", " ").split() if m else [])}
+        return want
+
+    def topics(self):
+        out = sorted(t for t in os.listdir(PROBES) if os.path.isdir(os.path.join(PROBES, t, "vulnerable")))
+        self.assertTrue(out)
+        return out
+
+    def test_vulnerable_probes_are_reported(self):
+        for topic in self.topics():
+            with self.subTest(topic=topic):
+                folder = os.path.join(PROBES, topic, "vulnerable")
+                want = self.expected(folder)
+                self.assertTrue(want)
+                self.assertEqual(self.findings(folder, {r for _f, _l, r in want}), want)
+
+    def test_safe_probes_are_clean(self):
+        for topic in self.topics():
+            with self.subTest(topic=topic):
+                tested = {r for _f, _l, r in self.expected(os.path.join(PROBES, topic, "vulnerable"))}
+                self.assertEqual(self.findings(os.path.join(PROBES, topic, "safe"), tested), set())
+
+    def test_a_finding_names_every_file_its_input_can_come_from(self):
+        res = scan(os.path.join(PROBES, "include", "vulnerable"),
+                   ScanOptions(engines={"php": "treesitter"}, scan_secrets=False))
+        incl = [f for f in res.findings if f.rule.id == "SAST-INCL-001"]
+        self.assertEqual(len(incl), 1)
+        files = {os.path.basename(incl[0].trace[0].file)} | \
+            {os.path.basename(p) for p in incl[0].to_dict().get("other_sources", [])}
+        self.assertEqual(files, {"low.php", "medium.php"})
 
 if __name__ == "__main__":
     unittest.main()

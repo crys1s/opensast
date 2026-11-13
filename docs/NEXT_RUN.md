@@ -4,6 +4,95 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## Engine work E0-E9 from EngineWork.md (13 November 2026, `autonomous` worktree, not committed)
+
+DVWA: recall 0.306 -> **0.944** (11 -> 34 of 36), precision 0.917 -> **1.0**. `bench/baseline.json`
+updated for DVWA only (`--only DVWA --write-baseline`, after each item); every other target
+unchanged after each item: the default gate passed, and SARD-PHP (0.59/0.699), SARD-PHP-2022
+(0.848/0.922) and the healthy PHP projects (laravel, PHPMailer, guzzle, koel) did not move.
+
+- **E0, per-element checks.** `is_numeric($octet[0])` (and the other type checks and validating
+  `filter_var()`) now refine that element only (`php_taint.slot_of`, a slot fact in
+  `python_taint_v2.out_edges`). The join now gives a slot that one path never split off the
+  container's taint on that path (`join_into`), so a check inside an `if` no longer clears the
+  element after the `if`. Fixes the `exec/source/impossible.php` false positive.
+- **E1, include/require flow.** At an include whose file can be worked out, the included file's
+  top-level code runs with the includer's variables, and what it leaves on the paths that carry
+  on (not those ended by `exit`/`die`: `stops_here`, `fallthrough_env`) comes back, joined over the
+  possible files. Paths are resolved from constants, `define()` in the flow, `__DIR__`/`__FILE__`,
+  `dirname()`, concatenation and interpolation, and variables only ever assigned constants
+  (DVWA's `switch` over levels); relative to the including file, then to the entry file. Depth
+  8, recursion guarded, at most 16 values per path, 20,000 nested runs per project. DVWA fi
+  0/3 -> 3/3, xss_r 0/3 -> 3/3.
+- **Every way in is kept.** `Taint.also` records the other files (with what each is sanitised
+  for) whose data merged into a value; a finding lists them as `other_sources` in the JSON
+  report, so one sink reached from `low.php` and `medium.php` names both, and an `impossible.php`
+  that escapes is not named.
+- **Scorer (owner's decision).** File-scope labels (`bench/score_labels.py`, only DVWA uses them)
+  are hit by a finding in the file, or by one whose trace starts in the file or lists it in
+  `other_sources`. Test: `tests/test_bench_labels.py`.
+- Probes: `tests/probes/php/{checks,include,session,stored,dom,upload,csrf,tokens,brute}/{vulnerable,safe}`;
+  `tests/test_php.py` `Probes` walks every topic and checks the rules each topic expects.
+  `tests/test_inline_scripts.py`, `tests/test_bench_labels.py`. Full suite 417 OK; probes for
+  upload, csrf, tokens and brute too.
+- Gate: default gate passed (exit 0). SARD-PHP 0.59/0.699 and SARD-PHP-2022 0.848/0.922
+  unchanged; healthy PHP (laravel, PHPMailer, guzzle, koel) unchanged findings.
+- **E2, session values set from the request.** `$_SESSION['k'] = <request data>` anywhere in the
+  project makes reads of the same constant key a source (`session value set from request data
+  (file:line)`, medium confidence, carrying the sanitisation of the stored value). Keys only set
+  from server values, and dynamic keys, stay trusted; `$_SESSION` is still a source everywhere only
+  with `--local-sources`. The stores are learned in a first pass (`PHPProject.compute_summaries`
+  runs every method's analysis, which `analyze()` reuses); when there are any, everything is
+  analysed once more. DVWA sqli 2/3 -> 3/3. Python `session[...]` and Java `setAttribute` are open.
+- **E3, heredocs.** Already worked (heredoc interpolation, nowdoc literal, URL and `<script>`
+  contexts); `test_heredoc_and_nowdoc_output_contexts` pins it.
+- **E4, stored XSS through a table.** At a SQL call (`mysqli_query`, `->query()`, ...) the query's
+  pieces are parsed: `INSERT INTO t (cols) VALUES (...)` / `UPDATE t SET c = ...` record which file
+  wrote untrusted data to which column and what it was sanitised for; a constant
+  `SELECT cols FROM t` marks its result, and rows fetched from it (`mysqli_fetch_*`, `->fetch*()`)
+  are `stored data from t.col (written at file:line)`, medium confidence, trace starting at the
+  write. Only HTML output is checked for stored data for now (`STORED_ONLY_FOR`); second-order SQL
+  injection is left for a later, separately gated step. No ORM; prepared statements with bound
+  parameters are not followed (DVWA impossible.php uses them and stays clean). DVWA xss_s 0/3 -> 3/3.
+- **E5, DOM XSS in inline scripts.** `opensast/inline_scripts.py` cuts `<script>` blocks that read
+  something the browser controls out of PHP pages, blanks the rest (lines kept) and gives them to
+  the JavaScript engine under the page's path. Finds DVWA's `xss_d/index.php:53`. DVWA's xss_d
+  labels are on `source/*.php`, which the flow never touches; by the owner's decision a label may
+  name `covered_by` files (`bench/labels/dvwa.json`), and the three vulnerable xss_d levels are
+  covered by `xss_d/index.php` (impossible.php is not mapped: the engine cannot tell that level's
+  page apart). DVWA xss_d 0/3 -> 3/3. `.html` and template files are not covered yet.
+- **E6, uploads** (the existing SAST-DESIGN-001, now with data flow in the PHP engine):
+  `move_uploaded_file()` to a name built from request data, in a function that compares no
+  request value with a file extension (`== "jpg"`, `in_array($ext, [...])`, `preg_match('/\.(png|jpg)$/')`).
+  A check of `$_FILES[..]['type']` does not count. DVWA upload 2/3 (high checks the extension of
+  the same name: quiet, as the brief expects); impossible clean.
+- **E7, missing CSRF protection** (new SAST-CSRF-001, CWE-352): an UPDATE/INSERT/DELETE driven by
+  request data (a tainted value, or a dynamic query in a function that reads `$_GET`/`$_POST`) in a
+  function or page, with what it includes, that checks no anti-CSRF token (`checkToken()`,
+  `*verify*token*`, `wp_verify_nonce`, `hash_equals($_SESSION['..token..'], ...)`, a comparison
+  with a session token). A Referer/Origin check is named as weak; GET is high severity. PHP pages
+  only: the framework-route version (middleware, Spring, Django, Express) is still to do and must
+  be measured on DVNA, NodeGoat, JuiceShop and RailsGoat first. DVWA csrf 2/3 (high uses
+  checkToken); it also reports DVWA's guestbook, bac and captcha pages, which change data with no
+  token (at captcha high a per-request CAPTCHA arguably blocks forgery: review).
+- **E8, predictable session tokens** (new SAST-SESS-001, CWE-330/340): `setcookie()` of a
+  session-like name with a value built only from counters (`$x++`, `$_SESSION['k']++`), `time()`,
+  `microtime()`, `uniqid()` without more_entropy, `date()`, and hashes of those; any CSPRNG part
+  makes it unpredictable (weak PRNGs stay with SAST-CRYPTO-003). Needed a frontend fix:
+  `$a['k']++` / `$o->n++` now write back (only `$x++` did). DVWA weak_id 3/3, impossible clean.
+- **E9, brute force on plain PHP logins** (SAST-RATE-001): a query on a users-like table with a
+  password condition, built from request data, in a function with no failed-attempt state (an SQL
+  text mentioning fail/attempt/lock), rate-limit or CAPTCHA call; `sleep()` is noted, not counted.
+  Prepared statements with bound parameters are not recognised as login queries yet. DVWA brute
+  3/3, impossible clean.
+- Docs: README (PHP engine), `opensast/checklists.py` (SESS-01, SESS-05), `docs/CWE_COVERAGE.md`
+  regenerated, and `docs/CHECKLIST_COVERAGE.md` rows 23, 42 and 45 (the owner checks that file
+  before it is published).
+- Windows fix (plan 1.3): redirected CLI output (`opensast cwe -f markdown > file`, a pipe) was
+  written in the ANSI code page and failed with UnicodeEncodeError on the check marks;
+  `cli._utf8_output()` now writes UTF-8 to files and pipes (a console is left alone). Checked from
+  Git Bash and Windows PowerShell 5.1; test: `tests/test_cli_output.py`. Full suite 418 OK.
+
 ## AI triage, Phases 1-4 (13 November 2026, `autonomous` worktree, not committed)
 
 `--triage` (an agent that annotates findings with a cited verdict) and `--triage-code` (looks

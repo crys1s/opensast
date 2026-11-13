@@ -287,36 +287,36 @@
    "commit": "a1978a2fed195acd093010af6395f86a281537ca",
    "scores": {
     "brute": {
-     "TP": 0,
+     "TP": 3,
      "FP": 0,
-     "FN": 3,
+     "FN": 0,
      "TN": 1,
-     "recall": 0.0,
-     "precision": null
+     "recall": 1.0,
+     "precision": 1.0
     },
     "csrf": {
-     "TP": 0,
+     "TP": 2,
      "FP": 0,
-     "FN": 3,
+     "FN": 1,
      "TN": 1,
-     "recall": 0.0,
-     "precision": null
+     "recall": 0.667,
+     "precision": 1.0
     },
     "exec": {
      "TP": 3,
-     "FP": 1,
+     "FP": 0,
      "FN": 0,
-     "TN": 0,
+     "TN": 1,
      "recall": 1.0,
-     "precision": 0.75
+     "precision": 1.0
     },
     "fi": {
-     "TP": 0,
+     "TP": 3,
      "FP": 0,
-     "FN": 3,
+     "FN": 0,
      "TN": 1,
-     "recall": 0.0,
-     "precision": null
+     "recall": 1.0,
+     "precision": 1.0
     },
     "open_redirect": {
      "TP": 3,
@@ -327,11 +327,11 @@
      "precision": 1.0
     },
     "sqli": {
-     "TP": 2,
+     "TP": 3,
      "FP": 0,
-     "FN": 1,
+     "FN": 0,
      "TN": 1,
-     "recall": 0.667,
+     "recall": 1.0,
      "precision": 1.0
     },
     "sqli_blind": {
@@ -343,52 +343,52 @@
      "precision": 1.0
     },
     "upload": {
-     "TP": 0,
+     "TP": 2,
      "FP": 0,
-     "FN": 3,
+     "FN": 1,
      "TN": 1,
-     "recall": 0.0,
-     "precision": null
+     "recall": 0.667,
+     "precision": 1.0
     },
     "weak_id": {
-     "TP": 0,
+     "TP": 3,
      "FP": 0,
-     "FN": 3,
+     "FN": 0,
      "TN": 1,
-     "recall": 0.0,
-     "precision": null
+     "recall": 1.0,
+     "precision": 1.0
     },
     "xss_d": {
-     "TP": 0,
+     "TP": 3,
      "FP": 0,
-     "FN": 3,
+     "FN": 0,
      "TN": 1,
-     "recall": 0.0,
-     "precision": null
+     "recall": 1.0,
+     "precision": 1.0
     },
     "xss_r": {
-     "TP": 0,
+     "TP": 3,
      "FP": 0,
-     "FN": 3,
+     "FN": 0,
      "TN": 1,
-     "recall": 0.0,
-     "precision": null
+     "recall": 1.0,
+     "precision": 1.0
     },
     "xss_s": {
-     "TP": 0,
+     "TP": 3,
      "FP": 0,
-     "FN": 3,
+     "FN": 0,
      "TN": 1,
-     "recall": 0.0,
-     "precision": null
+     "recall": 1.0,
+     "precision": 1.0
     },
     "_overall": {
-     "TP": 11,
-     "FP": 1,
-     "FN": 25,
-     "TN": 11,
-     "recall": 0.306,
-     "precision": 0.917
+     "TP": 34,
+     "FP": 0,
+     "FN": 2,
+     "TN": 12,
+     "recall": 0.944,
+     "precision": 1.0
     }
    }
   },

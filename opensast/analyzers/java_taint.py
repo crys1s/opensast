@@ -767,8 +767,20 @@ class JavaProject:
                 f = Finding(rule, hit.file, hit.line, hit.column, msg, hit.snippet, rule.severity, t.confidence,
                             trace=list(t.steps))
                 key = (rule.id, hit.file, hit.line)
-                if key not in findings or findings[key].confidence < f.confidence:
-                    findings[key] = f
+                others = t.other_sources(hit.category)
+                if t.steps:
+                    others.add(t.steps[0].file)                  # its own way in, if it is not kept as the trace
+                old = findings.get(key)
+                if old is not None:                          # the same sink reached from another way in
+                    others |= set(filter(None, old.extra.get("_other_sources", "").split("\n")))
+                    if old.trace:
+                        others.add(old.trace[0].file)
+                if old is None or old.confidence < f.confidence:
+                    findings[key] = old = f
+                if old.trace:
+                    others.discard(old.trace[0].file)
+                if others:
+                    old.extra["_other_sources"] = "\n".join(sorted(others))
         return list(findings.values())
 
     def _too_deep(self, m: JavaMethod, where: str):

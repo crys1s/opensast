@@ -167,6 +167,17 @@ _RULES = [
     Rule("SAST-AUTHZ-001", "csrf-protection-disabled",
          "Cross-site request forgery protection is turned off.", 352, S.MEDIUM, "access-control",
          "Keep CSRF middleware enabled; exempt only stateless, token-authenticated API endpoints.", owasp=_A01),
+    Rule("SAST-CSRF-001", "missing-csrf-protection",
+         "A request handler changes stored data (an UPDATE, INSERT or DELETE with request values) and checks no "
+         "anti-CSRF token.", 352, S.MEDIUM, "access-control",
+         "Check a per-session token on every state-changing request (hash_equals($_SESSION['token'], $_POST['token'])) "
+         "or use the framework's CSRF middleware; a Referer check is not enough, and GET must not change state.",
+         owasp=_A01),
+    Rule("SAST-SESS-001", "predictable-session-token",
+         "A session or token cookie is set to a value built only from a counter, the time or other guessable inputs.",
+         330, S.HIGH, "auth",
+         "Generate session ids and tokens with a CSPRNG (bin2hex(random_bytes(32)), session_regenerate_id()), never "
+         "from a counter, time(), uniqid() or a hash of those.", owasp=_A02, cwes=(340,)),
     Rule("SAST-AUTHZ-002", "permissive-file-permissions",
          "A file or directory is made world-writable or world-readable.", 732, S.MEDIUM, "access-control",
          "Use the least permissive mode that works (e.g. 0o600 for secrets, 0o755 for executables).", owasp=_A01),
