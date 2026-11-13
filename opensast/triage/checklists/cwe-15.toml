@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "External control of a setting"
+cwe = 15
+kinds = ["setting"]
+
+[[question]]
+id = "setting_control"
+text = "Does the value choose which setting is changed or its value (catalog, schema, system property)?"
+
+[[question]]
+id = "allow_list"
+text = "Is the value restricted to a fixed allow-list?"

@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Cross-site scripting"
+cwe = 79
+kinds = ["xss"]
+
+[[question]]
+id = "auto_escape"
+text = "Does the template or framework escape the value automatically for this output context?"
+
+[[question]]
+id = "context"
+text = "Which context does the value land in (HTML body, attribute, JavaScript, URL), and is the escaping right for it?"
+
+[[question]]
+id = "content_type"
+text = "Is the response HTML at all (not JSON, text/plain or a download)?"

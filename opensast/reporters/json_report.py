@@ -14,4 +14,6 @@ def render(result, **_) -> str:
         **({"ai_summary": result.ai_summary} if getattr(result, "ai_summary", None) else {}),
         **({"ai": {k: v for k, v in result.ai.__dict__.items() if k != "dry_run"}}
            if getattr(result, "ai", None) is not None else {}),
+        **({"triage": result.triage.to_dict()} if getattr(result, "triage", None) is not None else {}),
+        **({"triage_leads": result.triage_leads} if getattr(result, "triage_leads", None) else {}),
     }, indent=2)

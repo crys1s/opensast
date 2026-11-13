@@ -7,7 +7,8 @@ from __future__ import annotations
 import html
 
 from .. import __version__, rules
-from .common import SEVERITY_ORDER, VERDICT_LABEL, by_file, generated_at, owasp_label
+from .common import (LEADS_NOTE, LEADS_TITLE, SEVERITY_ORDER, TRIAGE_LABEL, VERDICT_LABEL, by_file, found_via_note,
+                     generated_at, owasp_label, triage_head)
 
 CSS = """
 :root{--bg:#fbfbfa;--fg:#1d1d1f;--muted:#6b6b70;--line:#e3e3e0;--card:#fff;--code:#f4f4f2;
@@ -41,7 +42,7 @@ pre{background:var(--code);border-radius:6px;padding:10px 12px;overflow:auto;fon
 ol.flow{margin:6px 0 0;padding-left:22px;font-size:13px}ol.flow code{font-size:12px}
 .box{border-radius:6px;padding:8px 12px;margin:10px 0;background:var(--code);font-size:14px}
 .box .k{font-weight:600}.v-true_positive{border-left:3px solid var(--crit)}.v-false_positive{border-left:3px solid var(--ok)}
-.v-uncertain,.v-agent_reported{border-left:3px solid var(--med)}.ai{border-left:3px solid var(--low)}
+.v-uncertain,.v-agent_reported,.v-needs_human{border-left:3px solid var(--med)}.ai{border-left:3px solid var(--low)}
 .supp{opacity:.6}.note{color:var(--muted);font-size:12px}.summary-ai{background:var(--card);border:1px solid var(--line);
 border-radius:10px;padding:14px 16px;white-space:pre-wrap}footer{margin-top:40px;color:var(--muted);font-size:12px}
 a{color:var(--low)}
@@ -62,7 +63,42 @@ def e(x) -> str:
     return html.escape(str(x), quote=True)
 
 
+def _triage_box(t: dict) -> str:
+    box = []
+    if t.get("found_via"):
+        box.append(f'<div class="box v-needs_human">{e(found_via_note(t))}</div>')
+    if t.get("verdict"):
+        b = [f'<div class="box v-{e(t["verdict"])}"><span class="k">{e(triage_head(t))}</span>']
+        if t.get("reason"):
+            b.append(f"<div>{e(t['reason'])}</div>")
+        if t.get("evidence"):
+            b.append("<ul>" + "".join(f"<li><code>{e(x.get('file', ''))}:{e(x.get('line', ''))}</code> "
+                                      f"<code>{e(x.get('quote', ''))}</code></li>" for x in t["evidence"][:4]) + "</ul>")
+        if t.get("fix"):
+            b.append(f"<div><span class='k'>Suggested fix:</span></div><pre><code>{e(t['fix'])}</code></pre>")
+        box.append("".join(b) + "</div>")
+    return "".join(box)
+
+
+def _leads(leads) -> str:
+    items = []
+    for ld in leads:
+        loc = ld["location"]
+        ev = "".join(f"<li><code>{e(x.get('file', ''))}:{e(x.get('line', ''))}</code> <code>{e(x.get('quote', ''))}</code></li>"
+                     for x in ld.get("evidence", [])[:3])
+        items.append(f'<div class="box v-needs_human"><span class="k">{e(ld["title"])}</span> '
+                     f'<span class="where">{e(loc["file"])}:{loc["lines"][0]}</span> '
+                     f'<span class="note">{e(ld["lead_id"])} · {e(ld["kind"])} · needs human</span>'
+                     + (f"<div>{e(ld['reason'])}</div>" if ld.get("reason") else "")
+                     + (f"<ul>{ev}</ul>" if ev else "")
+                     + (f"<div class='note'>proposed rule {e(ld['suggested_rule'])} (opensast packs proposals)</div>"
+                        if ld.get("suggested_rule") else "") + "</div>")
+    return (f'<h2>{e(LEADS_TITLE)} ({len(leads)}), not counted by --fail-on</h2><div class="note">{e(LEADS_NOTE)}</div>'
+            + "".join(items))
+
+
 def _finding(f) -> str:
+    t = getattr(f, "triage", None) or {}
     owasp = rules.owasp_code(f.rule)
     text = " ".join([f.file, f.rule.id, f.rule.name, f.rule.cwe_id, f.message]).lower()
     parts = [f'<details class="f sev-{f.severity.name}{" supp" if f.suppressed else ""}" data-sev="{f.severity.name}" '
@@ -71,7 +107,10 @@ def _finding(f) -> str:
              f'<span class="where">line {f.line}</span>'
              + ('<span class="note">suppressed</span>' if f.suppressed else "")
              + (f'<span class="note">review: {e(VERDICT_LABEL.get(f.review["verdict"], f.review["verdict"]))}</span>'
-                if f.review else "") + "</summary>",
+                if f.review else "")
+             + (f'<span class="note">AI: {e(TRIAGE_LABEL.get(t["verdict"], t["verdict"]))}</span>'
+                if t.get("verdict") else "")
+             + ('<span class="note">via proposed rule</span>' if t.get("found_via") else "") + "</summary>",
              '<div class="body">',
              f'<div class="tags">{e(f.rule.id)} · <a href="https://cwe.mitre.org/data/definitions/{f.rule.cwe}.html" '
              f'rel="noopener noreferrer">{e(f.rule.cwe_id)}</a>' + (f" · OWASP {e(owasp)}" if owasp else "")
@@ -98,6 +137,8 @@ def _finding(f) -> str:
         if r.get("fix"):
             box.append(f"<div><span class='k'>Suggested fix:</span></div><pre><code>{e(r['fix'])}</code></pre>")
         parts.append("".join(box) + "</div>")
+    if t:
+        parts.append(_triage_box(t))
     ai = getattr(f, "ai", None)
     if ai:
         box = ['<div class="box ai"><span class="k">AI explanation</span>'
@@ -128,6 +169,10 @@ def render(result, **_) -> str:
     review = getattr(result, "review", None)
     if review is not None:
         body.append(f'<h2>Agentic review</h2><div class="box">{e(review.line())}</div>')
+    triage = getattr(result, "triage", None)
+    if triage is not None:
+        body.append(f'<h2>AI triage</h2><div class="box">{e(triage.line())}</div><div class="note">Annotations only: '
+                    "the engine's findings, severities and exit code are unchanged.</div>")
     tables = []
     if s.get("by_owasp"):
         rows = "".join(f"<tr><td>{e(owasp_label(k))}</td><td class='n'>{v}</td></tr>" for k, v in s["by_owasp"].items())
@@ -154,6 +199,8 @@ def render(result, **_) -> str:
             body.append(f'<section class="file"><h3>{e(path)}</h3>' + "".join(_finding(f) for f in fs) + "</section>")
     else:
         body.append("<p>No findings.</p>")
+    if getattr(result, "triage_leads", None):
+        body.append(_leads(result.triage_leads))
     if result.errors:
         rows = "".join(f"<tr><td><code>{e(x['file'])}</code></td><td>{e(x['error'])}</td></tr>" for x in result.errors)
         body.append(f"<h2>Files not fully analysed</h2><table>{rows}</table>")

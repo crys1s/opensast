@@ -4,6 +4,30 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## AI triage, Phases 1-4 (13 November 2026, `autonomous` worktree, not committed)
+
+`--triage` (an agent that annotates findings with a cited verdict) and `--triage-code` (looks
+where the engine was silent, proposes model-pack entries, confirms them by an engine re-run and
+reports the rest as AI-only leads) are built, with the `packs proposals|approve|reject`
+subcommands, `--triage-only`, `--triage-diff`, `--triage-show` and the `[triage]` settings. New
+code is in `opensast/triage/`. Engine changes are opt-in: `ScanOptions.record_unmodelled`, and
+`.opensast/packs/local.toml` is loaded when present. Tests: `tests/test_triage.py` (47, mocked
+model), full suite 382 OK. Never run against a live model; that check and Phase 5 (feedback,
+`triage review`/`stats`, deprecating `--review-gate`) are open. Details, decisions and open items:
+`docs/AI_TRIAGE_NOTES.md`. This also addresses plan item 1.5 in part: the new layer is fully
+tested offline, but the live check is still to do.
+
+## Scan progress and logging (13 November 2026, `autonomous` worktree, not committed)
+
+`--progress auto|bar|log|off` and `--log-file FILE` (`opensast/progress.py`). The scan reports its
+phases (discovery, reading files, each tree-sitter engine's types, summary rounds and taint
+analysis, the Python call graph and analysis, secrets, routes, filtering, AI triage and the
+code-triage re-run) with an ETA based on the phase's average rate. The default `auto` is silent
+unless stderr is a terminal, so tests, benchmarks and reports are unchanged. With no reporter
+installed, library calls hit a no-op. Tests: `tests/test_progress.py` (20); full suite 404 OK.
+Checked on `samples/vulnerable` and JuiceShop: same findings in every mode and no measurable
+overhead. The log's per-phase timing table is a starting point for plan item 1.6.
+
 ## NIST's full downloads wired in (12 November 2026, first run on Windows)
 
 The six zips from samate.nist.gov in `%USERPROFILE%\opensast-bench\Downloads`:

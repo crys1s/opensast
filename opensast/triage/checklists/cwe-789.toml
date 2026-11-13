@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Uncontrolled memory allocation"
+cwe = 789
+kinds = ["alloc"]
+
+[[question]]
+id = "bounded"
+text = "Is the attacker-chosen size checked against a maximum before the allocation?"
+
+[[question]]
+id = "overflow"
+text = "Can the size computation overflow before the allocation?"

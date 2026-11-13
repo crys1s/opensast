@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "HTTP header injection"
+cwe = 113
+kinds = ["header"]
+
+[[question]]
+id = "crlf_stripped"
+text = "Are CR and LF characters removed or rejected before the value goes into a header?"
+
+[[question]]
+id = "framework_rejects"
+text = "Does the framework or server reject header values with line breaks?"

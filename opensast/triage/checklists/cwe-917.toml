@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Expression language injection"
+cwe = 917
+kinds = ["el"]
+
+[[question]]
+id = "expression_source"
+text = "Does the value become part of an expression that is evaluated (SpEL, OGNL, EL, MVEL)?"
+
+[[question]]
+id = "allow_list"
+text = "Is the value restricted to a strict pattern before use?"

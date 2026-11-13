@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Path traversal"
+cwe = 22
+kinds = ["path"]
+
+[[question]]
+id = "normalised_checked"
+text = "Is the joined path normalised (realpath/canonical) and checked to stay under a base directory after the join?"
+
+[[question]]
+id = "basename_only"
+text = "Is only a file name kept (basename, secure_filename) so separators and '..' are removed?"
+
+[[question]]
+id = "allow_list"
+text = "Is the value mapped to a fixed set of files or ids instead of used as a path?"

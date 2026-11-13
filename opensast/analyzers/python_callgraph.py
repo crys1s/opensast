@@ -31,6 +31,7 @@ import ast
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Set, Tuple
 
+from .. import progress
 from ..ir import il
 from ..ir.lower_python import lower_body
 from ..models import Confidence
@@ -349,11 +350,16 @@ class CallGraph:
 
     def compute_summaries(self):
         p = self.p
-        for comp in self.sccs():
+        comps = self.sccs()
+        prog = progress.current()
+        tick = prog.ticker("python: call summaries", sum(len(c) for c in comps), "functions")
+        for comp in comps:
             recursive = len(comp) > 1 or comp[0] in self.edges.get(id(comp[0].node), [])
-            for _ in range(MAX_SCC_ROUNDS if recursive else 1):
+            for rnd in range(MAX_SCC_ROUNDS if recursive else 1):
                 changed = False
                 for info in comp:
+                    if prog.active and rnd == 0:
+                        tick(f"{info.module.path}: {info.node.name}")
                     try:
                         new = self.summarise(info)
                     except RecursionError:

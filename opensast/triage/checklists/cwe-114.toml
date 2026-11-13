@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Library injection"
+cwe = 114
+kinds = ["lib"]
+
+[[question]]
+id = "path_control"
+text = "Does the value control which library or module is loaded?"
+
+[[question]]
+id = "allow_list"
+text = "Is the value mapped to a fixed set of libraries?"

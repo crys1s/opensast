@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "OS command injection"
+cwe = 78
+kinds = ["cmd"]
+
+[[question]]
+id = "shell"
+text = "Is the command run through a shell (shell=True, sh -c, a single command string) rather than as an argument list?"
+
+[[question]]
+id = "leading_dash"
+text = "Can the value start with '-' and be read as an option by the program?"
+
+[[question]]
+id = "allow_list"
+text = "Is the value checked against a fixed allow-list or strict pattern before use?"

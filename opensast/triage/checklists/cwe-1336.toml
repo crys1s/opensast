@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Server-side template injection"
+cwe = 1336
+kinds = ["ssti"]
+
+[[question]]
+id = "template_source"
+text = "Does the value become template source that is compiled, or only a variable rendered by a fixed template?"
+
+[[question]]
+id = "sandbox"
+text = "Is a sandboxed environment used, and does it block attribute access to internals?"

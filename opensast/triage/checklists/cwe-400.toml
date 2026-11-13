@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Uncontrolled resource consumption"
+cwe = 400
+kinds = ["dos"]
+
+[[question]]
+id = "bounded"
+text = "Is the attacker-chosen size, count or delay capped before use?"
+
+[[question]]
+id = "authenticated"
+text = "Is the code reachable only by authenticated or trusted callers?"

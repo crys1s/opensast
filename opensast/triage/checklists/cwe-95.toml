@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Code injection"
+cwe = 95
+kinds = ["code"]
+
+[[question]]
+id = "reaches_eval"
+text = "Does the value reach eval/exec/Function/template compilation, or only data positions?"
+
+[[question]]
+id = "allow_list"
+text = "Is the value checked against a fixed allow-list before use?"

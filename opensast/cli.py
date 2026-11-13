@@ -16,7 +16,7 @@ import json
 import os
 import sys
 
-from . import __version__, rules
+from . import __version__, progress, rules
 from .engine import ScanOptions, compare_engines, parse_engines, scan, scan_git_history
 from .models import Confidence, Severity
 from .reporters import RENDERERS
@@ -56,6 +56,14 @@ def _common(s: argparse.ArgumentParser, fail_default: str = "high", confidence_d
                     help=f"exit with code 1 if a finding at or above this severity remains (default: {fail_default})")
     ci.add_argument("--baseline", help="JSON report from an earlier scan; its findings are not reported again")
     ci.add_argument("--write-baseline", metavar="FILE", help="write the current findings as a baseline and exit 0")
+    lg = s.add_argument_group("progress and logging (on stderr; the report is unchanged)")
+    lg.add_argument("--progress", choices=list(progress.MODES), default="auto",
+                    help="bar: one live status line (phase, done/total, time left, current file); log: timestamped "
+                         "lines every few seconds, for CI; off: nothing; auto (default): bar when stderr is a "
+                         "terminal, otherwise off")
+    lg.add_argument("--log-file", metavar="FILE",
+                    help="append a timestamped log of the scan to FILE: phases and their times, progress every "
+                         "10 s, slow files, every skipped or failed file")
     s._report_group = out
     s.add_argument("--config", metavar="FILE",
                    help="settings file (default: .opensast.toml in the current directory, if there is one); "
@@ -202,6 +210,36 @@ def _parser() -> argparse.ArgumentParser:
     rv.add_argument("--review-gate", action="store_true",
                     help="findings the agent judges false positive with high confidence do not count for "
                          "--fail-on (they are still reported)")
+    tr = s.add_argument_group(
+        "AI triage (optional, off by default; sends traces and the code the agent reads to a model)",
+        "--triage: a bounded agent checks each finding and adds a verdict (true positive, false positive, needs "
+        "human) with cited evidence and a fix. --triage-code: looks where the engine was silent and proposes "
+        "model-pack entries, which count only once the engine confirms them with a trace and a human approves "
+        "them (opensast packs approve). Annotations only: findings, severities and the exit code never change. "
+        "Uses --ai-provider, --ai-region, --ai-aws-profile and --ai-dry-run; settings in [triage] of .opensast.toml.")
+    tr.add_argument("--triage", action="store_true", help="triage the engine's findings with an LLM agent")
+    tr.add_argument("--triage-code", action="store_true",
+                    help="also look for what the engine missed (unmodelled calls, libraries, quiet routes, auth logic)")
+    tr.add_argument("--triage-model-fast", metavar="ID",
+                    help="model for the first pass (default us.anthropic.claude-haiku-5-5; claude-haiku-5-5 with anthropic)")
+    tr.add_argument("--triage-model-strong", metavar="ID",
+                    help="model for escalations (default us.anthropic.claude-sonnet-5-5; claude-sonnet-5-5 with anthropic)")
+    tr.add_argument("--triage-escalate", metavar="WHEN",
+                    help="when the strong model takes over: unsure, high, always, never, or a comma list (default unsure,high)")
+    tr.add_argument("--triage-min-confidence", type=float, metavar="X",
+                    help="verdicts below this confidence become needs human (default 0.7)")
+    tr.add_argument("--triage-max-tool-calls", type=int, metavar="N", help="tool calls per finding (default 5)")
+    tr.add_argument("--triage-max-findings", type=int, metavar="N",
+                    help="finding groups triaged, most severe first (default 200)")
+    tr.add_argument("--triage-budget-usd", type=float, metavar="USD",
+                    help="stop calling models at this metered cost (default 10)")
+    tr.add_argument("--triage-cache", metavar="FILE",
+                    help="verdict cache (default .opensast/triage-cache.sqlite in the scanned folder; '' turns it off)")
+    tr.add_argument("--triage-only", metavar="REPORT.json", help="triage an existing JSON report without rescanning")
+    tr.add_argument("--triage-show", choices=["all", "true", "needs-human", "hide-false"],
+                    help="which triaged findings the report shows (display only: --fail-on still counts every finding)")
+    tr.add_argument("--triage-diff", metavar="BASE_REF",
+                    help="code triage only on files changed since this git ref (PR mode); implies --triage-code")
     s._report_group.add_argument("--no-trace", action="store_true", help="do not print data-flow traces in text output")
     _secret_options(s, "--verify-secrets")
 
@@ -230,7 +268,16 @@ def _parser() -> argparse.ArgumentParser:
     i = sub.add_parser("il", help="print the IL and control-flow graph of a Python file (what the Python engine analyses)")
     i.add_argument("file")
     i.add_argument("--function", metavar="NAME", help="only this function (use Class.method for methods)")
-    pk = sub.add_parser("packs", help="list the model packs an engine loads, and validate extra ones")
+    pk = sub.add_parser("packs", help="list the model packs an engine loads, and review AI-proposed entries",
+                        description="opensast packs [list]: the packs an engine loads. opensast packs proposals: the "
+                                    "entries AI code triage proposed (.opensast/packs/proposed.toml). opensast packs "
+                                    "approve ID: move one into .opensast/packs/local.toml, which every scan loads. "
+                                    "opensast packs reject ID: mark it rejected.")
+    pk.add_argument("action", nargs="?", choices=["list", "proposals", "approve", "reject"], default="list")
+    pk.add_argument("entry", nargs="?", metavar="ID", help="with approve or reject: the proposal id")
+    pk.add_argument("--root", default=".", metavar="DIR", help="the project folder holding .opensast/ (default: .)")
+    pk.add_argument("--yes", action="store_true",
+                    help="with approve: confirm a sanitiser after reading the findings it would hide")
     pk.add_argument("--models", action="append", default=[], metavar="PATH", help="also load these packs")
     pk.add_argument("--language", choices=["python", "java", "csharp", "php", "javascript", "go", "c"], default="python",
                     help="which engine's packs (java, csharp, php: the tree-sitter engines)")
@@ -620,6 +667,8 @@ def main(argv=None) -> int:
     if args.command == "il":
         return _print_il(args)
     if args.command == "packs":
+        if args.action != "list":
+            return _packs_action(args)
         return _print_packs(args)
     if args.command == "routes":
         return _print_routes(args)
@@ -635,6 +684,13 @@ def main(argv=None) -> int:
         print(f"error: {target} does not exist", file=sys.stderr)
         return EXIT_ERROR
 
+    try:
+        reporter = progress.make(args.progress, args.log_file)
+    except OSError as exc:
+        print(f"error: --log-file: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    progress.install(reporter)
+    failed = False
     try:
         opts = ScanOptions(
             excludes=args.exclude,
@@ -669,19 +725,37 @@ def main(argv=None) -> int:
                 return _print_compare(compare_engines(target, opts, opts.engines))
             review_opts, provider = _review_setup(args)      # fail before scanning on a bad setup
             ai_opts, ai_provider = _ai_setup(args)
-            result = scan(target, opts)
+            triage_opts = _triage_setup(args, argv)
+            if triage_opts is not None and triage_opts.code:
+                opts.record_unmodelled = True
+            if args.triage_only:
+                from .triage import report as triage_report
+                result = triage_report.load(args.triage_only, opts)
+            else:
+                result = scan(target, opts)
             if review_opts is not None and not args.write_baseline:
+                reporter.phase("AI review (--review)")
                 _run_review(result, review_opts, provider)
             if ai_opts is not None and not args.write_baseline:
+                reporter.phase("AI helper (--ai-explain, --ai-summary)")
                 _run_ai(result, ai_opts, ai_provider)
+            if triage_opts is not None and not args.write_baseline:
+                reporter.phase("AI triage: selecting what to send")
+                _run_triage(result, triage_opts, opts)
         elif git_mode:
             result = scan_git_history(target, opts, args.branch, args.since_commit, args.max_depth)
         else:
             opts.secrets_only = True
             result = scan(target, opts)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:   # packs.ModelError is a ValueError
+        failed = True
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        progress.uninstall("stopped" if failed else "finished")
     if git_mode and result.errors and not result.findings and result.files_scanned == 0:
         print(f"error: {result.errors[0]['error']}", file=sys.stderr)
         return EXIT_ERROR
@@ -693,7 +767,8 @@ def main(argv=None) -> int:
         return EXIT_OK
 
     use_color = args.color == "always" or (args.color == "auto" and not args.output and sys.stdout.isatty())
-    report = RENDERERS[args.format](result, color=use_color, show_trace=not getattr(args, "no_trace", False))
+    shown = _triage_view(result, getattr(args, "triage_show", None))
+    report = RENDERERS[args.format](shown, color=use_color, show_trace=not getattr(args, "no_trace", False))
     if args.output:
         with open(args.output, "w", encoding="utf-8") as fh:
             fh.write(report)
@@ -705,8 +780,122 @@ def main(argv=None) -> int:
         threshold = Severity[args.fail_on]
         gate = getattr(args, "review_gate", False)
         from .review import gated_out
-        if any(f.severity >= threshold and not f.suppressed and not (gate and gated_out(f)) for f in result.findings):
+        from .triage import counts_for_fail_on
+        if any(f.severity >= threshold and not f.suppressed and not (gate and gated_out(f)) and counts_for_fail_on(f)
+               for f in result.findings):
             return EXIT_FINDINGS
+    return EXIT_OK
+
+
+def _triage_setup(args, argv):
+    """TriageOptions when --triage, --triage-code, --triage-diff, --triage-only or [triage] enabled is on."""
+    if args.command != "scan":
+        return None
+    from .triage import config as tconfig
+    o = tconfig.from_config(tconfig.read_config(getattr(args, "config", None)))
+    argv = sys.argv[1:] if argv is None else argv
+    if not any(a == "--ai-provider" or a.startswith("--ai-provider=") for a in argv) and args.ai_provider == "bedrock":
+        args = argparse.Namespace(**{**vars(args), "ai_provider": None})   # the default: let [triage] provider win
+    if getattr(args, "triage_diff", None):
+        args.triage_code = True
+    tconfig.apply_cli(o, args)
+    if not o.enabled:
+        return None
+    if args.triage_only and o.code:
+        raise ValueError("--triage-only re-triages a report's findings; --triage-code needs a scan (drop --triage-only)")
+    from .triage import bedrock
+    if o.dry_run or bedrock.transport is not None:
+        return o
+    if o.provider == "bedrock":
+        from importlib import util
+        if util.find_spec("boto3") is None:
+            raise ValueError("--triage: Amazon Bedrock needs boto3: pip install boto3 (or use --ai-provider anthropic)")
+    elif not os.environ.get("ANTHROPIC_API_KEY"):
+        raise ValueError("--triage: --ai-provider anthropic needs the ANTHROPIC_API_KEY environment variable")
+    return o
+
+
+def _run_triage(result, o, scan_opts):
+    from . import triage
+    summary = triage.run(result, o, scan_opts)
+    result.triage = summary
+    print(summary.line(), file=sys.stderr)
+    if summary.dry_run is not None:
+        d = summary.dry_run
+        print("\n--- system prompt (cached prefix) ---\n" + d["system"], file=sys.stderr)
+        print("\n--- repository summary (cached) ---\n" + d["repo_summary"], file=sys.stderr)
+        for item in d["payloads"]:
+            print(f"\n--- would send for {item['finding_id']} ({item['rule']} at {item['location']}, "
+                  f"{item['group_size']} finding(s)) ---\n{item['request']}", file=sys.stderr)
+        if d.get("code") is not None:
+            print(f"\n--- code triage: {d['code']['candidates']} candidate(s) ---", file=sys.stderr)
+            for c in d["code"]["list"]:
+                print(f"  [type {c['type']}] {c['title']}  {c['file']}:{c['line']}", file=sys.stderr)
+        est = d["estimate"]
+        print(f"\n--- cost estimate: about ${est.get('total_usd', 0):.2f} ---", file=sys.stderr)
+        if est.get("assumptions"):
+            print(est["assumptions"], file=sys.stderr)
+        for line in d["model_check"]:
+            print(f"model check: {line}", file=sys.stderr)
+    for e in summary.errors[:5]:
+        print(f"triage: {e}", file=sys.stderr)
+
+
+def _triage_view(result, show):
+    """--triage-show filters what the report displays; the exit code still counts every finding."""
+    if not show or show == "all" or getattr(result, "triage", None) is None:
+        return result
+    from dataclasses import replace
+    keep = {"true": ("true_positive",), "needs-human": ("needs_human",),
+            "hide-false": ("true_positive", "needs_human", None)}[show]
+    shown = [f for f in result.findings if (f.triage or {}).get("verdict") in keep]
+    view = replace(result, findings=shown)
+    view.triage_hidden = len(result.findings) - len(shown)
+    return view
+
+
+def _packs_action(args) -> int:
+    from .triage import proposals
+    root = os.path.abspath(args.root)
+    if args.action == "proposals":
+        entries = proposals.load(proposals.paths(root)[0])
+        if not entries:
+            print("no proposals (AI code triage writes them to .opensast/packs/proposed.toml)")
+            return EXIT_OK
+        for e in entries:
+            target = e.kind or ",".join(e.safe_for) or e.label or ""
+            print(f"{e.id:<28} {e.status:<12} {e.section:<9} {e.language:<10} {e.call}  {target}"
+                  + (f"  arg {e.arg}" if e.section == "sinks" else "")
+                  + (f"  confirmed by {len(e.confirmed_findings)} finding(s)" if e.confirmed_findings else ""))
+            if e.evidence:
+                print(f"{'':<28} evidence: {e.evidence[:160]}")
+            if e.note:
+                print(f"{'':<28} {e.note}")
+        print("\nopensast packs approve ID   moves an entry into .opensast/packs/local.toml (loaded by every scan)")
+        print("opensast packs reject ID    marks it rejected")
+        return EXIT_OK
+    if not args.entry:
+        print(f"error: opensast packs {args.action} needs a proposal id (see opensast packs proposals)", file=sys.stderr)
+        return EXIT_ERROR
+    try:
+        if args.action == "reject":
+            e = proposals.reject(root, args.entry)
+            print(f"rejected {e.id}")
+            return EXIT_OK
+        entries = {e.id: e for e in proposals.load(proposals.paths(root)[0])}
+        e = entries.get(args.entry)
+        if e is not None and e.section == "sanitisers" and not args.yes:
+            hidden = proposals.would_hide(root, e)
+            print(f"{e.id} is a sanitiser: approving it hides {len(hidden)} finding(s):")
+            for f in hidden:
+                print(f"  {f.file}:{f.line}  {f.rule.id} {f.rule.name}")
+            print("not approved: re-run with --yes to approve it")
+            return EXIT_FINDINGS
+        e = proposals.approve(root, args.entry)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    print(f"approved {e.id}: written to {proposals.paths(root)[1]}; every scan of {root} now loads it")
     return EXIT_OK
 
 

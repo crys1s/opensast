@@ -91,6 +91,7 @@ class Finding:
     occurrence: int = 0      # n-th finding with the same rule, scope and code, set by the engine
     review: Optional[dict] = None   # the agentic review's verdict (opensast.review), when it ran
     ai: Optional[dict] = None       # the AI helper's explanation and fix (opensast.ai), when it ran
+    triage: Optional[dict] = None   # the AI triage annotation (opensast.triage); never changes the finding
 
     def fingerprint(self) -> str:
         """Stable id used for baselines and SARIF.
@@ -148,6 +149,7 @@ class Finding:
             ],
             **({"review": self.review} if self.review else {}),
             **({"ai": self.ai} if self.ai else {}),
+            **({"triage": self.triage} if self.triage else {}),
         }
 
 

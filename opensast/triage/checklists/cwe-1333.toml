@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Regular-expression denial of service"
+cwe = 1333
+kinds = ["regex"]
+
+[[question]]
+id = "pattern_control"
+text = "Does the value become the regular expression itself, or only the text it is matched against?"
+
+[[question]]
+id = "backtracking"
+text = "Does the pattern have nested or overlapping quantifiers that backtrack catastrophically?"
+
+[[question]]
+id = "bounded_input"
+text = "Is the input length capped before matching?"

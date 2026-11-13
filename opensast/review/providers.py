@@ -163,8 +163,18 @@ class BedrockProvider(Provider):
             return code in ("ThrottlingException", "ServiceUnavailableException", "ModelNotReadyException",
                             "InternalServerException", "ModelErrorException")
 
-        try:
+        def send():
             return _retrying(lambda: self.from_converse(self.client.converse(**req)), retryable)
+
+        try:
+            try:
+                return send()
+            except Exception as exc:                      # noqa: BLE001 - newer models refuse temperature
+                code = getattr(exc, "response", {}).get("Error", {}).get("Code", "") if hasattr(exc, "response") else ""
+                if code != "ValidationException" or "temperature" not in str(exc).lower():
+                    raise
+                req["inferenceConfig"].pop("temperature", None)
+                return send()
         except ProviderError:
             raise
         except Exception as exc:                          # botocore errors: say what to check

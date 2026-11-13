@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Prototype pollution"
+cwe = 1321
+kinds = ["proto"]
+
+[[question]]
+id = "key_control"
+text = "Can the attacker control a property name such as __proto__, constructor or prototype?"
+
+[[question]]
+id = "guarded"
+text = "Are those keys rejected, or is the target created with Object.create(null) or a Map?"

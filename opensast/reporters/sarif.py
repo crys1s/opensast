@@ -82,6 +82,9 @@ def render(result, **_) -> str:
             res["properties"]["review"] = f.review
         if f.ai:
             res["properties"]["ai"] = f.ai
+        if getattr(f, "triage", None):
+            # an annotation only: never a SARIF suppression, which upload actions may auto-dismiss
+            res["properties"]["opensast"] = {"triage": f.triage}
         if f.suppressed:
             res["suppressions"] = [{"kind": "inSource"}]
         if len(f.trace) > 1:
@@ -91,6 +94,13 @@ def render(result, **_) -> str:
         results.append(res)
 
     cwes = sorted({c for r in used for c in rules.get(r).all_cwes})
+    run_props = {k: v for k, v in (
+        ("review", result.review.to_dict() if getattr(result, "review", None) is not None else None),
+        ("aiSummary", getattr(result, "ai_summary", None))) if v}
+    if getattr(result, "triage", None) is not None or getattr(result, "triage_leads", None):
+        run_props["opensast"] = {k: v for k, v in (
+            ("triage", result.triage.to_dict() if getattr(result, "triage", None) is not None else None),
+            ("aiOnlyLeads", getattr(result, "triage_leads", None) or None)) if v}
     doc = {
         "$schema": SCHEMA,
         "version": "2.1.0",
@@ -109,10 +119,7 @@ def render(result, **_) -> str:
             "originalUriBaseIds": {"%SRCROOT%": {"uri": (result.root if "://" in result.root
                                                             else "file://" + result.root).rstrip("/") + "/"}},
             "results": results,
-            **({"properties": {k: v for k, v in (
-                ("review", result.review.to_dict() if getattr(result, "review", None) is not None else None),
-                ("aiSummary", getattr(result, "ai_summary", None))) if v}}
-               if getattr(result, "review", None) is not None or getattr(result, "ai_summary", None) else {}),
+            **({"properties": run_props} if run_props else {}),
             "invocations": [{
                 # an analyzer crash means some code was not analysed: say so instead of a clean run
                 "executionSuccessful": not any(e.get("kind") == "error" for e in result.errors),

@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Unsafe reflection"
+cwe = 470
+kinds = ["reflection"]
+
+[[question]]
+id = "class_name"
+text = "Does the value choose a class or method name that is loaded or invoked?"
+
+[[question]]
+id = "allow_list"
+text = "Is the value mapped through a fixed allow-list?"

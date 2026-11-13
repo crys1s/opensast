@@ -40,3 +40,4 @@ include = ["opensast*"]
 [tool.setuptools.package-data]
 "opensast.packs" = ["python/*.toml", "java/*.toml", "csharp/*.toml", "php/*.toml", "javascript/*.toml",
                      "go/*.toml", "c/*.toml", "codeql/*/*.toml"]   # the built-in model packs
+"opensast.triage" = ["checklists/*.toml"]                            # per-CWE triage checklists

@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Format string"
+cwe = 134
+kinds = ["fmt", "fmtc"]
+
+[[question]]
+id = "format_position"
+text = "Is the value used as the format string itself rather than as an argument to a fixed format?"
+
+[[question]]
+id = "specifiers"
+text = "Can the value contain format specifiers (%n, %s, {0.__class__}) that the function interprets?"

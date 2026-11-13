@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "XPath injection"
+cwe = 643
+kinds = ["xpath"]
+
+[[question]]
+id = "parameterised"
+text = "Is the XPath expression parameterised (variables bound separately) rather than concatenated?"
+
+[[question]]
+id = "allow_list"
+text = "Is the value restricted to a strict pattern before use?"

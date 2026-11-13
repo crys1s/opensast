@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Open redirect"
+cwe = 601
+kinds = ["redirect"]
+
+[[question]]
+id = "relative_only"
+text = "Is the target forced to be a relative path on the same site (rejecting '//' and scheme prefixes)?"
+
+[[question]]
+id = "allow_list"
+text = "Is the target host checked against an allow-list?"

@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Log injection"
+cwe = 117
+kinds = ["log"]
+
+[[question]]
+id = "crlf_stripped"
+text = "Are line breaks removed or encoded before the value is logged?"
+
+[[question]]
+id = "structured"
+text = "Is the log structured (JSON) so the value cannot forge a new entry?"

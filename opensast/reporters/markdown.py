@@ -3,7 +3,8 @@ Suits pull-request comments (``opensast scan . -f markdown -o report.md``)."""
 from __future__ import annotations
 
 from .. import __version__, rules
-from .common import SEVERITY_ORDER, VERDICT_LABEL, by_file, generated_at, owasp_label
+from .common import (LEADS_NOTE, LEADS_TITLE, SEVERITY_ORDER, VERDICT_LABEL, by_file, found_via_note, generated_at,
+                     owasp_label, triage_head)
 
 
 def _code(text: str) -> str:
@@ -43,6 +44,10 @@ def render(result, **_) -> str:
     review = getattr(result, "review", None)
     if review is not None:
         out += ["## Agentic review", "", review.line(), ""]
+    triage = getattr(result, "triage", None)
+    if triage is not None:
+        out += ["## AI triage", "", triage.line(), "",
+                "<sub>Annotations only: the engine's findings, severities and exit code are unchanged.</sub>", ""]
     if not result.findings:
         out += ["## Findings", "", "No findings.", ""]
     else:
@@ -75,6 +80,17 @@ def render(result, **_) -> str:
                         out += [f"**How it is exploited:** {r['attack']}", ""]
                     if r.get("fix"):
                         out += [f"**Suggested fix (review):** {r['fix']}", ""]
+                t = getattr(f, "triage", None)
+                if t and t.get("found_via"):
+                    out += [f"**{found_via_note(t)}**", ""]
+                if t and t.get("verdict"):
+                    out += [f"**{triage_head(t)}.** {t.get('reason', '')}".rstrip(), ""]
+                    out += [f"- evidence `{e.get('file', '')}:{e.get('line', '')}`: `{_cell(e.get('quote', ''))[:160]}`"
+                            for e in t.get("evidence", [])[:4]]
+                    if t.get("evidence"):
+                        out.append("")
+                    if t.get("fix"):
+                        out += [f"**Suggested fix (AI triage):** {t['fix']}", ""]
                 ai_f = getattr(f, "ai", None)
                 if ai_f:
                     if ai_f.get("explanation"):
@@ -82,6 +98,20 @@ def render(result, **_) -> str:
                     if ai_f.get("fix"):
                         out += ["**Suggested fix (AI):**", "", ai_f["fix"].strip(), ""]
                 out += [f"**Fix:** {f.rule.remediation}", ""]
+    leads = getattr(result, "triage_leads", None) or []
+    if leads:
+        out += [f"## {LEADS_TITLE} (not counted by --fail-on)", "", LEADS_NOTE, ""]
+        for ld in leads:
+            loc = ld["location"]
+            out += [f"#### {ld['title']} — `{loc['file']}:{loc['lines'][0]}`", "",
+                    f"`{ld['lead_id']}` · {ld['kind']} · needs human", ""]
+            if ld.get("reason"):
+                out += [ld["reason"], ""]
+            out += [f"- evidence `{e.get('file', '')}:{e.get('line', '')}`: `{_cell(e.get('quote', ''))[:160]}`"
+                    for e in ld.get("evidence", [])[:3]]
+            if ld.get("suggested_rule"):
+                out += [f"- proposed rule `{ld['suggested_rule']}` (see `opensast packs proposals`)"]
+            out.append("")
     if result.errors:
         out += ["## Files not fully analysed", "", "| File | Problem |", "|---|---|"]
         out += [f"| `{_cell(e['file'])}` | {_cell(e['error'])} |" for e in result.errors]

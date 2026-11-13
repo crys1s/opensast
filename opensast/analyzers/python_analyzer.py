@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from .. import rules
+from .. import progress, rules
 from ..models import Confidence, Finding, Severity, TraceStep
 from . import python_rules as spec
 from ..models import source_lines
@@ -569,6 +569,14 @@ class FunctionAnalysis:
         # Propagation
         method = c.func.attr if isinstance(c.func, ast.Attribute) else None
         known = q in self.p.model.KNOWN_PROPAGATORS or (method in self.p.model.KNOWN_PROPAGATOR_METHODS)
+        if not known and self.p.unmodelled is not None and not self.p.sinks_for(q, c):
+            self.p.unmodelled.append({
+                "language": "python", "file": self.m.path, "line": getattr(c, "lineno", 0),
+                "name": q, "method": method or "", "type": "",
+                "args": [i for i, t in enumerate(arg_t) if t is not None],
+                "receiver": receiver is not None, "origin": everything.origin,
+                "summary": bool(self.summary_mode),
+                "steps": [(s.file, s.line) for s in everything.steps[-6:]]})
         result = everything if known else everything.weaken()
         return result.step(self.ts(c, f"through {q or method or 'call'}()"))
 
@@ -702,6 +710,7 @@ class PythonProject:
         self.summaries: Dict[int, Summary] = {}
         self.errors: List[Tuple[str, str]] = []    # files skipped (could not parse)
         self.crashes: List[Tuple[str, str]] = []   # analysis failures, isolated per function/module
+        self.unmodelled: Optional[List[dict]] = None   # a list to record tainted calls no pack models (code triage)
         self._exact = {s.name: [] for s in self.model.SINKS}
         # classes whose methods are sinks by name (requests.Session.get): an object built from one
         # is typed, so s = requests.Session(); s.get(url) resolves to requests.Session.get
@@ -803,15 +812,21 @@ class PythonProject:
     # -- summaries ---------------------------------------------------------------------------
 
     def compute_summaries(self):
+        prog = progress.current()
         if self.engine == "v2":
             from .python_callgraph import CallGraph
+            prog.phase(f"python: call graph ({len(self.functions):,} functions)")
             self.cg = CallGraph(self)
             self.cg.compute_summaries()
             return
         # Iterate so that helper -> helper -> sink chains are discovered (bounded depth).
-        for _ in range(SUMMARY_ROUNDS):
+        for rnd in range(SUMMARY_ROUNDS):
             changed = False
+            tick = prog.ticker(f"python: call summaries, round {rnd + 1} (at most {SUMMARY_ROUNDS})",
+                               len(self.functions), "functions")
             for info in self.functions:
+                if prog.active:
+                    tick(f"{info.module.path}: {info.node.name}")
                 try:
                     new = self.summarise(info)
                 except RecursionError:
@@ -853,8 +868,12 @@ class PythonProject:
     # -- main analysis -----------------------------------------------------------------------
 
     def analyze(self) -> List[Finding]:
+        if not self.modules:
+            return []
         self.compute_summaries()
         findings: Dict[tuple, Finding] = {}
+        prog = progress.current()
+        tick = prog.ticker("python: taint analysis", len(self.modules) * 2 + len(self.functions), "units")
 
         def collect(fa):
             for t, hit in fa.hits:
@@ -872,6 +891,8 @@ class PythonProject:
                     findings[key] = f
 
         for m in self.modules:
+            if prog.active:
+                tick(f"{m.path}: module body")
             try:
                 collect(self.function_analysis(m, m.tree.body, {}, summary_mode=False).run())
             except RecursionError:
@@ -880,6 +901,8 @@ class PythonProject:
                 self._crash(m.path, "module body", exc)
         for info in self.functions:
             m, node = info.module, info.node
+            if prog.active:
+                tick(f"{m.path}: {node.name}")
             env: Env = {}
             if info.is_method and info.cls and node.name.startswith("do_") and node.name[3:].isupper():
                 for attr in self.model.HTTP_SERVER_HANDLER_ATTRS:   # http.server.BaseHTTPRequestHandler
@@ -901,6 +924,8 @@ class PythonProject:
             except Exception as exc:
                 self._crash(m.path, f"taint analysis of {node.name}()", exc)
         for m in self.modules:
+            if prog.active:
+                tick(f"{m.path}: pattern rules")
             try:
                 for f in PatternChecker(m, self.model).run():
                     findings.setdefault((f.rule.id, f.file, f.line), f)

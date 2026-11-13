@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "XML external entities"
+cwe = 611
+kinds = ["xxe"]
+
+[[question]]
+id = "entities_disabled"
+text = "Are external entities and DTDs disabled on this parser instance?"
+
+[[question]]
+id = "untrusted_xml"
+text = "Is the XML from an untrusted source?"

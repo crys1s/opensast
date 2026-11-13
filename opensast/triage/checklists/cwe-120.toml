@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Unsafe C function"
+cwe = 120
+kinds = ["mem"]
+
+[[question]]
+id = "bounded_copy"
+text = "Is the copy bounded by the destination size (strncpy/snprintf with the right size, or a prior length check)?"
+
+[[question]]
+id = "source_length"
+text = "Can the attacker-controlled source be longer than the destination buffer?"

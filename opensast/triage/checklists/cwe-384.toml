@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Session fixation"
+cwe = 384
+kinds = ["session_id"]
+
+[[question]]
+id = "regenerated"
+text = "Is the session id regenerated after login or privilege change?"
+
+[[question]]
+id = "attacker_id"
+text = "Can the attacker choose the session id (URL, cookie set before login)?"

@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "File inclusion"
+cwe = 98
+kinds = ["include"]
+
+[[question]]
+id = "path_control"
+text = "Does the value control the path of a file that is included or required?"
+
+[[question]]
+id = "allow_list"
+text = "Is the value mapped to a fixed set of files?"

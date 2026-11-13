@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set
 
+from . import progress
 from . import secrets
 from .secrets.detectors import Detector
 from .analyzers import config_analyzer, deps
@@ -27,7 +28,7 @@ DEFAULT_EXCLUDES = [
     ".git", ".hg", ".svn", "node_modules", "bower_components", "vendor", "venv", ".venv", "env",
     "__pycache__", ".tox", ".nox", ".mypy_cache", ".pytest_cache", "site-packages", "dist",
     "build", "target", "out", ".next", ".nuxt", "coverage", ".idea", ".vscode", "*.min.js",
-    "*.map", "*.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml",
+    "*.map", "*.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", ".opensast",
 ]
 SECRET_ONLY_EXT = {
     ".env", ".yml", ".yaml", ".json", ".properties", ".ini", ".cfg", ".conf", ".toml", ".xml",
@@ -80,6 +81,9 @@ class ScanOptions:
     codeql_sources: bool = False                             # also their sources (--codeql-sources)
     routes: bool = True                                      # route inventory and access-control checks (--no-routes)
     checklist: Optional[Set[str]] = None                     # keep only findings for these checklist ids or families
+    record_unmodelled: bool = False                          # list tainted calls no pack models (code triage)
+    only_files: Optional[Set[str]] = None                    # scan only these relative paths (code triage re-run)
+    local_packs: bool = True                                 # load the approved entries in .opensast/packs/local.toml
 
 
 @dataclass
@@ -96,6 +100,9 @@ class ScanResult:
     ai_summary: Optional[dict] = None      # the AI helper's summary of the report, when --ai-summary ran
     ai: Optional[object] = None            # opensast.ai.AIReport, when the AI helper ran
     routes: Optional[object] = None        # opensast.routes.Inventory, the HTTP routes found
+    unmodelled: List[dict] = field(default_factory=list)   # tainted calls no pack models (record_unmodelled)
+    triage: Optional[object] = None        # opensast.triage.TriageSummary, when --triage or --triage-code ran
+    triage_leads: List[dict] = field(default_factory=list)  # AI-only leads from code triage (never findings)
 
     def _count(self, keys) -> dict:
         out: Dict[str, int] = {}
@@ -199,6 +206,8 @@ class _TreeSitterProjects:
                 from .ir.lower_php import parser
             parser()                                     # TreeSitterMissing: a broken install
             self.projects[lang] = P(self.models.get(lang), local_sources=self.opts.local_sources)
+            if self.opts.record_unmodelled:
+                self.projects[lang].unmodelled = []
         return self.projects[lang]
 
     def values(self):
@@ -277,6 +286,8 @@ def discover(root: str, opts: ScanOptions) -> List[str]:
                 continue
             if _excluded(rel, patterns) and not (deps.is_manifest(full) and
                                                  not _excluded(rel, [p for p in patterns if p not in LOCKFILE_PATTERNS])):
+                continue
+            if opts.only_files is not None and rel.replace(os.sep, "/") not in opts.only_files:
                 continue
             out.append(full)
     return out
@@ -373,12 +384,37 @@ def load_baseline(path: str) -> Set[str]:
     return out
 
 
+LOCAL_PACK = os.path.join(".opensast", "packs", "local.toml")
+
+
 def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
+    """Scan a file or directory. The project's approved model entries (``.opensast/packs/local.toml``,
+    written by ``opensast packs approve``) are loaded on top of the other packs."""
     opts = opts or ScanOptions()
+    base = os.path.abspath(root) if os.path.isdir(root) else os.path.dirname(os.path.abspath(root))
+    local = os.path.join(base, LOCAL_PACK)
+    if not opts.local_packs or opts.secrets_only or not os.path.isfile(local):
+        return _scan(root, opts)
+    import shutil
+    import tempfile
+    from dataclasses import replace
+    from .triage import proposals
+    tmp = tempfile.mkdtemp(prefix="opensast-local-")
+    try:
+        extra = proposals.write_pack_files(proposals.load(local), tmp)
+        return _scan(root, replace(opts, models=list(opts.models) + extra) if extra else opts)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _scan(root: str, opts: ScanOptions) -> ScanResult:
     start = time.time()
+    prog = progress.current()
     root = os.path.abspath(root)
     base = root if os.path.isdir(root) else os.path.dirname(root)
+    prog.phase("discovering files")
     files = discover(root, opts)
+    prog.note(f"{len(files):,} file(s) to scan in {root}")
     errors: List[dict] = []
     by_lang: Dict[str, int] = {}
     raw: List[Finding] = []
@@ -390,12 +426,17 @@ def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
         model = packs.load(opts.models, builtin=opts.builtin_models)   # raises ModelError on a bad pack
     project = PythonProject(local_sources=opts.local_sources, engine=opts.engines.get("python", ENGINES["python"][0]),
                             model=model)
+    if opts.record_unmodelled:
+        project.unmodelled = []
     typed = _TreeSitterProjects(opts)                  # tree-sitter engines, by file extension
     found_secrets: List[secrets.Located] = []
     route_src: Dict[str, str] = {}
     route_cfg: Dict[str, str] = {}
+    prog.phase("reading and parsing files", len(files), "files")
     for full in files:
         rel = os.path.relpath(full, base).replace(os.sep, "/")
+        prog.step(rel)
+        t_file = time.monotonic()
         text = read_text(full)
         if text is None:
             reason = _unreadable_reason(full)
@@ -445,6 +486,9 @@ def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
         except Exception as exc:  # one bad file must not abort the scan
             errors.append({"file": rel, "error": f"{lang} analysis failed: {type(exc).__name__}: {exc}",
                            "kind": "error"})
+        if prog.active and time.monotonic() - t_file >= progress.SLOW_FILE_SECONDS:
+            prog.note(f"slow file: {rel} took {time.monotonic() - t_file:.1f}s", level="debug")
+    prog.phase("secrets: verifying matches with their providers" if opts.verify_secrets else "secrets: checking matches")
     try:
         raw.extend(secrets.finalize(found_secrets, opts.verify_secrets))
     except Exception as exc:
@@ -459,6 +503,7 @@ def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
                        "kind": "error"})
     inventory = None
     if route_src:
+        prog.phase(f"routes: inventory and access-control checks ({len(route_src):,} files)")
         try:
             inventory = routes_mod.build(route_src, route_cfg,
                                          routes_mod.app_roots(os.path.relpath(f, base).replace(os.sep, "/") for f in files))
@@ -483,8 +528,17 @@ def scan(root: str, opts: Optional[ScanOptions] = None) -> ScanResult:
     errors.extend({"file": f, "error": e, "kind": "skipped"} for f, e in project.errors)
     errors.extend({"file": f, "error": e, "kind": "error"} for f, e in project.crashes)
 
+    prog.phase(f"filtering and de-duplicating findings ({len(raw):,} raw)")
     result = _finish(root, raw, sources, opts, len(files), by_lang, errors, start)
+    for e in errors:
+        prog.note(f"{e.get('kind', 'error')}: {e['file']}: {e['error']}", level="debug")
+    prog.note(f"scan: {len(result.findings):,} finding(s) in {result.files_scanned:,} file(s), "
+              f"{sum(1 for e in errors if e.get('kind') == 'error')} error(s)")
     result.routes = inventory
+    if opts.record_unmodelled:
+        result.unmodelled = list(project.unmodelled or [])
+        for ts in typed.values():
+            result.unmodelled.extend(getattr(ts, "unmodelled", None) or [])
     return result
 
 
@@ -494,6 +548,7 @@ def scan_git_history(target: str, opts: Optional[ScanOptions] = None, branch: Op
     opts = opts or ScanOptions()
     start = time.time()
     errors: List[dict] = []
+    progress.current().phase(f"secrets: scanning the git history of {target}")
     try:
         found, stats = secrets.scan_git(target, opts.detectors, branch, since_commit, max_depth)
     except (RuntimeError, OSError) as exc:

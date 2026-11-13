@@ -655,6 +655,8 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
             name = simple or (ins.name or "call")
         if ins.new:
             name = f"new {simple or ins.name}"
+        if not known:
+            self.note_unmodelled(ins, rt, method, everything, arg_t, receiver_t, ancestors)
         result = everything if known else everything.weaken()
         if any(s.category not in PASS_THROUGH_SINKS | {"deser"}
                for anc in ancestors for s in model.sinks.get((anc, method), [])):

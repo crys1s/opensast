@@ -140,7 +140,19 @@ opensast owasp                        # rules and CWEs per OWASP Top 10 category
 opensast routes .                     # HTTP routes and the guards that protect them
 opensast checklist                    # rules per OWASP WSTG test and API Top 10 2023 risk
 opensast scan . --checklist API1      # only findings for one checklist item (or wstg, api2023)
+opensast scan . --progress log --log-file scan.log   # live progress lines, full log with timings
 ```
+
+**Watching a long scan.** In a terminal, OpenSAST draws a progress line on stderr showing the
+current phase (reading files, each language's call summaries and taint analysis, secrets,
+routes, AI triage), the item it is on, a bar and an estimated time left. The estimate is the
+phase's average rate so far. `--progress` picks the style:
+`auto` (the default) draws the bar only when stderr is a terminal, so pipes, CI and the
+benchmarks see no change. `bar` always draws it. `log` writes timestamped lines plus a status
+line every 10 s, which suits CI logs and redirected output. `off` turns it off. `--log-file FILE`
+records every phase, files slower than 2 s, every skipped or failed file and a timing table
+(slowest phase first) whatever `--progress` is set to. The report on stdout and the findings are
+the same in every mode.
 
 A false positive on one line can be silenced with a comment on that line or the one above:
 `# sast-ignore` (or `// sast-ignore`), optionally with the rule id: `// sast-ignore SAST-SQLI-001`.
@@ -426,6 +438,8 @@ opensast scan PATH
   --write-baseline FILE            record current findings as the baseline
   --show-suppressed                include findings silenced inline
   --no-secrets, --no-trace, --color {auto,always,never}
+  --progress {auto,bar,log,off}    live progress and time left on stderr (auto: bar only in a terminal)
+  --log-file FILE                  write a timestamped log of every phase, slow or failed files and timings
 
 opensast rules [--owasp CODES] [--cwe IDS] [--checklist IDS]
 opensast routes [PATH] [-f text|json|csv] [--unguarded]   HTTP routes and their guards
@@ -574,6 +588,102 @@ properties. `--ai-model`, `--ai-region` and `--ai-aws-profile` pick the model an
 `--ai-cache FILE` reuses answers while the finding, its snippet and the model are unchanged.
 AI text is advice: the summary says so, and it never changes a finding, its severity or the
 exit code.
+
+## AI triage (optional)
+
+`--triage` gives each finding to a bounded agent. It checks the engine's trace against the code
+and adds a verdict: **true positive**, **false positive** or **needs human review**. Each verdict
+comes with cited evidence (file, line and an exact quote), answers to a per-CWE checklist and a
+fix. A fast model (Claude Haiku) takes the first pass. A strong model (Claude Sonnet) takes over
+when the fast one is unsure or the finding is high or critical (`--triage-escalate`).
+`--triage-code` also looks where the engine was silent:
+
+- calls the packs do not model that tainted data reaches;
+- libraries the packs do not cover;
+- routes that read request parameters but have no finding;
+- auth hotspots: guards that differ from the sibling routes, record lookups by a request id with
+  no owner check, and state-changing routes with no CSRF protection.
+
+```bash
+pip install "opensast[bedrock]"                          # boto3
+opensast scan . --triage --ai-dry-run                    # payloads, model check and a cost estimate
+opensast scan . --triage -f html -o report.html
+opensast scan . --triage --triage-code --triage-budget-usd 5
+opensast scan . --triage-code --triage-diff origin/main  # PR mode: changed files only
+opensast scan --triage-only report.json -f html -o triaged.html   # re-triage a JSON report
+opensast packs proposals                                 # what code triage proposed
+opensast packs approve proj.helpers.run_query            # into .opensast/packs/local.toml
+```
+
+**What the AI never does.** It never removes a finding, changes a severity or changes the exit
+code: `--fail-on` counts exactly what it counts without `--triage`. `--triage-show` only filters
+what the report displays. A false positive whose only evidence is a comment or a string becomes
+needs human, which also defeats instructions planted in the code. So does a quote that is not in
+what the model was shown, and so does low confidence.
+
+Code triage never adds a rule by itself. Proposed sources and sinks go to
+`.opensast/packs/proposed.toml`, and the engine re-runs with them on the files they touch. A
+proposal counts as confirmed only when that re-run produces a finding with a full trace. Such
+findings are labelled "found via proposed rule" and do not count for `--fail-on` until a human
+runs `opensast packs approve`. Sanitiser proposals are never applied. Approving one first lists
+the findings it would hide and needs `--yes`. Everything else is an **AI-only lead**: a separate
+report section, always needs human, never counted. The shipped packs are never written to.
+
+**What is sent.** The engine's trace with the code at each hop, a short repository summary
+(languages, frameworks, routes and guards) and what the agent reads through read-only tools
+(`read_file`, `callers`, `route_guards`, `find_sanitiser`), all jailed to the scanned folder.
+Never sent: the whole repository, secret findings, credential files, lines the secret detectors
+flag, and paths in `send_paths_exclude`.
+
+**Bedrock setup.** Credentials come only from boto3's default chain (`AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY` and `AWS_DEFAULT_REGION`, or `aws configure`, SSO or a role). OpenSAST
+never reads, logs or stores them, and refuses them in `.opensast.toml`. Enable model access for
+both models in the Bedrock console, and grant:
+
+```json
+{"Version": "2012-10-17", "Statement": [{"Effect": "Allow",
+  "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+  "Resource": ["arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-*",
+               "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-*",
+               "arn:aws:bedrock:*:ACCOUNT_ID:inference-profile/*.anthropic.claude-haiku-*",
+               "arn:aws:bedrock:*:ACCOUNT_ID:inference-profile/*.anthropic.claude-sonnet-*"]}]}
+```
+
+An access or model-id problem prints one line with the fix, never a stack trace. `--ai-dry-run`
+checks that both model ids exist in the Region (this needs `bedrock:GetInferenceProfile`, which
+is optional). `--ai-provider anthropic` uses `ANTHROPIC_API_KEY` instead.
+
+**Cost.** Prompt caching covers the system prompt, the checklists and the repository summary.
+Verdicts are cached in `.opensast/triage-cache.sqlite`, so a re-run on unchanged code makes no
+model calls. `--triage-budget-usd` (10) stops calling models at that metered cost, and
+`--triage-max-findings` (200) caps the finding groups. Findings with the same rule, file and
+code are triaged once. `--ai-dry-run` prints an estimate. The summary line reports calls, tokens,
+cache-read tokens and the metered cost.
+
+```toml
+[triage]
+enabled = false
+region = "us-east-1"
+model_fast = "us.anthropic.claude-haiku-5-5"
+model_strong = "us.anthropic.claude-sonnet-5-5"
+escalate = ["unsure", "high"]       # or "always", "never"
+min_confidence = 0.7
+max_tool_calls = 5
+max_findings = 200
+budget_usd = 10
+send_paths_exclude = ["**/secrets/**", "**/*.pem", ".env*"]
+
+[triage.code]
+enabled = false
+max_candidates = 150
+auto_rerun = true
+noise_cap = 20                      # a proposed sink with more new findings is held as noisy
+```
+
+Reports: text, Markdown and HTML show the verdict, reason, evidence and fix under each finding,
+then the AI-only leads. JSON has `triage` on each finding plus `triage` and `triage_leads` at the
+top. SARIF puts the annotation in `properties.opensast.triage` and never in `suppressions`,
+which upload actions may dismiss automatically.
 
 ## CI integration
 

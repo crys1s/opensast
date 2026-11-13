@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "JNDI injection"
+cwe = 74
+kinds = ["jndi"]
+
+[[question]]
+id = "lookup_name"
+text = "Does the value control the JNDI name or URL passed to lookup()?"
+
+[[question]]
+id = "remote_protocols"
+text = "Are remote protocols (ldap://, rmi://) possible, or is the name restricted to local java:comp/env entries?"

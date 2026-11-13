@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Unsafe deserialisation"
+cwe = 502
+kinds = ["deser"]
+
+[[question]]
+id = "data_only"
+text = "Is the format data-only (JSON, safe YAML loader) rather than one that builds arbitrary objects (pickle, Java serialisation, unsafe YAML)?"
+
+[[question]]
+id = "type_allow_list"
+text = "Is there a class allow-list or type filter on what can be deserialised?"
+
+[[question]]
+id = "integrity"
+text = "Is the data signed or otherwise protected so only the server could have produced it?"

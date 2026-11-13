@@ -46,6 +46,42 @@ def _review_lines(r: dict, c) -> list:
     return out
 
 
+def _triage_lines(t: dict, c) -> list:
+    from .common import found_via_note, triage_head
+    out = []
+    if t.get("found_via"):
+        out.append(c("\033[35m", f"           {found_via_note(t)}"))
+    if not t.get("verdict"):
+        return out
+    color = {"true_positive": "\033[1;31m", "false_positive": "\033[32m"}.get(t["verdict"], "\033[33m")
+    out.append(c(color, f"           {triage_head(t)}"))
+    if t.get("reason"):
+        out.append(f"             {t['reason'][:500]}")
+    for e in t.get("evidence", [])[:4]:
+        out.append(c(DIM, f"             evidence {e.get('file', '')}:{e.get('line', '')}: {e.get('quote', '')[:160]}"))
+    if t.get("fix"):
+        out.append(f"             suggested fix: {t['fix'][:400]}")
+    return out
+
+
+def _lead_lines(result, c) -> list:
+    from .common import LEADS_NOTE, LEADS_TITLE
+    leads = getattr(result, "triage_leads", None) or []
+    if not leads:
+        return []
+    out = ["", c(BOLD, f"{LEADS_TITLE} ({len(leads)})"), c(DIM, LEADS_NOTE)]
+    for ld in leads:
+        loc = ld["location"]
+        out.append(f"  [{ld['kind']}] {ld['title']}  {loc['file']}:{loc['lines'][0]}  ({ld['lead_id']}, needs human)")
+        if ld.get("reason"):
+            out.append(f"           {ld['reason'][:400]}")
+        for e in ld.get("evidence", [])[:3]:
+            out.append(c(DIM, f"           evidence {e.get('file', '')}:{e.get('line', '')}: {e.get('quote', '')[:160]}"))
+        if ld.get("suggested_rule"):
+            out.append(f"           proposed rule: {ld['suggested_rule']} (opensast packs proposals)")
+    return out
+
+
 def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
     c = (lambda code, s: f"{code}{s}{RESET}") if color else (lambda code, s: s)
     out = []
@@ -82,12 +118,15 @@ def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
             out.append(c(DIM, "           " + _secret_line(f.extra)))
         if f.review:
             out.extend(_review_lines(f.review, c))
+        if getattr(f, "triage", None):
+            out.extend(_triage_lines(f.triage, c))
         if f.ai:
             out.append(c("\033[36m", f"           AI: {f.ai['explanation'][:600]}"))
             if f.ai.get("fix"):
                 fix = f.ai["fix"].strip().replace("\n", "\n                ")
                 out.append(f"             suggested fix: {fix[:1200]}")
         out.append(c(DIM, f"           fix: {f.rule.remediation}"))
+    out.extend(_lead_lines(result, c))
 
     s = result.summary()
     sev = ", ".join(f"{k.lower()}: {v}" for k, v in s["by_severity"].items() if v)
@@ -106,6 +145,11 @@ def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
         out.append(result.review.line())
     if getattr(result, "ai", None) is not None:
         out.append(result.ai.line())
+    if getattr(result, "triage", None) is not None:
+        out.append(result.triage.line())
+    hidden = getattr(result, "triage_hidden", 0)
+    if hidden:
+        out.append(f"{hidden} finding(s) hidden by --triage-show (still counted by --fail-on)")
     for e in result.errors:
         out.append(f"{'error' if e.get('kind') == 'error' else 'warning'}: {e['file']}: {e['error']}")
     return "\n".join(out).lstrip("\n") + "\n"

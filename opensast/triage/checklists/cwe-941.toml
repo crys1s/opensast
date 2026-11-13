@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Network destination control"
+cwe = 941
+kinds = ["dest"]
+
+[[question]]
+id = "host_fixed"
+text = "Is the destination host or port fixed or allow-listed?"
+
+[[question]]
+id = "internal_reach"
+text = "Can the value point the connection at an internal service?"

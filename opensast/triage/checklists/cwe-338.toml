@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Predictable random value"
+cwe = 338
+kinds = ["weakrand"]
+
+[[question]]
+id = "security_use"
+text = "Is the random value used as a secret, token, password or id an attacker must not guess?"
+
+[[question]]
+id = "generator"
+text = "Is the generator a cryptographic one (SecureRandom, secrets, crypto.randomBytes)?"

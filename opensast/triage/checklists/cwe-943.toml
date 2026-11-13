@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "NoSQL injection"
+cwe = 943
+kinds = ["nosql"]
+
+[[question]]
+id = "operator_injection"
+text = "Can the value be an object or array that introduces query operators ($where, $ne, $regex)?"
+
+[[question]]
+id = "typed"
+text = "Is the value forced to a string or number before it reaches the query?"
+
+[[question]]
+id = "server_side_js"
+text = "Does the query run server-side JavaScript ($where, mapReduce) with the value?"

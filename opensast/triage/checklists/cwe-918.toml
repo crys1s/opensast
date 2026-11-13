@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Server-side request forgery"
+cwe = 918
+kinds = ["ssrf"]
+
+[[question]]
+id = "host_fixed"
+text = "Is the scheme and host fixed or checked against an allow-list, with the value only in the path or query?"
+
+[[question]]
+id = "redirects_dns"
+text = "Can redirects, DNS rebinding or alternative IP notations change the target after the check?"
+
+[[question]]
+id = "internal_reach"
+text = "Can the request reach internal addresses (127.0.0.1, 169.254.169.254, private ranges)?"

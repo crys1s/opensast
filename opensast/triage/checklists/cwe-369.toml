@@ -1,0 +1,8 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Divide by zero"
+cwe = 369
+kinds = ["div"]
+
+[[question]]
+id = "zero_check"
+text = "Is the divisor checked for zero before the division?"

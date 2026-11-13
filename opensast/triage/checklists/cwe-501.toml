@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Trust boundary violation"
+cwe = 501
+kinds = ["session"]
+
+[[question]]
+id = "validated"
+text = "Is the value validated before it is stored in the session or another trusted store?"
+
+[[question]]
+id = "trusted_later"
+text = "Is the stored value later trusted for an authorisation or security decision?"

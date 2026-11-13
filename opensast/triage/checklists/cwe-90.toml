@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "LDAP injection"
+cwe = 90
+kinds = ["ldap"]
+
+[[question]]
+id = "escaped"
+text = "Is the value escaped for LDAP filters or DNs (RFC 4515/4514) before it is inserted?"
+
+[[question]]
+id = "allow_list"
+text = "Is the value restricted to a strict pattern (for example alphanumerics)?"

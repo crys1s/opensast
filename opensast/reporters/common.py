@@ -10,6 +10,30 @@ from ..models import Severity
 SEVERITY_ORDER = [s for s in sorted(Severity, reverse=True)]
 VERDICT_LABEL = {"true_positive": "Likely real", "false_positive": "Likely false positive", "uncertain": "Uncertain",
                  "agent_reported": "Reported by the review agent"}
+TRIAGE_LABEL = {"true_positive": "true positive", "false_positive": "likely false positive",
+                "needs_human": "needs human review"}
+LEADS_TITLE = "AI-only leads"
+LEADS_NOTE = ("Reported by the AI code triage, not by the engine: unverified, always need a human, and never "
+              "counted by --fail-on.")
+
+
+def triage_head(t: dict) -> str:
+    """'AI triage: true positive (confidence 0.92; model; escalated; from cache)'."""
+    bits = [f"confidence {t.get('confidence', 0):.2f}"]
+    if t.get("model"):
+        bits.append(t["model"])
+    if t.get("escalated"):
+        bits.append("escalated")
+    if t.get("cache_hit"):
+        bits.append("from cache")
+    if t.get("group_size", 1) > 1:
+        bits.append(f"shared by {t['group_size']} findings")
+    return f"AI triage: {TRIAGE_LABEL.get(t['verdict'], t['verdict'])} ({'; '.join(bits)})"
+
+
+def found_via_note(t: dict) -> str:
+    return (f"Found via proposed rule {t['found_via']} (an AI proposal the engine confirmed with this trace); "
+            "not counted by --fail-on until `opensast packs approve` makes it a project rule.")
 
 
 def ordered(findings) -> List:

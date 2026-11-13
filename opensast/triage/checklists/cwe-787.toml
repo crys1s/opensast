@@ -1,0 +1,12 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Out-of-bounds write"
+cwe = 787
+kinds = ["oobw"]
+
+[[question]]
+id = "bounds_check"
+text = "Is the index or length checked against the buffer size before the write, on every path?"
+
+[[question]]
+id = "signedness"
+text = "Can a negative or wrapped value pass the check?"

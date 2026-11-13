@@ -1,0 +1,15 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Generic finding (no sink kind)"
+kinds = []
+
+[[question]]
+id = "attacker_controlled"
+text = "Is the flagged value or setting reachable or controllable by an attacker?"
+
+[[question]]
+id = "mitigated"
+text = "Is there a guard, configuration or framework protection elsewhere that neutralises the issue?"
+
+[[question]]
+id = "test_or_dead"
+text = "Is the code only in tests, examples or dead code?"

@@ -30,7 +30,7 @@ import math
 from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Set, Tuple
 
-from .. import rules
+from .. import progress, rules
 from ..ir import il
 from ..ir.lower_java import JavaClass, JavaMethod, JavaUnit, parse_unit, text as node_text
 from ..models import Confidence, Finding, TraceStep
@@ -182,6 +182,7 @@ class JavaProject:
         self.errors: List[Tuple[str, str]] = []
         self._deep_files: Set[str] = set()                   # files with a method nested too deep
         self.crashes: List[Tuple[str, str]] = []
+        self.unmodelled: Optional[List[dict]] = None   # a list to record tainted calls no pack models (code triage)
         self.cg = _CallIndex()
         self._il_cache: Dict[int, object] = {}
         self._types: Dict[int, Dict[str, str]] = {}                 # id(method) -> name -> type
@@ -644,9 +645,16 @@ class JavaProject:
                                                              p.start_point[1] + 1, f"source: {label}"),))
         return env
 
+    def _where(self, m: JavaMethod) -> str:
+        return f"{self.unit_of[id(m.cls)].path}: {m.qualname}"
+
     def compute_summaries(self):
         all_methods = list(self.methods())
+        prog = progress.current()
+        tick = prog.ticker(f"{self.LANG}: types and calls", len(all_methods), "methods")
         for m in all_methods:                                # types first: they find the calls
+            if prog.active:
+                tick(self._where(m))
             try:
                 self.method_types(m)
             except RecursionError:
@@ -654,9 +662,14 @@ class JavaProject:
             except Exception as exc:
                 self._crash(m, "types", exc)
         targets = [m for m in all_methods if id(m) in self.called]
-        for _ in range(MAX_SUMMARY_ROUNDS):
+        for rnd in range(MAX_SUMMARY_ROUNDS):
             changed = False
+            if targets:
+                tick = prog.ticker(f"{self.LANG}: call summaries, round {rnd + 1} (at most {MAX_SUMMARY_ROUNDS})",
+                                   len(targets), "methods")
             for m in targets:
+                if prog.active:
+                    tick(self._where(m))
                 try:
                     new = self.summarise(m)
                 except RecursionError:
@@ -721,7 +734,12 @@ class JavaProject:
         self.finish_loading()
         self.compute_summaries()
         findings: Dict[tuple, Finding] = {}
-        for m in self.methods():
+        prog = progress.current()
+        methods = list(self.methods())
+        tick = prog.ticker(f"{self.LANG}: taint analysis", len(methods), "methods")
+        for m in methods:
+            if prog.active:
+                tick(self._where(m))
             try:
                 fa = self.main_runs.get(id(m)) or self.analysis(m, self.param_env(m), False).run()
             except RecursionError:
@@ -1217,6 +1235,8 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
         name = f"{rt.rsplit('.', 1)[-1]}.{method}" if rt else (ins.method or "call")
         if ins.new:
             name = f"new {rt.rsplit('.', 1)[-1] if rt else ins.name}"
+        if not known:
+            self.note_unmodelled(ins, rt, method, everything, arg_t, receiver_t, ancestors)
         result = everything if known else everything.weaken()
         if any(s.category not in PASS_THROUGH_SINKS | {"deser"}
                for anc in ancestors for s in model.sinks.get((anc, method), [])):
@@ -1225,6 +1245,21 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             # unserialize() returns is the attacker's data, though
             result = result.sanitize({"xss"})
         return result.step(self.ts(node, f"through {name}()"))
+
+    def note_unmodelled(self, ins: il.Call, rt, method, everything: Taint, arg_t, receiver_t, ancestors):
+        """Record a tainted call that no pack models, for code triage (only when the scan asks)."""
+        rec = getattr(self.p, "unmodelled", None)
+        model = self.p.model
+        # sources are not applied in summary mode, so a modelled source can reach here
+        if rec is None or any((anc, method) in model.sinks or (anc, method) in model.sources for anc in ancestors):
+            return
+        ts = self.ts(ins.node, "")
+        rec.append({"language": self.p.LANG, "file": ts.file, "line": ts.line,
+                    "name": ins.name or "", "method": method or "", "type": rt or "",
+                    "args": [i for i, t in enumerate(arg_t) if t is not None],
+                    "receiver": receiver_t is not None and ins.receiver is not None, "origin": everything.origin,
+                    "summary": bool(self.summary_mode), "static": ins.receiver is None,
+                    "steps": [(s.file, s.line) for s in everything.steps[-6:]]})
 
     def model_source(self, ancestors, member: str, node) -> Optional[Taint]:
         """A [[source]] on ``member`` of the receiver's type or a supertype (also a property)."""

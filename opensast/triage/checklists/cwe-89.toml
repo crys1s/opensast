@@ -1,0 +1,20 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "SQL injection"
+cwe = 89
+kinds = ["sql"]
+
+[[question]]
+id = "parameterised"
+text = "Is the value bound as a query parameter (placeholder plus separate values) rather than concatenated into the SQL text?"
+
+[[question]]
+id = "numeric_cast"
+text = "Is the value cast to a number before it reaches the query?"
+
+[[question]]
+id = "allow_list"
+text = "Is the value checked against a fixed allow-list before use?"
+
+[[question]]
+id = "identifier"
+text = "Is the value an identifier (table, column, ORDER BY) rather than a value, where parameters cannot help?"
