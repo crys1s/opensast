@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Privileged route without a role check"
+cwe = 285
+kinds = []
+
+[[question]]
+id = "role_check"
+text = "Is there a role or permission check (an admin guard, a policy, an is_admin test) on the route or in the handler?"
+
+[[question]]
+id = "privileged_action"
+text = "Does the route perform an administrative or privileged action?"
+
+[[question]]
+id = "login_only"
+text = "Is the only check that the user is logged in, so any user can reach it?"

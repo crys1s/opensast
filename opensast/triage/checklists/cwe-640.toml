@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Password-reset link built from the Host header"
+cwe = 640
+kinds = []
+
+[[question]]
+id = "host_from_request"
+text = "Is the host in the reset link taken from the request (Host, X-Forwarded-Host) rather than from configuration?"
+
+[[question]]
+id = "host_validated"
+text = "Is the Host header checked against an allow-list (ALLOWED_HOSTS, a proxy that rewrites it)?"
+
+[[question]]
+id = "token_in_link"
+text = "Does the link carry the reset token, so a forged host would receive it?"

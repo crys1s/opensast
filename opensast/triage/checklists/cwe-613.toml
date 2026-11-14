@@ -1,0 +1,20 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Insufficient session expiration"
+cwe = 613
+kinds = []
+
+[[question]]
+id = "lifetime"
+text = "Is the session or token lifetime longer than the application's risk allows (days or months for a login session)?"
+
+[[question]]
+id = "server_invalidated"
+text = "On logout, is the server-side session or token destroyed or revoked, not only the cookie cleared?"
+
+[[question]]
+id = "revocation"
+text = "Can a stolen token or session be revoked before it expires (a deny-list, short access tokens with refresh tokens)?"
+
+[[question]]
+id = "idle_timeout"
+text = "Is there an idle timeout besides the absolute lifetime?"

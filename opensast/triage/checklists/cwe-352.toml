@@ -1,0 +1,28 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Cross-site request forgery (CSRF protection off or missing)"
+cwe = 352
+kinds = []
+
+[[question]]
+id = "state_changing"
+text = "Does the affected route or form change state (POST, PUT, DELETE, or a GET that writes)?"
+
+[[question]]
+id = "token_checked"
+text = "Is an anti-CSRF token still sent and verified on this path (framework middleware, a global filter, or a check in the handler)?"
+
+[[question]]
+id = "cookie_auth"
+text = "Is the request authenticated by a cookie the browser sends automatically, rather than by a header (Bearer token, API key) a cross-site page cannot set?"
+
+[[question]]
+id = "samesite"
+text = "Is the session cookie SameSite=Lax or Strict, which stops the cross-site POST?"
+
+[[question]]
+id = "narrow_scope"
+text = "Is the protection off only for endpoints that need it and check something else (a webhook with a signature check, a stateless token API)?"
+
+[[question]]
+id = "oauth_state"
+text = "For an OAuth or OpenID flow: is a state parameter (or PKCE) generated, stored and checked on the callback?"

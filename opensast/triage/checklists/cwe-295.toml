@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Certificate or message validation turned off (TLS, SAML)"
+cwe = 295
+kinds = []
+
+[[question]]
+id = "validation_off"
+text = "Is a validation step turned off on this path (certificate check, clock-skew limit, InResponseTo, audience or conditions)?"
+
+[[question]]
+id = "production"
+text = "Does the setting apply in production, not only in tests, examples or a local-development profile?"
+
+[[question]]
+id = "impersonation"
+text = "Does the connection or message come over a network, or from a party an attacker can impersonate?"

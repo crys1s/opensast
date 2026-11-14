@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Predictable token or session id"
+cwe = 330
+kinds = []
+
+[[question]]
+id = "security_use"
+text = "Is the random value used as a session id, token, reset code, nonce or other secret?"
+
+[[question]]
+id = "csprng"
+text = "Is it produced by a cryptographic generator (secrets, SecureRandom, crypto.randomBytes, random_bytes)?"
+
+[[question]]
+id = "entropy"
+text = "Does it have enough entropy (128 bits or more), and is it not derived from the time, a counter or a user id?"

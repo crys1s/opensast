@@ -1,0 +1,40 @@
+# OpenSAST model pack (JavaScript). Format: docs/MODELS.md
+# Hard-coded JWT keys: reported when the key argument's value is known at the call (a literal, a
+# constant, a module-level const), whatever it is. The message never repeats the value.
+
+[pack]
+name = "auth"
+language = "javascript"
+description = "Hard-coded signing keys for jsonwebtoken and jwt-simple."
+
+[[value_check]]
+types = ["jsonwebtoken"]
+methods = ["sign", "verify"]
+arg = 1
+constant = true
+rule = "SAST-JWT-002"
+message = "The JWT signing key is hard-coded. Read it from the environment or a secret store, and rotate it."
+
+[[value_check]]
+types = ["jwt-simple"]
+methods = ["encode", "decode"]
+arg = 1
+constant = true
+rule = "SAST-JWT-002"
+message = "The JWT signing key is hard-coded. Read it from the environment or a secret store, and rotate it."
+
+[[value_check]]
+types = ["jose.JWT", "jose"]
+methods = ["sign", "verify"]
+arg = 1
+constant = true
+rule = "SAST-JWT-002"
+message = "The JWT signing key is hard-coded. Read it from the environment or a secret store, and rotate it."
+
+[[value_check]]
+types = ["crypto"]
+methods = ["createHmac"]
+arg = 1
+constant = true
+rule = "SAST-SECRET-001"
+message = "The HMAC key is hard-coded. Read it from the environment or a secret store, and rotate it."

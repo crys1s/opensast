@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Missing origin check (postMessage, WebSocket)"
+cwe = 346
+kinds = []
+
+[[question]]
+id = "origin_checked"
+text = "Does the handler compare the message or connection origin with an expected value before acting on it?"
+
+[[question]]
+id = "acts_on_data"
+text = "Does the handler use the data in a sensitive way (a DOM write, navigation, a state change, a token)?"
+
+[[question]]
+id = "same_origin_only"
+text = "Can only same-origin frames, workers or clients reach the handler?"

@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Weak password requirements"
+cwe = 521
+kinds = []
+
+[[question]]
+id = "min_length"
+text = "Is the minimum length enforced below 8 characters?"
+
+[[question]]
+id = "user_passwords"
+text = "Does the check apply to user account passwords (not a PIN with lockout, or an internal value)?"
+
+[[question]]
+id = "stronger_elsewhere"
+text = "Is a stronger policy enforced elsewhere (a validator, the identity provider, framework settings)?"

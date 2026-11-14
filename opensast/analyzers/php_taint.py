@@ -258,7 +258,7 @@ class PHPProject(JavaProject):
         for m in self.methods():
             if id(m) not in self.main_runs:
                 try:
-                    self.main_runs[id(m)] = self.analysis(m, self.param_env(m), False).run()
+                    self.main_runs[id(m)] = self.analysis(m, self.entry_env(m), False).run()
                 except Exception:                        # RecursionError and crashes: analyze() reports them
                     continue
         if (self.session_writes or self.table_writes) and not self.session_ready:

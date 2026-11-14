@@ -561,6 +561,8 @@ def _owasp2025(r: Rule) -> str:
     return OWASP_TOP10_2025[code] if code else ""
 
 
+from . import rules_auth  # noqa: E402  (auth, session and SAML rules, kept apart for merging)
+_RULES += rules_auth.RULES
 _RULES = [replace(r, owasp2025=_owasp2025(r), checklist=checklists.for_rule(r.id)) for r in _RULES]
 RULES: Dict[str, Rule] = {r.id: r for r in _RULES}
 

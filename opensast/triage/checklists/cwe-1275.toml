@@ -1,0 +1,20 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Session cookie with SameSite=None"
+cwe = 1275
+kinds = []
+
+[[question]]
+id = "session_cookie"
+text = "Is the cookie with SameSite=None a session or authentication cookie?"
+
+[[question]]
+id = "needed"
+text = "Is SameSite=None needed for a real cross-site use (an embedded widget, a cross-site sign-in flow)?"
+
+[[question]]
+id = "csrf_tokens"
+text = "Are state-changing requests protected by anti-CSRF tokens whatever the cookie setting?"
+
+[[question]]
+id = "secure_flag"
+text = "Is the cookie also marked Secure (browsers reject SameSite=None without it)?"

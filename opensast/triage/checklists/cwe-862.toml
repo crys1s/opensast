@@ -1,0 +1,20 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Missing authentication or authorisation on a route"
+cwe = 862
+kinds = []
+
+[[question]]
+id = "guard_unseen"
+text = "Does the route have a guard the engine did not see (a decorator, middleware, filter, router group or framework default)?"
+
+[[question]]
+id = "siblings_guarded"
+text = "Do sibling routes in the same controller or router have a guard this one lacks?"
+
+[[question]]
+id = "public_by_design"
+text = "Is the route meant to be public (login, sign-up, password reset request, health check, static content)?"
+
+[[question]]
+id = "sensitive_action"
+text = "Does the route read or change data that belongs to a user, or perform an administrative action?"

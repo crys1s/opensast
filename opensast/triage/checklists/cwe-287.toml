@@ -1,0 +1,24 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Improper authentication"
+cwe = 287
+kinds = []
+
+[[question]]
+id = "bypass"
+text = "Can a request reach the protected action without valid credentials on this path (an empty password, an anonymous bind, an unchecked claim)?"
+
+[[question]]
+id = "empty_rejected"
+text = "Are empty or missing credentials rejected before the call?"
+
+[[question]]
+id = "claims_validated"
+text = "Where a token is accepted, are its issuer, audience and expiry checked?"
+
+[[question]]
+id = "other_factor"
+text = "Does another check (a session, middleware, a second factor) still authenticate the user?"
+
+[[question]]
+id = "signature_verified"
+text = "Where a token is accepted, is its signature verified before any claim is used?"

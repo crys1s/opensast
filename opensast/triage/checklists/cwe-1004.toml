@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Cookie without the HttpOnly flag"
+cwe = 1004
+kinds = []
+
+[[question]]
+id = "sensitive"
+text = "Does the cookie hold a session id, an authentication token or another sensitive value?"
+
+[[question]]
+id = "httponly_elsewhere"
+text = "Is HttpOnly set elsewhere (framework configuration, a global cookie policy)?"
+
+[[question]]
+id = "script_needs_it"
+text = "Does client-side script legitimately need to read this cookie (a double-submit CSRF token, a UI preference)?"

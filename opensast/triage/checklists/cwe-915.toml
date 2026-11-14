@@ -1,0 +1,20 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Mass assignment"
+cwe = 915
+kinds = []
+
+[[question]]
+id = "whole_body"
+text = "Is the whole request body or params object passed to the model create or update, rather than chosen fields?"
+
+[[question]]
+id = "sensitive_fields"
+text = "Does the model have fields a user must not set (role, admin, owner or tenant id, balance, verified)?"
+
+[[question]]
+id = "allow_list"
+text = "Does an allow-list of fields (strong parameters, a serializer, DTO or form with explicit fields) exclude those fields?"
+
+[[question]]
+id = "privileged_caller"
+text = "Is the route reachable only by administrators who may set every field?"
