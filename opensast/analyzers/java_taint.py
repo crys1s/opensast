@@ -634,6 +634,42 @@ class JavaProject:
     def analysis(self, m: JavaMethod, env, summary_mode: bool) -> "JavaFunctionAnalysis":
         return JavaFunctionAnalysis(self, m, env, summary_mode)
 
+    param_sources = False          # the coverage pass: every non-private function's text parameters are sources
+
+    def entry_env(self, m: JavaMethod) -> Dict[str, Taint]:
+        """The state a method's own run starts from: its untrusted parameters (``param_env``) and,
+        in the coverage pass, every other text parameter of a non-private method at low
+        confidence, as if any caller could pass anything (Semgrep's and find-sec-bugs' model of a
+        non-constant query). Those findings are coverage-tier: triage decides."""
+        env = self.param_env(m)
+        if not self.param_sources or not m.params or self.is_private(m):
+            return env
+        env = dict(env)
+        unit = self.unit_of.get(id(m.cls))
+        line = (m.node.start_point[0] + 1) if m.node is not None else 1
+        for pname, ptype in m.params:
+            if pname in env or not self.textual(ptype):
+                continue
+            label = f"parameter '{pname}' of {m.name}() (any caller; coverage tier)"
+            step = TraceStep(unit.path if unit else "", line, 1, f"source: {label}")
+            env[pname] = Taint(label, (step,), confidence=Confidence.LOW)
+        return env
+
+    def textual(self, ptype) -> bool:
+        """A parameter that can carry text: not a number, a boolean or a container of them."""
+        t = (ptype or "").strip()
+        base = t.rsplit(".", 1)[-1].rstrip("?").split("<", 1)[0]
+        return base not in self.NUMERIC_TYPES and base.lower() not in ("int", "long", "bool", "boolean", "float",
+                                                                         "double", "short", "byte", "char")
+
+    @staticmethod
+    def is_private(m: JavaMethod) -> bool:
+        node = m.node
+        for c in (node.named_children if node is not None else []):
+            if c.type in ("modifiers", "modifier", "visibility_modifier") and "private" in c.text.decode("utf-8", "replace"):
+                return True
+        return m.name.startswith("_") and not m.name.startswith("__")
+
     def param_env(self, m: JavaMethod) -> Dict[str, Taint]:
         """Spring-style annotated handler parameters are untrusted."""
         env = {}
@@ -732,7 +768,7 @@ class JavaProject:
             hits = [replace(hit, steps=t.steps, confidence=t.confidence) for t, hit in fa.hits if t.origin == origin]
             if hits:
                 s.sinks[THIS] = hits
-        fa = self.analysis(m, self.param_env(m), False).run()
+        fa = self.analysis(m, self.entry_env(m), False).run()
         self.main_runs[id(m)] = fa
         if fa.return_taint is not None and not fa.return_taint.origin.startswith("param:"):
             s.source_return = fa.return_taint
@@ -751,7 +787,7 @@ class JavaProject:
             if prog.active:
                 tick(self._where(m))
             try:
-                fa = self.main_runs.get(id(m)) or self.analysis(m, self.param_env(m), False).run()
+                fa = self.main_runs.get(id(m)) or self.analysis(m, self.entry_env(m), False).run()
             except RecursionError:
                 self._too_deep(m, "taint analysis")
                 continue
@@ -1351,6 +1387,8 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
         return None
 
     def model_sinks(self, ancestors, member: str, arg_t, node, rt, ops=None):
+        if self.p.param_sources and ops and not self.summary_mode:
+            self.string_built_sql(ancestors, member, arg_t, node, rt, ops)
         for anc in ancestors:
             for s in self.p.model.sinks.get((anc, member), []):
                 for i in s.positions(len(arg_t)):
@@ -1405,6 +1443,64 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             if any(self.has_random_part(p, depth + 1, seen) for p in parts):
                 return True
         return False
+
+    def string_built_sql(self, ancestors, member: str, arg_t, node, rt, ops):
+        """The coverage pass: a SQL sink whose text carries no taint but is built from a
+        non-constant part (concatenation, String.format, interpolation) is SAST-SQLI-002 at low
+        confidence; Semgrep and find-sec-bugs report that shape."""
+        if not self.reporting:
+            return
+        for anc in ancestors:
+            for s in self.p.model.sinks.get((anc, member), []):
+                if s.category != "sql":
+                    continue
+                for i in s.positions(len(arg_t)):
+                    if arg_t[i] is None and i < len(ops) and self.built_text(ops[i]):
+                        rule = rules.get("SAST-SQLI-002")
+                        line = node.lineno if node is not None else 1
+                        self.value_hits[(id(node), "SAST-SQLI-002")] = Finding(
+                            rule, self.m.path, line, getattr(node, "col_offset", 0) + 1,
+                            f"The SQL text given to {s.describe(rt if anc == rt else anc, member)} is built from a "
+                            "non-constant value; bind the value as a query parameter instead.",
+                            self.line(node).strip() if node is not None else "", rule.severity, Confidence.LOW)
+                        return
+
+    FORMAT_CALLS = {"format", "Format", "Sprintf", "sprintf", "formatted", "concat", "join", "Concat", "Join"}
+
+    def built_text(self, op, depth: int = 0) -> bool:
+        """A string built from at least one non-constant part."""
+        if depth > 8 or not isinstance(op, il.Var) or self.cval(op) is not _NO:
+            return False
+        if not op.is_temp:
+            defs = [i for i in self.fn.instructions() if isinstance(i, il.Assign) and i.dst == op.name]
+            return any(self.built_text(d.src, depth + 1) for d in defs[:4])
+        d = self.fn.defs.get(op.name)
+        if isinstance(d, il.BinOp) and d.op in ("+", "."):
+            parts = (d.left, d.right)
+        elif isinstance(d, il.Build) and d.kind == "fstring":
+            parts = d.parts
+        elif isinstance(d, il.Call) and (d.method or "") in self.FORMAT_CALLS and d.args:
+            parts = (*d.args, *( (d.receiver,) if d.receiver is not None else ()))
+        else:
+            return False
+        has_text = any(isinstance(self.cval(p), str) for p in parts)
+        dyn = [p for p in parts if not self.constant_text(p)]
+        return bool(dyn) and (has_text or any(self.built_text(p, depth + 1) for p in dyn))
+
+    def constant_text(self, op, depth: int = 0) -> bool:
+        """A value made only of constants, folded or not ("a " + "b" over several lines)."""
+        if not isinstance(op, il.Var) or self.cval(op) is not _NO or op.name.startswith("#const:"):
+            return True
+        if depth > 12 or not op.is_temp:
+            return False
+        d = self.fn.defs.get(op.name)
+        if isinstance(d, il.BinOp) and d.op in ("+", "."):
+            return self.constant_text(d.left, depth + 1) and self.constant_text(d.right, depth + 1)
+        if isinstance(d, il.Build) and d.kind == "fstring":
+            return all(self.constant_text(p, depth + 1) for p in d.parts)
+        if isinstance(d, il.Build) and d.kind == "select":          # c ? 1 : 2
+            return all(self.constant_text(p, depth + 1) for p in d.parts)
+        return isinstance(d, (il.Compare, il.UnaryOp))               # a boolean is not text from anyone
 
     # -- quoting context ---------------------------------------------------------------------
 

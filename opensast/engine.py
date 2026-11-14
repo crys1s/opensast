@@ -11,6 +11,7 @@ from typing import Dict, Iterable, List, Optional, Set
 
 from . import progress
 from . import inline_scripts
+from .analyzers import auth_patterns
 from . import secrets
 from .secrets.detectors import Detector
 from .analyzers import config_analyzer, deps
@@ -67,6 +68,7 @@ class ScanOptions:
     scan_secrets: bool = True
     show_suppressed: bool = False
     local_sources: bool = False   # treat argv/stdin/input() as attacker-controlled
+    param_sources: bool = False   # parameters of non-private functions are sources too (the coverage pass)
     secrets_only: bool = False    # skip SAST rules; scan every text file for secrets only
     verify_secrets: bool = False  # call provider APIs to check whether found credentials are live
     detectors: Optional[List[Detector]] = None       # None = all built-in detectors
@@ -211,6 +213,7 @@ class _TreeSitterProjects:
                 from .ir.lower_php import parser
             parser()                                     # TreeSitterMissing: a broken install
             self.projects[lang] = P(self.models.get(lang), local_sources=self.opts.local_sources)
+            self.projects[lang].param_sources = self.opts.param_sources
             if self.opts.record_unmodelled:
                 self.projects[lang].unmodelled = []
         return self.projects[lang]
@@ -411,7 +414,7 @@ def _scan_coverage(root: str, opts: ScanOptions) -> ScanResult:
     from dataclasses import replace
     strict = _scan_with_local_packs(root, replace(opts, profile="default", coverage_rules=False))
     broad = _scan_with_local_packs(root, replace(
-        opts, profile="default", coverage_rules=True, local_sources=True, codeql_sources=True,
+        opts, profile="default", coverage_rules=True, local_sources=True, codeql_sources=True, param_sources=True,
         models=list(opts.models) + [COVERAGE_PACKS], min_confidence=Confidence.LOW))
     known = {(f.rule.id, f.file, f.line) for f in strict.findings}
     extra = []
@@ -465,6 +468,7 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
                             model=model)
     if opts.record_unmodelled:
         project.unmodelled = []
+    project.param_sources = opts.param_sources
     typed = _TreeSitterProjects(opts)                  # tree-sitter engines, by file extension
     found_secrets: List[secrets.Located] = []
     route_src: Dict[str, str] = {}
@@ -518,6 +522,8 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
                 jsp = typed.get(".js") if js else None
                 if jsp is not None:
                     jsp.add_file(rel, js)
+            if not opts.secrets_only:                     # auth, session, CSRF and SAML checks (auth_patterns.py)
+                raw.extend(auth_patterns.findings(rel, text, sources[rel], coverage=opts.coverage_rules))
             if (opts.scan_secrets or opts.secrets_only) and os.path.basename(full).lower() not in SECRET_SKIP_NAMES:
                 # Python's keyword=value secrets are found more precisely on the AST
                 found_secrets.extend(secrets.scan_text(rel, text, opts.detectors,

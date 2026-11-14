@@ -120,6 +120,15 @@
    "real": true
   },
   {
+   "file": "app/controllers/users_controller.rb",
+   "line": 55,
+   "category": "mass-assignment",
+   "cwes": [
+    915
+   ],
+   "real": true
+  },
+  {
    "file": "app/controllers/password_resets_controller.rb",
    "line": 36,
    "category": "xss",

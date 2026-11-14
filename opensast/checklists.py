@@ -129,6 +129,12 @@ _MAP: Dict[str, Tuple[str, ...]] = {
 }
 
 
+# auth, session and SAML rules (rules_auth.py), kept apart for merging
+from .rules_auth import CHECKLIST as _AUTH_CHECKLIST  # noqa: E402
+_MAP.update(_AUTH_CHECKLIST)
+WSTG_TITLES.setdefault("WSTG-SESS-06", "Testing for logout functionality")
+
+
 def for_rule(rule_id: str) -> Tuple[str, ...]:
     if rule_id in _MAP:
         return _MAP[rule_id]

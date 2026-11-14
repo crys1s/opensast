@@ -777,6 +777,7 @@ class PythonProject:
         # local sources (argv, stdin, input()) only matter if the threat model includes
         # the local user, e.g. setuid tools or services that shell out to CLI scripts.
         self.local_sources = local_sources
+        self.param_sources = False      # the coverage pass: parameters of public functions are sources
         if engine not in PYTHON_ENGINES:
             raise ValueError(f"unknown Python engine '{engine}' (choose from {', '.join(PYTHON_ENGINES)})")
         self.engine = engine
@@ -995,6 +996,15 @@ class PythonProject:
                     label = f"route parameter '{p}'"
                     env[p] = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1,
                                                      f"source: {label}"),))
+            elif self.param_sources and not node.name.startswith("_"):
+                # the coverage pass: any caller may pass anything (low confidence; triage decides)
+                for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+                    ann = getattr(arg.annotation, "id", None) if arg.annotation is not None else None
+                    if arg.arg in ("self", "cls") or ann in ("int", "float", "bool"):
+                        continue
+                    label = f"parameter '{arg.arg}' of {node.name}() (any caller; coverage tier)"
+                    env[arg.arg] = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1,
+                                                           f"source: {label}"),), confidence=Confidence.LOW)
             try:
                 done = None if env or info.is_route else self._main_runs.get(id(node))
                 collect(done or self.function_analysis(m, node.body, env, summary_mode=False,
@@ -1009,6 +1019,14 @@ class PythonProject:
             try:
                 for f in PatternChecker(m, self.model).run():
                     findings.setdefault((f.rule.id, f.file, f.line), f)
+                if self.param_sources:                   # the coverage pass: string-built SQL (SAST-SQLI-002)
+                    from . import dynamic_sql
+                    rule = rules.get("SAST-SQLI-002")
+                    for line, col, how, snippet in dynamic_sql.scan_module(m.path, m.tree, m.lines):
+                        f = Finding(rule, m.path, line, col, f"The SQL text of this query is built with {how} from a "
+                                    "non-constant value; bind the value as a query parameter instead.", snippet,
+                                    rule.severity, Confidence.LOW)
+                        findings.setdefault((f.rule.id, f.file, f.line), f)
             except RecursionError:
                 raise
             except Exception as exc:
@@ -1252,7 +1270,8 @@ class PatternChecker(ast.NodeVisitor):
         # SQL string building
         if attr in ("execute", "executemany", "raw") or q.endswith("sqlalchemy.text"):
             sql = first if first is not None else kwarg(c, "sql")
-            if sql is not None and is_string_building(sql):
+            from .dynamic_sql import non_constant
+            if sql is not None and is_string_building(sql) and non_constant(sql):   # "..." % () is constant
                 self.add("SAST-SQLI-002", c, "SQL is built with string formatting; use bound parameters.",
                          Confidence.MEDIUM)
 
