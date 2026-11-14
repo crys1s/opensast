@@ -36,6 +36,27 @@ NOT_ACTIONS = ("NonAction", "NonActionAttribute")
 SIMPLE_PARAM_TYPES = {"System.String", "System.Object", "System.String[]"}
 
 
+PARAMETER_BAGS = {"DynamicParameters"}                # Dapper.DynamicParameters, by simple name
+
+
+# static classes of extension methods that the packs model under their own name
+EXTENSION_TYPES = {"Dapper.SqlMapper"}
+
+
+def extension_sinks(model) -> Dict[str, List[str]]:
+    """method -> sink types that are static extension classes (named ...Extensions, or listed in
+    EXTENSION_TYPES) and whose sinks of that method leave argument 0 (the extended object,
+    ``this IDbConnection cnn``) alone. An instance method such as IHeaderDictionary.Add(key, value)
+    also leaves argument 0 alone, so the class has to be known to hold extensions."""
+    out: Dict[str, List[str]] = {}
+    for (t, m), sinks in model.sinks.items():
+        if not (t in EXTENSION_TYPES or t.rsplit(".", 1)[-1].endswith("Extensions")):
+            continue
+        if sinks and all(s.args != "all" and 0 not in s.args for s in sinks):
+            out.setdefault(m, []).append(t)
+    return {m: sorted(ts) for m, ts in out.items()}
+
+
 class CSharpProject(JavaProject):
     LANG = "csharp"
     PRIMITIVES = {"var", "void"}
@@ -56,6 +77,12 @@ class CSharpProject(JavaProject):
                       "ToLowerInvariant", "ToUpperInvariant", "Replace", "Format", "Join", "Concat", "Insert",
                       "Remove", "PadLeft", "PadRight", "Normalize", "ReadToEnd", "ReadLine")
     SPEC_EXT = ".cs"
+
+    @property
+    def extension_sinks(self) -> Dict[str, List[str]]:
+        if getattr(self, "_extension_sinks", None) is None:
+            self._extension_sinks = extension_sinks(self.model)
+        return self._extension_sinks
 
     parse = staticmethod(lower_csharp.parse_unit)
     has_body = staticmethod(lower_csharp.has_body)
@@ -261,7 +288,36 @@ class CSharpFunctionAnalysis(JavaFunctionAnalysis):
             t = arg_t[0]
             if "sql" not in t.sanitized and self.accepts("sql", t):
                 self.sink_reached(t, "sql", f"{ins.method}()", ins.node)
+        if ins.receiver is not None and ins.method in self.p.extension_sinks:
+            self.extension_call(ins, receiver_t, arg_t)
         return super().library_call(ins, receiver_t, arg_t)
+
+    def model_sinks(self, ancestors, member: str, arg_t, node, rt, ops=None):
+        if ops:
+            arg_t = [None if i < len(ops) and self.parameter_bag(ops[i]) else t for i, t in enumerate(arg_t)]
+        return super().model_sinks(ancestors, member, arg_t, node, rt, ops)
+
+    def parameter_bag(self, op) -> bool:
+        """An anonymous object (``new { name }``) or a ``DynamicParameters``: values bound as query
+        parameters, never the text a sink interprets."""
+        if not isinstance(op, il.Var):
+            return False
+        if op.is_temp and self.fn.temp_types.get(op.name) == "<anonymous>":
+            return True
+        return (self.types.get(op.name) or "").rsplit(".", 1)[-1] in PARAMETER_BAGS   # unresolved when Dapper is not in the project
+
+    def extension_call(self, ins: il.Call, receiver_t, arg_t):
+        """``conn.QueryFirstAsync(sql)`` is ``SqlMapper.QueryFirstAsync(conn, sql)`` when the file
+        imports the extension's namespace (``using Dapper;``): the receiver is argument 0. A call on
+        a class name (a static call) is matched as it is written."""
+        if self.p.static_class(self.method, ins.receiver, self.types):
+            return
+        unit = self.p.unit_of[id(self.method.cls)]
+        imported = set(unit.wildcards) | set(IMPLICIT_USINGS)
+        for t in self.p.extension_sinks[ins.method]:
+            if t.rsplit(".", 1)[0] in imported:
+                self.model_sinks([t], ins.method, [receiver_t, *arg_t], ins.node, t, [ins.receiver, *ins.args])
+                return
 
     pure_methods = dict(JavaFunctionAnalysis.pure_methods)
     pure_methods.update({
