@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Authentication without a rate limit"
+cwe = 307
+kinds = []
+
+[[question]]
+id = "guessable_secret"
+text = "Does the endpoint accept a password, one-time code, reset token or another guessable secret?"
+
+[[question]]
+id = "limited"
+text = "Is there a rate limit, lockout or CAPTCHA on this endpoint (middleware, framework setting, the identity provider)?"
+
+[[question]]
+id = "upstream"
+text = "Is the limit applied upstream (WAF, API gateway, reverse proxy) as configured in the repository?"

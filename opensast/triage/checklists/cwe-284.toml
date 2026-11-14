@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Access control switched off"
+cwe = 284
+kinds = []
+
+[[question]]
+id = "all_actions"
+text = "Is the authentication or authorisation filter skipped for every action, rather than only for actions that must be public?"
+
+[[question]]
+id = "own_check"
+text = "Do the actions it is skipped for perform their own authentication or authorisation check?"
+
+[[question]]
+id = "sensitive_action"
+text = "Does the route read or change data that belongs to a user, or perform an administrative action?"

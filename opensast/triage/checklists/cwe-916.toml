@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Weak password hash"
+cwe = 916
+kinds = []
+
+[[question]]
+id = "password"
+text = "Is the hashed value a user password?"
+
+[[question]]
+id = "slow_hash"
+text = "Is it hashed with a slow, salted algorithm (bcrypt, scrypt, Argon2, PBKDF2 with enough iterations)?"
+
+[[question]]
+id = "legacy_rehash"
+text = "Is this only a legacy check that rehashes to a strong algorithm on login?"

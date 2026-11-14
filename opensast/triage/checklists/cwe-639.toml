@@ -1,0 +1,20 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Insecure direct object reference"
+cwe = 639
+kinds = []
+
+[[question]]
+id = "request_id"
+text = "Is the record looked up by an id taken from the request (path, query or body)?"
+
+[[question]]
+id = "owner_scoped"
+text = "Is the lookup scoped to the current user or tenant (current_user.records, WHERE owner = me), or followed by an ownership check?"
+
+[[question]]
+id = "policy"
+text = "Does a policy, authorisation library or middleware check access to this record before it is returned or changed?"
+
+[[question]]
+id = "public_data"
+text = "Are these records meant to be readable by everyone?"

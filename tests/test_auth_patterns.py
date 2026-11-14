@@ -102,6 +102,37 @@ class CoverageTier(unittest.TestCase):
         self.assertNotIn("SAST-SQLI-002", {r for r, _l, _t in self.scan(files, "coverage")})
 
 
+class TriageChecklists(unittest.TestCase):
+    """AI triage asks CWE-specific questions for the auth, session, CSRF and access-control rules."""
+    WANT = {
+        "SAST-AUTHZ-001": "cwe-352", "SAST-CSRF-001": "cwe-352", "SAST-CSRF-002": "cwe-352", "SAST-OAUTH-001": "cwe-352",
+        "SAST-INTEG-004": "cwe-915", "SAST-JWT-001": "cwe-347", "SAST-SAML-001": "cwe-347",
+        "SAST-AUTH-001": "cwe-287", "SAST-JWT-005": "cwe-287", "SAST-AUTH-004": "cwe-287",
+        "SAST-JWT-004": "cwe-613", "SAST-SESS-003": "cwe-613", "SAST-SESS-002": "cwe-1275",
+        "SAST-CONF-004": "cwe-614", "SAST-CONF-007": "cwe-1004", "SAST-ACL-003": "cwe-639",
+        "SAST-ACL-001": "cwe-862", "SAST-ACL-002": "cwe-862", "SAST-ACL-004": "cwe-285", "SAST-AUTHZ-003": "cwe-284",
+        "SAST-RATE-001": "cwe-307", "SAST-JWT-002": "cwe-321", "SAST-AUTH-002": "cwe-521", "SAST-SAML-002": "cwe-295",
+        "SAST-SESS-001": "cwe-330", "SAST-WEB-001": "cwe-346", "SAST-RESET-001": "cwe-640",
+        "SAST-AUTHZ-004": "cwe-863", "SAST-CRYPTO-013": "cwe-916", "SAST-AUTH-003": "cwe-384",
+    }
+
+    def test_rules_get_their_checklist(self):
+        from opensast.triage import prompts
+        got = {rid: prompts.checklist_for(rules.get(rid)) for rid in self.WANT}
+        self.assertEqual(got, self.WANT)
+
+    def test_checklists_are_well_formed(self):
+        from opensast.triage import prompts
+        for cid in set(self.WANT.values()):
+            c = prompts.checklists()[cid]
+            self.assertTrue(c["title"], cid)
+            self.assertEqual(c["cwe"], int(cid[4:]), cid)
+            ids = [q for q, _t in c["questions"]]
+            self.assertGreaterEqual(len(ids), 2, cid)
+            self.assertEqual(len(ids), len(set(ids)), cid)
+            self.assertTrue(all(t.endswith("?") for _q, t in c["questions"]), cid)
+
+
 class Units(unittest.TestCase):
     def test_long_sessions_scale(self):
         hits = auth_patterns.long_sessions("settings.py", "SESSION_COOKIE_AGE = 60 * 60 * 24 * 90\n")

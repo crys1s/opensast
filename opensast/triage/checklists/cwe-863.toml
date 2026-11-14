@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Authorisation decided on the raw path"
+cwe = 863
+kinds = []
+
+[[question]]
+id = "raw_path"
+text = "Is the authorisation decision made on the raw request path or URL, before normalisation (case, encoding, trailing slash, path parameters)?"
+
+[[question]]
+id = "variant_reaches"
+text = "Does the router match a normalised path, so a variant can skip the check and still reach the handler?"
+
+[[question]]
+id = "own_check"
+text = "Is access also checked in the handler or by the framework's own authorisation?"

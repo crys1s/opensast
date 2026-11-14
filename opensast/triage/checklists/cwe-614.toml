@@ -1,0 +1,16 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Cookie without the Secure flag"
+cwe = 614
+kinds = []
+
+[[question]]
+id = "sensitive"
+text = "Does the cookie hold a session id, an authentication token or another sensitive value?"
+
+[[question]]
+id = "secure_elsewhere"
+text = "Is Secure set elsewhere (framework configuration, a global cookie policy, a proxy that rewrites Set-Cookie)?"
+
+[[question]]
+id = "https_only"
+text = "Is the site served only over HTTPS with HSTS, so the cookie is never sent in clear text?"

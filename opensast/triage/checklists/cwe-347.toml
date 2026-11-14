@@ -1,0 +1,24 @@
+# Per-CWE triage checklist: the agent answers each question yes, no or unknown.
+title = "Signature not verified (JWT, SAML)"
+cwe = 347
+kinds = []
+
+[[question]]
+id = "unsigned_accepted"
+text = "Can a token or assertion with no signature, or with alg 'none', be accepted on this path?"
+
+[[question]]
+id = "alg_pinned"
+text = "Is the accepted algorithm fixed by the server, not taken from the token header?"
+
+[[question]]
+id = "key_source"
+text = "Is the verification key the issuer's own key or certificate, not one taken from the token (jwk, jku, x5c, an embedded certificate)?"
+
+[[question]]
+id = "verified_elsewhere"
+text = "Is the signature verified elsewhere before the claims are used (a gateway, middleware, a second decode)?"
+
+[[question]]
+id = "used_for_auth"
+text = "Are the claims or the assertion used to authenticate or authorise the user?"
