@@ -659,6 +659,8 @@ class CSharpLowerer(JavaLowerer):
                          or c.type == "identifier"]
                 tmp = self.temp()
                 self.emit(Build(tmp, "list", tuple(parts)), jnode(e))
+                if t == "anonymous_object_creation_expression":
+                    self.fn.temp_types[tmp] = "<anonymous>"          # new { name }: bound parameters
                 return Var(tmp)
             return Const(None)
         for c in e.named_children:
