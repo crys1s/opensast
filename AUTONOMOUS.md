@@ -111,6 +111,14 @@ python scripts/import_find_sec_bugs.py find-sec-bugs
 python scripts/import_semgrep_taint.py semgrep-rules        # needs PyYAML (a dev tool only)
 ```
 
+## Since v0.1 (to 14 November 2026)
+
+Committed on `autonomous` after the tag, in order: `c4a7d94` AI triage (`--triage`,
+`--triage-code`) and scan progress/logging; `40936ee` PHP engine work E0-E9 (DVWA recall
+0.306 -> 0.944, precision 1.0); `1de82df` the coverage plan (coverage tier, `bench.run --triage`,
+rules 121 -> 132); `1359d34` engine facts for the triage tools. 459 tests pass and the default gate
+passes. Details and the current next steps are at the top of `docs/NEXT_RUN.md`.
+
 ## Known issues and next steps (also in docs/NEXT_RUN.md)
 
 - Finish the two stopped measurements above; then decide on `--codeql-sources` (measure first).

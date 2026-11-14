@@ -1,7 +1,8 @@
 # OpenSAST: handoff for Claude Code
 
 Read this first, then `docs/NEXT_RUN.md` (the plan) before changing anything. This file was
-written on 12 November 2026 at the end of a long session in the Claude app. The work moves to
+written on 12 November 2026 at the end of a long session in the Claude app, and its status,
+counts and next steps were brought up to date on 14 November 2026. The work moves to
 Claude Code here because Claude Code runs on the owner's Windows machine: it has a real shell,
 the real folder, git, and the full NIST downloads, none of which the earlier session had.
 
@@ -11,8 +12,10 @@ OpenSAST is Lionel's static application security testing (SAST) scanner, written
 (repository `crys1s/opensast`, branch `main`, version 0.11.0). It does taint tracking and pattern
 rules for 12 languages, secret scanning, dependency and config checks, a route inventory with
 access-control checks, and HTML/Markdown/JSON/SARIF reports. An optional AI layer (Amazon Bedrock
-or the Anthropic API) explains and reviews findings. It has 119 rules, each mapped to a CWE,
-OWASP Top 10 2021 and 2025, and OWASP WSTG / API Top 10 2023 ids.
+or the Anthropic API) explains and reviews findings, and AI triage (`--triage`, `--triage-code`)
+annotates findings with cited verdicts using read-only tools backed by the engine's own facts.
+It has 132 rules, each mapped to a CWE, OWASP Top 10 2021 and 2025, and OWASP WSTG / API Top 10
+2023 ids.
 
 - `README.md`: how to use it, all features.
 - `docs/NEXT_RUN.md`: audit, status and the plan; **the source of truth for what to do next.**
@@ -23,15 +26,23 @@ OWASP Top 10 2021 and 2025, and OWASP WSTG / API Top 10 2023 ids.
 
 ## Ground rules
 
-- **Ask before committing or pushing.** Nothing from the last several sessions is committed yet;
-  `git status` shows a large working-copy diff. When asked to commit, branch off `main` first,
-  and keep `bench/.cache`, `bench/results` and `.venv` out (`.gitignore` already does).
+- **Ask before committing or pushing.** This worktree is the `autonomous` branch; its work up to
+  14 November 2026 is committed and pushed (commits listed at the top of `docs/NEXT_RUN.md`).
+  Keep `bench/.cache`, `bench/results` and `.venv` out (`.gitignore` already does), and leave the
+  owner's untracked notes (`EngineWork.md`, `HANDOVER.md`, `REFACTORING.md`, the `*.html` exports)
+  out of commits.
 - `.github/workflows/ci.yml` is out of date on purpose: the proposed replacement is
   `docs/ci-proposed.yml` (adds Windows). The owner applies CI changes; propose them, don't push them.
 - `tree-sitter` is a hard dependency. The old regex taint engines for Java, C#, PHP and
   JavaScript are retired; their pattern rules still run beside the tree-sitter engines.
 - Every detection change ships with a vulnerable and a safe probe (`tests/probes/...`) and a test.
   Precision matters more than recall: a rule that is noisy on the benchmark apps does not ship.
+- That precision rule is for the **default tier**. A rule or pack entry that is too noisy for it may
+  ship in the **coverage tier** (`tier="coverage"` on the rule, or a pack in `opensast/packs/coverage/`;
+  only `--profile coverage` reports it, at low confidence, tagged `tier=coverage`). Its gate: probes
+  and a test as usual, plus, on the benchmarks that label it, **post-triage precision of 0.80 or more
+  and true-positive retention of 0.98 or more** (`python -m bench.run --triage`; owner-approved
+  13 Nov 2026). It is promoted to the default tier once its engine-only precision passes the default gate.
 - The PT-Web / PT-API checklists are the owner's documents; `docs/CHECKLIST_COVERAGE.md` quotes
   shortened case descriptions from them. Check with the owner before publishing that file.
 - Windows line endings are fine: the test suite passes on CRLF copies. Don't mass-convert files.
@@ -42,7 +53,7 @@ OWASP Top 10 2021 and 2025, and OWASP WSTG / API Top 10 2023 ids.
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1     # creates .venv and runs pip install -e .
 .venv\Scripts\Activate.ps1
-python -m unittest discover -s tests                           # 310 tests, about 15 s, must end "OK"
+python -m unittest discover -s tests                           # 459 tests, about 80 s, must end "OK"
 opensast scan samples\vulnerable --fail-on NEVER               # smoke test
 ```
 
@@ -69,22 +80,22 @@ python -m bench.run --only NIST-PHP-2022-full --suite NIST-PHP-2022-full=C:\path
 - Juliet Java must be scanned per CWE folder (`"split"` in corpus.json): as one project it grows
   past 4 GB in `apply_summaries` (plan item 1.6).
 
-### Scores at handoff (all from the last runs; the default gate passed)
+### Scores (default gate of 13 November 2026 on Windows; NIST rows from earlier runs)
 
 | Target | Score / recall | Precision |
 |---|---|---|
 | OWASP BenchmarkJava | 1.00 | 1.00 |
 | OWASP BenchmarkPython | 0.927 | 0.853 |
-| DVWA / DSVW / DVPWA / PyGoat | 0.306 / 0.524 / 1.0 / 0.938 | 0.917 / 0.647 / 1.0 / 1.0 |
+| DVWA / DSVW / DVPWA / PyGoat | 0.944 / 0.524 / 1.0 / 0.938 | 1.0 / 0.647 / 1.0 / 1.0 |
 | JuiceShop / DVNA / NodeGoat | 0.842 / 1.0 / 1.0 | 0.696 / 0.857 / 1.0 |
-| RailsGoat / GoVWA | 0.917 / 0.167 | 1.0 / 1.0 |
+| RailsGoat / GoVWA | 0.917 / 1.0 | 1.0 / 1.0 |
 | NIST SARD C# / Juliet C# 1.3 | 0.978 / 0.947 | 0.856 / 1.0 |
 | NIST SARD PHP / PHP 2022 sample | 0.59 / 0.848 | 0.699 / 0.922 |
 | NIST Juliet Java 1.3 | score 0.62 (recall 0.645) | 0.964 |
 | NIST Juliet C/C++ 1.3 | score 0.01 (recall 0.105) | 0.53 |
 
-Never run: NIST's complete zip suites (only samples and git mirrors so far), anything on
-Windows until now, and the AI features against a live model.
+The test suite and the default gate now run on Windows. Never run: the AI features against a
+live model.
 
 ## Where the code is
 
@@ -98,30 +109,32 @@ opensast/packs/             TOML model packs per language
 opensast/routes/            route inventory + SAST-ACL-001..004, SAST-RATE-001 (new in 0.11)
 opensast/checklists.py      WSTG / API Top 10 2023 ids per rule (new in 0.11)
 opensast/review/, ai.py     optional AI review and helper
+opensast/triage/            AI triage: agent loop, tools, verdict validator, code triage, proposals
+opensast/facts.py           engine facts for the triage tools (call graph, summaries, stopped flows)
+opensast/progress.py        --progress and --log-file
 bench/                      harness, corpus, labels, scorers, baseline
 tests/probes/               vulnerable/safe twins: modern frameworks, routes, JWT/OAuth
 ```
 
 ## Next steps, in order
 
-1. **Wire in the downloaded test cases** in `C:\Users\JJohn\opensast-bench\Downloads` (the
-   earlier session could not reach that folder). Identify each one (NIST Juliet Java/C#/C 1.3
-   zips, PHP 2022, anything else), match it to a `*-full` target in `bench/corpus.json` or add a
-   new target with a scorer, and run it. Expect long runs: start with one CWE folder per suite.
-   Record the scores in `docs/NEXT_RUN.md` and, if they are stable, in `bench/baseline.json`.
-2. **Verify on Windows** (plan 1.3): the full test suite, `scripts\bench.ps1` default gate, the
-   HTML report opened in a browser. Fix anything path- or encoding-related.
-3. **Performance** (plan 1.6): Juliet Java as one project without `split`; cap the sink hits a
-   summary keeps and share trace prefixes in `apply_summaries`; consider `--jobs`.
-4. **Access-control labels**: add the known access-control flaws of DVNA, NodeGoat, JuiceShop,
-   RailsGoat and PyGoat to `bench/labels/*.json` (CWE 862, 639, 285, 307) so SAST-ACL-* and
-   SAST-RATE-001 are measured on real apps, not only on probes. Then the rest of G6.1: ids taken
-   from the request body, tenant isolation, CSRF middleware missing (2.3 CSRF-001).
+The current order is at the top of `docs/NEXT_RUN.md` ("Status at 14 November 2026"). In short:
+
+1. **Live triage run** (plan 1.5) once Bedrock access is set up: `--ai-dry-run` first, then
+   `python -m bench.run --triage` on DVWA, DVNA, NodeGoat and BenchmarkPython; record retention of
+   true positives and false positives removed.
+2. **Triage hardening** from the blueprint review (evidence-supports-claim checks, escalation
+   triggers, reconciliation, `not_investigated`, adversarial fixtures, evaluation by configuration,
+   an audit record per finding), then triage Phase 5.
+3. **Coverage plan open items** (`docs/COVERAGE_PLAN.md`) and **access-control labels**: the known
+   access-control and CSRF flaws of DVNA, NodeGoat, JuiceShop, RailsGoat and PyGoat in
+   `bench/labels/*.json` (CWE 862, 639, 285, 307, 352), so SAST-ACL-*, SAST-RATE-001 and
+   SAST-CSRF-002 are measured on real apps.
+4. **Performance** (plan 1.6): commons-text and gson in Java summary round 4; Juliet Java as one
+   project without `split`.
 5. **Part 6 in order**: G6.8 SAML, G6.2 security headers and platform config, G6.3 session
    hygiene, G6.6 data exposure, G6.4 injection additions, G6.5 WebSocket/GraphQL, G6.10, G6.7.
-6. **Live AI run** (plan 1.5) once Bedrock access is set up: `--ai-dry-run` first, then a few findings.
-7. Juliet C/C++ recall (0.105): sources from sockets, files and the environment in the regex
-   engine, or a tree-sitter C engine (plan Part 3).
+6. Juliet C/C++ recall: sources from sockets, files and the environment (plan Part 3).
 
 ## Definition of done for any change
 

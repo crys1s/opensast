@@ -4,7 +4,49 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
-## Engine facts for the triage agent (13 November 2026, `autonomous` worktree, not committed)
+## Status at 14 November 2026 (`autonomous` branch, pushed)
+
+Everything below is committed on `autonomous` and pushed to `origin/autonomous`:
+
+| Commit | Work |
+|---|---|
+| `c4a7d94` | AI triage Phases 1-4 (`--triage`, `--triage-code`), scan progress and logging |
+| `40936ee` | Engine work E0-E9 for PHP (DVWA 0.306 -> 0.944) |
+| `1de82df` | Coverage plan: coverage tier, `bench.run --triage`, rules 121 -> 132 |
+| `1359d34` | Engine facts for the triage agent (call graph, summaries, stopped flows) |
+
+132 rules; full suite 459 OK (about 80 s on Windows). The last default gate (13 November, after
+`1359d34`'s changes) passed with every score at its baseline:
+
+| Target | Recall | Precision |
+|---|---|---|
+| BenchmarkJava | 1.0 | 1.0 |
+| BenchmarkPython | 0.927 | 0.853 |
+| DVWA / DSVW / DVPWA / PyGoat | 0.944 / 0.524 / 1.0 / 0.938 | 1.0 / 0.647 / 1.0 / 1.0 |
+| JuiceShop / DVNA / NodeGoat | 0.842 / 1.0 / 1.0 | 0.696 / 0.857 / 1.0 |
+| RailsGoat / GoVWA | 0.917 / 1.0 | 1.0 / 1.0 |
+
+Never run yet: any AI feature against a live model.
+
+Next, in order:
+
+1. **First live triage run** (plan 1.5): `--ai-dry-run`, then `python -m bench.run --triage` on
+   DVWA, DVNA, NodeGoat and BenchmarkPython. Record retention of true positives and false
+   positives removed per target, and how often the agent uses `callers`, `callees`,
+   `inspect_symbol` and `find_sanitiser`, and how often `contradicts_engine` fires.
+2. **Triage hardening** (from the blueprint review): evidence-supports-claim checks beyond
+   `contradicts_engine`, more escalation triggers, reconciliation that keeps both models' outputs,
+   a separate `not_investigated` status, adversarial fixtures, evaluation by configuration, and an
+   audit record per finding.
+3. **Triage Phase 5**: feedback, `opensast triage review` / `stats`, deprecating `--review-gate`
+   (`docs/AI_TRIAGE_NOTES.md`, Open items).
+4. **Stopped flows as coverage-tier findings**, only if step 1 shows triage can bring them to the
+   coverage gate (see the engine-facts section below).
+5. The open items of `docs/COVERAGE_PLAN.md` (CWE 620, 1236, 525, 539, 204, 138, 213, 436, 362,
+   1059; language parity for E2/E4/E9; CSRF and ACL labels for DVNA and NodeGoat).
+6. Plan 1.6, performance: commons-text and gson still crawl in Java summary round 4.
+
+## Engine facts for the triage agent (13 November 2026, commit `1359d34`)
 
 The engine now keeps what it already computed (functions, resolved call edges with the number of
 candidates when dispatch is ambiguous, function summaries) when triage runs, in `opensast/facts.py`.
@@ -25,7 +67,7 @@ and all 58 in files labelled for the same category are labelled safe. As finding
 engine-only precision would be 0, and the coverage gate (post-triage precision >= 0.80,
 retention >= 0.98) can only be measured with a live triage run. Revisit after the first live run.
 
-## Checklist coverage work from COVERAGE_PLAN.md (13 November 2026, `autonomous` worktree, not committed)
+## Checklist coverage work from COVERAGE_PLAN.md (13 November 2026, commit `1de82df`)
 
 Rules 121 -> 132; full suite 437 OK; default gate passes with every score unchanged and the same
 finding counts on the healthy apps. No live model call was made.
@@ -79,7 +121,7 @@ finding counts on the healthy apps. No live model call was made.
   - CSRF and ACL labels for DVNA and NodeGoat.
   - A first `--profile coverage --triage` benchmark run against a live model.
 
-## Engine work E0-E9 from EngineWork.md (13 November 2026, `autonomous` worktree, not committed)
+## Engine work E0-E9 from EngineWork.md (13 November 2026, commit `40936ee`)
 
 DVWA: recall 0.306 -> **0.944** (11 -> 34 of 36), precision 0.917 -> **1.0**. `bench/baseline.json`
 updated for DVWA only (`--only DVWA --write-baseline`, after each item); every other target
@@ -168,7 +210,7 @@ unchanged after each item: the default gate passed, and SARD-PHP (0.59/0.699), S
   `cli._utf8_output()` now writes UTF-8 to files and pipes (a console is left alone). Checked from
   Git Bash and Windows PowerShell 5.1; test: `tests/test_cli_output.py`. Full suite 418 OK.
 
-## AI triage, Phases 1-4 (13 November 2026, `autonomous` worktree, not committed)
+## AI triage, Phases 1-4 (13 November 2026, commit `c4a7d94`)
 
 `--triage` (an agent that annotates findings with a cited verdict) and `--triage-code` (looks
 where the engine was silent, proposes model-pack entries, confirms them by an engine re-run and
@@ -181,7 +223,7 @@ model), full suite 382 OK. Never run against a live model; that check and Phase 
 `docs/AI_TRIAGE_NOTES.md`. This also addresses plan item 1.5 in part: the new layer is fully
 tested offline, but the live check is still to do.
 
-## Scan progress and logging (13 November 2026, `autonomous` worktree, not committed)
+## Scan progress and logging (13 November 2026, commit `c4a7d94`)
 
 `--progress auto|bar|log|off` and `--log-file FILE` (`opensast/progress.py`). The scan reports its
 phases (discovery, reading files, each tree-sitter engine's types, summary rounds and taint

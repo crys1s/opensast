@@ -88,7 +88,7 @@ Run these four checks once after installing (and after pulling a new version):
 ```bash
 opensast --version                          # opensast 0.11.0
 opensast engines                            # every language should say "tree-sitter grammar installed"
-python -m unittest discover -s tests        # about 310 tests; ends with "OK" (a few are skipped without boto3/jsonschema)
+python -m unittest discover -s tests        # about 460 tests; ends with "OK" (a few are skipped without boto3/jsonschema)
 opensast scan samples/vulnerable --fail-on NEVER   # about 100 findings across 9 languages
 opensast scan samples/safe --fail-on NEVER         # 0 findings (1 suppressed inline)
 ```

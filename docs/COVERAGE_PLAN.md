@@ -27,7 +27,7 @@ Why this order: triage cannot raise recall, it can only remove findings. Every p
 of coverage has to come from the engine. A triage pass that wrongly dismisses real bugs is worse
 than noise, because a dismissed bug is invisible. Measuring retention therefore comes first.
 
-### Status, 13 November 2026 (`autonomous` worktree, not committed)
+### Status, 13 November 2026 (`autonomous` branch, commit `1de82df`)
 
 - **Phase 0 is built:** `bench.run --triage`, with retention and false positives removed. It has
   not been run against a live model yet.

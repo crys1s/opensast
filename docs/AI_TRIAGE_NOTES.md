@@ -2,8 +2,9 @@
 
 The design is in the task file (AI_TRIAGE_TASK.md). This file records what was reused from the
 existing AI features, the decisions the task file left open, how each phase gate is checked, and
-what is still open. Status at 13 November 2026: Phases 1-4 are built and tested with a mocked model;
-nothing has run against a live model yet, and nothing is committed.
+what is still open. Status at 14 November 2026: Phases 1-4 are built and tested with a mocked model
+(commit `c4a7d94`), and the tools answer from the engine's facts (commit `1359d34`). Nothing has run
+against a live model yet.
 
 ## Step 0: what existed and what happened to it
 
@@ -196,8 +197,13 @@ On `samples/vulnerable` (83 groups, 15 code candidates) the estimate is about $3
      non-zero on the second call;
   3. the models call `submit_verdict` reliably with tool choice on auto;
   4. the refusal stop reasons are named as expected.
-- The `callers` tool is lexical (a name search with argument text), not a call graph. It can list
-  unrelated functions with the same name.
+- `callers`, `callees` and `inspect_symbol` use the engine's call graph for Java, C#, PHP,
+  JavaScript, Go, C and Python. For Ruby, Rust and the other pattern-only languages they fall back
+  to a name search, labelled "name match only", which can list unrelated functions with the same
+  name. Calls the engine cannot resolve (reflection, callbacks, dependency injection, an untyped
+  receiver) are missing from the graph; `callers` then adds the name search.
+- Stopped flows are not reported as findings (not even in the coverage tier): on BenchmarkJava all
+  58 stopped flows in files labelled for their category are labelled safe. Revisit after a live run.
 - Code-triage type 2 (libraries the packs do not cover) handles Python and JavaScript imports only.
   Type 1 covers every tree-sitter engine and Python (they all record unmodelled calls), but
   proposals are not written for C: its pack format is not translated yet, so a C answer
