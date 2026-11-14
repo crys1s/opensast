@@ -239,6 +239,9 @@ def _parser() -> argparse.ArgumentParser:
     tr.add_argument("--triage-cache", metavar="FILE",
                     help="verdict cache (default .opensast/triage-cache.sqlite in the scanned folder; '' turns it off)")
     tr.add_argument("--triage-only", metavar="REPORT.json", help="triage an existing JSON report without rescanning")
+    tr.add_argument("--save-facts", action="store_true",
+                    help="with -f json -o REPORT.json, also write the engine's facts (call graph, summaries, "
+                         "sanitised flows) to REPORT.json.facts.json for a later --triage-only")
     tr.add_argument("--triage-show", choices=["all", "true", "needs-human", "hide-false"],
                     help="which triaged findings the report shows (display only: --fail-on still counts every finding)")
     tr.add_argument("--triage-diff", metavar="BASE_REF",
@@ -752,8 +755,10 @@ def main(argv=None) -> int:
             review_opts, provider = _review_setup(args)      # fail before scanning on a bad setup
             ai_opts, ai_provider = _ai_setup(args)
             triage_opts = _triage_setup(args, argv)
-            if triage_opts is not None and triage_opts.code:
-                opts.record_unmodelled = True
+            if triage_opts is not None or getattr(args, "save_facts", False):
+                opts.record_facts = True
+            if triage_opts is not None:
+                opts.record_unmodelled = triage_opts.code
             if args.triage_only:
                 from .triage import report as triage_report
                 result = triage_report.load(args.triage_only, opts)
@@ -799,6 +804,9 @@ def main(argv=None) -> int:
         with open(args.output, "w", encoding="utf-8") as fh:
             fh.write(report)
         print(f"{len(result.findings)} finding(s); report written to {args.output}", file=sys.stderr)
+        if getattr(args, "format", "") == "json" and getattr(result, "facts", None) and not getattr(args, "triage_only", None):
+            from . import facts as facts_mod
+            facts_mod.save(result.facts, result.root, args.output + facts_mod.SUFFIX)
     else:
         sys.stdout.write(report)
 

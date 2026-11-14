@@ -1279,7 +1279,7 @@ class PHPFunctionAnalysis(JavaFunctionAnalysis):
         name = self.const_name(ins.args[1])
         cats = FILTERS.get(name or "", None)
         if t is not None:
-            t = t.sanitize(cats) if cats else t.weaken()
+            t = t.sanitize(cats, (f"filter_var({name})", self.m.path, ins.line)) if cats else t.weaken()
             t = t.step(self.ts(ins.node, "through filter_var()"))
         self.bind(ins.dst, t)
         self.consts.pop(ins.dst, None)
@@ -1316,7 +1316,7 @@ class PHPFunctionAnalysis(JavaFunctionAnalysis):
                                                                              and len(ins.args) > 1 else None)
         cats = self._filter_spec(spec, 0) if spec is not None else None
         if cats:
-            t = t.sanitize(cats)
+            t = t.sanitize(cats, (f"{m}() with a filter", self.m.path, ins.line))
         self.bind(ins.dst, t)
         self.consts.pop(ins.dst, None)
 
@@ -1358,7 +1358,7 @@ class PHPFunctionAnalysis(JavaFunctionAnalysis):
         if t is not None:
             t = t.step(self.ts(ins.node, "through preg_replace()"))
             if kept <= SAFE_CHARS:
-                t = t.sanitize(ALL_SAFE)
+                t = t.sanitize(ALL_SAFE, ("preg_replace() keeping only safe characters", self.m.path, ins.line))
         self.bind(ins.dst, t)
         self.consts.pop(ins.dst, None)
         return True

@@ -4,6 +4,27 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## Engine facts for the triage agent (13 November 2026, `autonomous` worktree, not committed)
+
+The engine now keeps what it already computed (functions, resolved call edges with the number of
+candidates when dispatch is ambiguous, function summaries) when triage runs, in `opensast/facts.py`.
+The triage tools `callers`, `callees` (new), `inspect_symbol` (new) and `find_definition` answer from
+it instead of regexes; Ruby, Rust and the other pattern-only languages get a labelled name search.
+`PROMPT_VERSION` is `triage-2`. Findings and timings are unchanged on JuiceShop, PyGoat, DVWA,
+petclinic, eShopOnWeb and BenchmarkJava. Tests: `tests/test_facts.py`.
+
+Also done: flows a sanitiser stopped and the sanitisers on a reported flow's path (`Taint.cleared`,
+`project.stopped`, `project.applied`), which `find_sanitiser` lists before its text search; engine
+facts as an evidence category in the validator (an `engine` note per evidence item, and the
+`contradicts_engine` downgrade); `--save-facts` and `REPORT.json.facts.json` for `--triage-only`,
+with per-file SHA-256 so facts of edited files are dropped.
+
+Not done: stopped flows as coverage-tier findings. On BenchmarkJava the engine records 955
+stopped flows (scan time unchanged, 211 s); 897 are in test files labelled for another category,
+and all 58 in files labelled for the same category are labelled safe. As findings their
+engine-only precision would be 0, and the coverage gate (post-triage precision >= 0.80,
+retention >= 0.98) can only be measured with a live triage run. Revisit after the first live run.
+
 ## Checklist coverage work from COVERAGE_PLAN.md (13 November 2026, `autonomous` worktree, not committed)
 
 Rules 121 -> 132; full suite 437 OK; default gate passes with every score unchanged and the same

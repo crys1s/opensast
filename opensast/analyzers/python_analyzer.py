@@ -27,6 +27,9 @@ from . import python_rules as spec
 from ..models import source_lines
 
 MAX_TRACE = 14
+MAX_CLEARED = 4                 # sanitisers remembered per value
+MAX_STOPPED = 5000              # stopped flows recorded per project
+MAX_STOPPED_PER_FILE = 20       # ... per file and sink kind
 SUMMARY_ROUNDS = 3
 # v2 (default): lowers each function to the IL and solves taint over its control-flow graph,
 # with a call graph and constant propagation (opensast/ir, python_taint_v2.py,
@@ -49,6 +52,9 @@ class Taint:
     # file other than the trace's own source (an include() of one of several files); empty in
     # the common case. A sink reports the files whose data is not safe for it.
     also: frozenset = frozenset()
+    # (categories, sanitiser, file, line) of the sanitisers applied, newest last; for engine facts
+    # only, so it takes no part in equality (the fixpoints compare taints)
+    cleared: tuple = field(default=(), compare=False)
 
     def step(self, ts: TraceStep) -> "Taint":
         last = self.steps[-1] if self.steps else None
@@ -60,12 +66,21 @@ class Taint:
             steps = steps[:3] + steps[-(MAX_TRACE - 3):]
         return replace(self, steps=steps)
 
-    def sanitize(self, cats: Iterable[str]) -> "Taint":
+    def sanitize(self, cats: Iterable[str], by: Optional[Tuple[str, str, int]] = None) -> "Taint":
+        """``by``: (sanitiser, file, line), kept in ``cleared`` for the flows it stops."""
         cats = frozenset(cats)
+        extra = {"cleared": (self.cleared + ((cats,) + tuple(by),))[-MAX_CLEARED:]} if by and cats else {}
         if self.also:
             return replace(self, sanitized=self.sanitized | cats,
-                           also=frozenset((f, s | cats) for f, s in self.also))
-        return replace(self, sanitized=self.sanitized | cats)
+                           also=frozenset((f, s | cats) for f, s in self.also), **extra)
+        return replace(self, sanitized=self.sanitized | cats, **extra)
+
+    def cleared_by(self, category: str) -> Optional[Tuple[str, str, int]]:
+        """The last recorded sanitiser that made this value safe for ``category``."""
+        for cats, name, file, line in reversed(self.cleared):
+            if category in cats:
+                return name, file, line
+        return None
 
     def other_sources(self, category: str) -> Set[str]:
         """Files besides the trace's source whose data reaches a ``category`` sink unsanitised."""
@@ -97,6 +112,28 @@ def merge(*taints: Optional[Taint]) -> Optional[Taint]:
         if ways != out.also:
             out = replace(out, also=ways)
     return out
+
+
+def record_stopped(project, t: Taint, category: str, sink: str, file: str, line: int):
+    """Add a stopped flow to ``project.stopped`` (a dict, so a site analysed twice counts once)."""
+    rec = project.stopped
+    key = (file, line, category)
+    if key in rec or len(rec) >= MAX_STOPPED:
+        return
+    per = project.__dict__.setdefault("_stopped_per", {})
+    if per.get((file, category), 0) >= MAX_STOPPED_PER_FILE:
+        return
+    per[(file, category)] = per.get((file, category), 0) + 1
+    numeric = category not in t.sanitized
+    by = t.cleared_by("numeric" if numeric else category)
+    first = t.steps[0] if t.steps else None
+    rec[key] = {"language": getattr(project, "LANG", "python"), "category": category, "sink": sink,
+                "file": file, "line": line, "source": t.origin,
+                "source_file": first.file if first else "", "source_line": first.line if first else 0,
+                "sanitiser": by[0] if by else "", "sanitiser_file": by[1] if by else "",
+                "sanitiser_line": by[2] if by else 0,
+                "how": "made a number" if numeric else "sanitised for " + category,
+                "trace": [(s.file, s.line) for s in t.steps[-8:]]}
 
 
 Env = Dict[str, Optional[Taint]]
@@ -581,14 +618,15 @@ class FunctionAnalysis:
             return None
 
         # Sanitisers
+        by = (f"{q}()", self.m.path, getattr(c, "lineno", 0))
         if any(matches(q, n) or q == n for n in self.p.model.SANITIZE_ALL):
             if q in self.p.model.NUMERIC_RESULT:
                 # int(user) cannot inject text, but is still an attacker-chosen size/count
-                return everything.sanitize(set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"})
+                return everything.sanitize(set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"}, by)
             return None
         for name, cats in self.p.model.SANITIZERS.items():
             if q == name or matches(q, name) or q == name.rsplit(".", 1)[-1]:
-                return everything.sanitize(cats)
+                return everything.sanitize(cats, by)
 
         # Propagation
         method = c.func.attr if isinstance(c.func, ast.Attribute) else None
@@ -629,12 +667,13 @@ class FunctionAnalysis:
             entered = t.step(self.ts(c, f"passed as '{pname}' to {fname}()"))
             for hit in summary.sinks.get(idx, []):
                 if hit.category in t.sanitized:
+                    self.sink_stopped(t, hit.category, hit.sink, hit=hit)
                     continue
                 combined = replace(entered, steps=entered.steps + hit.steps,
                                    confidence=min(t.confidence, hit.confidence))
                 self.report(combined, hit)
             if idx in summary.returns:
-                r = entered.sanitize(summary.returns[idx])
+                r = entered.sanitize(summary.returns[idx], (f"{fname}()", self.m.path, getattr(c, "lineno", 0)))
                 result = merge(result, r.step(self.ts(c, f"returned from {fname}()")))
         return result
 
@@ -702,6 +741,8 @@ class FunctionAnalysis:
             if t is not None and s.category not in t.sanitized:
                 self.sink_reached(t, s.category, s.describe(), c)
                 return
+        for t, node in candidates:
+            self.sink_stopped(t, s.category, s.describe(), c)
 
     def markup_built(self, node, depth: int = 0) -> bool:
         """``f"<user>{name}</user>"``: an unescaped untrusted piece after literal markup."""
@@ -766,6 +807,26 @@ class FunctionAnalysis:
 
     def report(self, t: Taint, hit: SinkHit):
         self.hits.append((t, hit))
+        if t.cleared and getattr(self.p, "stopped", None) is not None and not self.summary_mode \
+                and not t.origin.startswith("param:"):
+            # sanitisers on a reported flow's path, none of them for this sink kind
+            applied = self.p.__dict__.setdefault("applied", {})
+            if len(applied) < MAX_STOPPED:
+                applied.setdefault((hit.file, hit.line, hit.category), [
+                    {"sanitiser": name, "file": file, "line": line, "safe_for": sorted(cats)}
+                    for cats, name, file, line in t.cleared])
+
+    def sink_stopped(self, t: Optional[Taint], category: str, sink: str, node=None, hit: Optional[SinkHit] = None):
+        """Untrusted data that reached a ``category`` sink already made safe for it: a flow a
+        sanitiser stopped, kept for the triage tools (only when the project records them)."""
+        if t is None or getattr(self.p, "stopped", None) is None or self.summary_mode or t.origin.startswith("param:"):
+            return
+        if hit is None:
+            step = self.ts(node, "")
+            file, line = step.file, step.line
+        else:
+            file, line = hit.file, hit.line
+        record_stopped(self.p, t, category, sink, file, line)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -791,6 +852,7 @@ class PythonProject:
         self.errors: List[Tuple[str, str]] = []    # files skipped (could not parse)
         self.crashes: List[Tuple[str, str]] = []   # analysis failures, isolated per function/module
         self.unmodelled: Optional[List[dict]] = None   # a list to record tainted calls no pack models (code triage)
+        self.stopped: Optional[Dict[tuple, dict]] = None   # a dict to record flows a sanitiser stopped (facts)
         self._exact = {s.name: [] for s in self.model.SINKS}
         # classes whose methods are sinks by name (requests.Session.get): an object built from one
         # is typed, so s = requests.Session(); s.get(url) resolves to requests.Session.get

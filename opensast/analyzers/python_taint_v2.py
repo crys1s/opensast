@@ -306,12 +306,13 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 if env is self.env:
                     env, consts = dict(env), dict(consts)
                 kind, arg = action
+                by = ("a check in an if condition", self.m.path, getattr(last, "line", 0))
                 split = kind == "sanitize" and var not in env and "[(" in var
                 if split and env.get(slot_parent(var)) is not None:
-                    env[var] = env[slot_parent(var)].sanitize(arg)   # the slot, split off
+                    env[var] = env[slot_parent(var)].sanitize(arg, by)   # the slot, split off
                     self.has_keys = True
                 elif kind == "sanitize" and env.get(var) is not None:
-                    env[var] = env[var].sanitize(arg)
+                    env[var] = env[var].sanitize(arg, by)
                 elif kind == "const":
                     env[var] = None
                     consts[var] = arg
@@ -785,7 +786,7 @@ class FunctionAnalysisV2(FunctionAnalysis):
         if ins.method == "replace" and len(ins.args) == 2:
             old, new = self.cval(ins.args[0]), self.cval(ins.args[1])
             if old in ("'", '"') and isinstance(new, str) and (old not in new or new == old * 2):
-                return t.sanitize({"xpath"})
+                return t.sanitize({"xpath"}, ("replacing the quote character", self.m.path, ins.line))
         return t
 
     # constant folding of str methods: name -> lambda receiver: bound method
@@ -876,8 +877,10 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 if hit.category not in t.sanitized:
                     self.report(replace(entered, steps=entered.steps + hit.steps,
                                         confidence=min(t.confidence, hit.confidence)), hit)
+                else:
+                    self.sink_stopped(t, hit.category, hit.sink, hit=hit)
             if key in summary.returns and not ctor:
-                result = merge(result, entered.sanitize(summary.returns[key])
+                result = merge(result, entered.sanitize(summary.returns[key], (f"{fname}()", self.m.path, getattr(c, "lineno", 0)))
                                .step(self.ts(c, f"returned from {fname}()")))
             stored = summary.stores.get(key, {})
             if target:
@@ -913,6 +916,8 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 if flag and taint is not None and s.category not in taint.sanitized and taint.confidence == Confidence.HIGH:
                     self.sink_reached(taint, s.category, f"{s.describe()} ({what})", ins.node)
                     return
+                if flag and taint is not None and s.category in taint.sanitized:
+                    self.sink_stopped(taint, s.category, f"{s.describe()} ({what})", ins.node)
 
     def response_body(self, op) -> Optional[il.Operand]:
         """What a view's return value sends as HTML: the value itself, or the first item of a

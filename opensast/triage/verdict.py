@@ -8,6 +8,11 @@ After the model answers, ``check`` applies, in order:
 * a ``false_positive`` must cite code (a sanitiser, guard, cast or dead-code line); if every quote
   is only a comment or a string it becomes ``needs_human`` (``comment_only_evidence``), which is
   also what stops a prompt injection planted in a comment from clearing a finding;
+* engine facts are a separate evidence category: an item citing a line the engine knows about
+  (a sanitiser it applied, a flow it stopped, a resolved call, a definition) gets an ``engine``
+  note. A ``false_positive`` whose only code evidence is a sanitiser the engine applied on this
+  very path, and found safe only for other sink kinds, becomes ``needs_human``
+  (``contradicts_engine``): HTML-escaping does not make SQL safe;
 * a confidence below ``min_confidence`` becomes ``needs_human`` (``low_confidence``).
 
 A refusal, malformed output after one retry, or a budget stop is ``needs_human`` with the reason
@@ -22,8 +27,8 @@ from .prompts import ANSWERS
 
 SCHEMA_VERSION = 1
 VERDICTS = ("true_positive", "false_positive", "needs_human")
-DOWNGRADES = ("unverified_evidence", "no_evidence", "comment_only_evidence", "low_confidence", "model_refused",
-              "invalid_output", "budget", "provider_error")
+DOWNGRADES = ("unverified_evidence", "no_evidence", "comment_only_evidence", "contradicts_engine", "low_confidence",
+              "model_refused", "invalid_output", "budget", "provider_error")
 MAX_TEXT = 2000
 _WS = re.compile(r"\s+")
 _LINE_PREFIX = re.compile(r"^\s*\d+\s+(?=\S)")
@@ -126,8 +131,18 @@ def needs_human(code: str, reason: str = "", base: Optional[dict] = None) -> dic
     return out
 
 
-def check(v: dict, corpus: Corpus, min_confidence: float) -> dict:
-    """Apply the downgrade rules to a parsed verdict."""
+def check(v: dict, corpus: Corpus, min_confidence: float, engine=None) -> dict:
+    """Apply the downgrade rules to a parsed verdict. ``engine(evidence)``: per item, (what the
+    engine's facts say about the cited line or None, whether it is a wrong-context sanitiser)."""
+    if engine is not None and v["evidence"]:
+        judged = engine(v["evidence"])
+        v = dict(v, evidence=[dict(e, engine=note) if note else e for e, (note, _w) in zip(v["evidence"], judged)])
+        code = [(e, wrong) for e, (_n, wrong) in zip(v["evidence"], judged) if code_only(e["quote"])]
+        if v["verdict"] == "false_positive" and code and all(wrong for _e, wrong in code) and \
+                all(corpus.contains(e["quote"]) for e in v["evidence"]):
+            return needs_human("contradicts_engine", "was false_positive, but the cited sanitiser is one the engine "
+                               f"applied on this path and found safe for other sink kinds only "
+                               f"({code[0][0]['engine']}). Model reason: {v['reason']}", v)
     missing = [e for e in v["evidence"] if not corpus.contains(e["quote"])]
     if missing:
         return needs_human("unverified_evidence", f"was {v['verdict']}; quote not found in what the model was shown: "

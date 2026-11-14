@@ -640,11 +640,15 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
         for anc in ancestors:
             cats = model.sanitizers.get((anc, method))
             if cats:
+                owner = anc.rsplit(".", 1)[-1] if not anc.startswith("<") else ""
+                label = f"{ins.name or owner}() ({owner})" if method == "()" else \
+                    f"{owner + '.' if owner else ''}{method}()"
+                by = (label, self.m.path, getattr(node, "lineno", 0))
                 if "*" in cats:
                     if (anc, method) in model.numeric:
-                        return everything.sanitize(set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"})
+                        return everything.sanitize(set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"}, by)
                     return None
-                return everything.sanitize(cats)
+                return everything.sanitize(cats, by)
         if self.types.get(ins.dst) in self.p.NUMERIC_TYPES:
             return everything.step(self.ts(node, f"through {method}()")) if self.scoped(everything) else None
         known = any((anc, method) in model.propagators for anc in ancestors) or \
@@ -672,9 +676,11 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
                 for i in s.positions(len(arg_t)):
                     t = arg_t[i]
                     op = ops[i] if ops is not None and i < len(ops) else None
-                    if t is None or s.category in t.sanitized or not self.accepts(s.category, t):
+                    if t is None or not self.accepts(s.category, t):
                         continue
-                    if "numeric" in t.sanitized and s.category not in rules.NUMERIC_SINKS:
+                    stopped = s.category in t.sanitized or ("numeric" in t.sanitized and
+                                                            s.category not in rules.NUMERIC_SINKS)
+                    if stopped and self.p.stopped is None:
                         continue
                     if s.category in QUOTED_CATEGORIES and op is not None and self.quoted_safe(op):
                         continue
@@ -690,8 +696,11 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
                     if s.category == "ssti" and member == "render" and op is not None and self.dict_defs(op, 0):
                         continue                             # res.render(v, {name: x}): x is escaped in the view
                     shown = rt if anc == rt and rt and not rt.startswith("<") else anc
-                    self.sink_reached(t, s.category, s.describe(shown if not shown.startswith("<") else "", member)
-                                      .lstrip("."), node)
+                    desc = s.describe(shown if not shown.startswith("<") else "", member).lstrip(".")
+                    if stopped:
+                        self.sink_stopped(t, s.category, desc, node)
+                        continue
+                    self.sink_reached(t, s.category, desc, node)
                     break
 
     def expands_entities(self, ops) -> bool:

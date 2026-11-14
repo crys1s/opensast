@@ -110,14 +110,14 @@ def _escalate(opts: TriageOptions, v: dict, rep: Finding) -> bool:
     return "unsure" in e and (v["verdict"] == "needs_human" or v.get("confidence", 0) < opts.min_confidence)
 
 
-def _finalize(run: agent.Run, corpus: verdict.Corpus, opts: TriageOptions) -> dict:
+def _finalize(run: agent.Run, corpus: verdict.Corpus, opts: TriageOptions, engine=None) -> dict:
     if run.error == "budget":
         return verdict.needs_human("budget", run.detail)
     if run.error == "model_refused":
         return verdict.needs_human("model_refused", "the model declined to answer")
     if run.error or run.answer is None:
         return verdict.needs_human("invalid_output", run.detail)
-    return verdict.check(run.answer, corpus, opts.min_confidence)
+    return verdict.check(run.answer, corpus, opts.min_confidence, engine)
 
 
 def _annotate(group: Group, ann: dict):
@@ -171,7 +171,7 @@ def run(result, opts: TriageOptions, scan_opts=None, baseline: Optional[Set[str]
     summary = TriageSummary(provider=opts.provider, model_fast=opts.model_fast, model_strong=opts.model_strong)
     secret_lines = [(f.file, f.line) for f in result.findings if f.extra.get("detector")]
     ws = TriageWorkspace(result.root, secret_lines, opts.send_paths_exclude)
-    tools = Tools(ws, getattr(result, "routes", None))
+    tools = Tools(ws, getattr(result, "routes", None), getattr(result, "facts", None))
     routes = context.RouteIndex(getattr(result, "routes", None))
     summary_text = repo_summary.build(result, getattr(scan_opts, "models", ()) or ())
     if opts.dry_run:
@@ -218,17 +218,18 @@ def _triage_findings(result, opts, summary, client, cache, ws, tools, routes, su
             return
         btext = context.bundle_text(bundle)
         run_tool = lambda name, args: tools.run(name, args, bundle)     # noqa: E731
+        judge = lambda ev: tools.judge_evidence(bundle, ev)             # noqa: E731
         try:
             fast = agent.converse(client, opts.model_fast, system, specs, context.seed_message(bundle, opts.max_tool_calls),
                                   "submit_verdict", verdict.parse, run_tool, opts.max_tool_calls,
                                   verdict.Corpus(btext))
-            v, runs, escalated = _finalize(fast, fast.corpus, opts), [fast], False
+            v, runs, escalated = _finalize(fast, fast.corpus, opts, judge), [fast], False
             if _escalate(opts, v, rep):
                 corpus = verdict.Corpus(btext, *fast.corpus.texts())
                 strong = agent.converse(client, opts.model_strong, system, specs,
                                         context.seed_message(bundle, opts.max_tool_calls, agent.prior_text(fast.tool_log)),
                                         "submit_verdict", verdict.parse, run_tool, opts.max_tool_calls, corpus)
-                sv = _finalize(strong, strong.corpus, opts)
+                sv = _finalize(strong, strong.corpus, opts, judge)
                 if sv.get("downgrade") != "budget":
                     v, escalated = sv, True
                 runs.append(strong)

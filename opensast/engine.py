@@ -83,6 +83,7 @@ class ScanOptions:
     routes: bool = True                                      # route inventory and access-control checks (--no-routes)
     checklist: Optional[Set[str]] = None                     # keep only findings for these checklist ids or families
     record_unmodelled: bool = False                          # list tainted calls no pack models (code triage)
+    record_facts: bool = False                               # keep symbols, call edges, summaries (triage tools)
     only_files: Optional[Set[str]] = None                    # scan only these relative paths (code triage re-run)
     local_packs: bool = True                                 # load the approved entries in .opensast/packs/local.toml
     profile: str = "default"                                 # "coverage": add the broader pass (--profile)
@@ -106,6 +107,7 @@ class ScanResult:
     ai: Optional[object] = None            # opensast.ai.AIReport, when the AI helper ran
     routes: Optional[object] = None        # opensast.routes.Inventory, the HTTP routes found
     unmodelled: List[dict] = field(default_factory=list)   # tainted calls no pack models (record_unmodelled)
+    facts: Optional[object] = None                         # facts.Facts (record_facts)
     triage: Optional[object] = None        # opensast.triage.TriageSummary, when --triage or --triage-code ran
     triage_leads: List[dict] = field(default_factory=list)  # AI-only leads from code triage (never findings)
 
@@ -213,6 +215,8 @@ class _TreeSitterProjects:
             self.projects[lang] = P(self.models.get(lang), local_sources=self.opts.local_sources)
             if self.opts.record_unmodelled:
                 self.projects[lang].unmodelled = []
+            if self.opts.record_facts:
+                self.projects[lang].stopped = {}
         return self.projects[lang]
 
     def values(self):
@@ -465,6 +469,8 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
                             model=model)
     if opts.record_unmodelled:
         project.unmodelled = []
+    if opts.record_facts:
+        project.stopped = {}
     typed = _TreeSitterProjects(opts)                  # tree-sitter engines, by file extension
     found_secrets: List[secrets.Located] = []
     route_src: Dict[str, str] = {}
@@ -581,6 +587,13 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
         result.unmodelled = list(project.unmodelled or [])
         for ts in typed.values():
             result.unmodelled.extend(getattr(ts, "unmodelled", None) or [])
+    if opts.record_facts:
+        from . import facts as facts_mod
+        try:
+            result.facts = facts_mod.collect(project, typed.values(), result.findings)
+        except Exception as exc:  # the tools fall back to name search
+            result.errors.append({"file": "<facts>", "error": f"engine facts failed: {type(exc).__name__}: {exc}",
+                                  "kind": "error"})
     return result
 
 

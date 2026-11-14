@@ -238,6 +238,7 @@ class JSLowerer(JavaLowerer):
         self.local_fn_nodes: Dict[str, object] = {}          # a local function's variable -> its syntax node
         self._inlining: List[int] = []
         self._inlined: Dict[int, int] = {}
+        self.fn.inlined_calls: List[Tuple[int, str, int]] = []   # (call line, function name, its line), for facts
 
     # -- names -------------------------------------------------------------------------------
 
@@ -1007,6 +1008,7 @@ class JSLowerer(JavaLowerer):
             if node is not None and id(node) not in self._inlining and self._inlined.get(id(node), 0) < 4:
                 # a function declared in this one: its body runs here with these arguments
                 self._inlined[id(node)] = self._inlined.get(id(node), 0) + 1
+                self.fn.inlined_calls.append((e.start_point[0] + 1, nm, node.start_point[0] + 1))
                 self._inlining.append(id(node))
                 try:
                     r = self.closure(node, list(args))

@@ -64,6 +64,13 @@ def load(path: str, opts) -> "object":
             inventory = None
     result = ScanResult(os.path.abspath(root), findings, len(files), {}, list(data.get("errors", [])), 0.0)
     result.routes = inventory
+    from .. import facts as facts_mod
+    try:
+        result.facts, note = facts_mod.load(path + facts_mod.SUFFIX, root)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        result.facts, note = None, f"engine facts not loaded: {exc}"
+    if note:
+        result.errors.append({"file": path + facts_mod.SUFFIX, "error": note, "kind": "warning"})
     if skipped:
         result.errors.append({"file": path, "error": f"{skipped} finding(s) with an unknown rule id were left out",
                               "kind": "warning"})

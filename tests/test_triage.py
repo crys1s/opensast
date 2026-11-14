@@ -204,7 +204,8 @@ class AgentLoop(Base):
         self.assertEqual(sum(1 for b in req["system"] if "cachePoint" in b), 2)
         self.assertNotIn("toolChoice", req["toolConfig"])           # forced tool choice is rejected by the models
         names = {t["toolSpec"]["name"] for t in req["toolConfig"]["tools"]}
-        self.assertEqual(names, {"read_file", "callers", "route_guards", "find_sanitiser", "submit_verdict"})
+        self.assertEqual(names, {"read_file", "callers", "callees", "inspect_symbol", "route_guards", "find_sanitiser",
+                                 "submit_verdict"})
 
     def test_tool_calls_are_capped(self):
         def handler(request, n):

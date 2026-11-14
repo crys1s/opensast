@@ -193,6 +193,7 @@ class JavaProject:
         self._deep_files: Set[str] = set()                   # files with a method nested too deep
         self.crashes: List[Tuple[str, str]] = []
         self.unmodelled: Optional[List[dict]] = None   # a list to record tainted calls no pack models (code triage)
+        self.stopped: Optional[Dict[tuple, dict]] = None   # a dict to record flows a sanitiser stopped (facts)
         self.cg = _CallIndex()
         self._il_cache: Dict[int, object] = {}
         self._types: Dict[int, Dict[str, str]] = {}                 # id(method) -> name -> type
@@ -946,6 +947,8 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             return
         for ns in self.p.model.name_sinks:
             if ns.category in t.sanitized or not self.accepts(ns.category, t) or not ns.matches(name.rsplit(".", 1)[-1]):
+                if self.p.stopped is not None and ns.category in t.sanitized and ns.matches(name.rsplit(".", 1)[-1]):
+                    self.sink_stopped(t, ns.category, f"{ns.label} ('{name.rsplit('.', 1)[-1]}')", node)
                 continue
             if ns.category == "predictable" and self.has_random_part(op):
                 continue
@@ -1298,11 +1301,12 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
         for anc in ancestors:
             cats = model.sanitizers.get((anc, method))
             if cats:
+                by = (f"{anc.rsplit('.', 1)[-1]}.{method}()", self.m.path, getattr(node, "lineno", 0))
                 if "*" in cats:
                     if (anc, method) in model.numeric:
-                        return everything.sanitize(set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"})
+                        return everything.sanitize(set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"}, by)
                     return None
-                return everything.sanitize(cats)
+                return everything.sanitize(cats, by)
         if self.types.get(ins.dst) in self.p.NUMERIC_TYPES:
             # a number carries no injection, but a predictable random number stays predictable
             return everything.step(self.ts(node, f"through {method}()")) if self.scoped(everything) else None
@@ -1369,6 +1373,11 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
                                  self.quoted_safe(ops[i])):
                         self.sink_reached(t, s.category, s.describe(rt if anc == rt else anc, member), node)
                         break
+                    if t is not None and self.p.stopped is not None and self.accepts(s.category, t) and \
+                            (s.category in t.sanitized or ("numeric" in t.sanitized and
+                                                           s.category not in rules.NUMERIC_SINKS and
+                                                           s.category not in self.p.scoped_categories)):
+                        self.sink_stopped(t, s.category, s.describe(rt if anc == rt else anc, member), node)
 
     def session_value(self, ops, i: int) -> bool:
         """``new Cookie("JSESSIONID"-like name, value)`` whose value has no CSPRNG part."""
@@ -1521,12 +1530,16 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
                 idx = min(i, len(callee.params) - 1) if callee.params else i
                 pname = callee.params[idx][0] if callee.params else f"arg{i}"
                 entered = t.step(self.ts(ins.node, f"passed as '{pname}' to {fname}()"))
+                by = (f"{fname}()", self.m.path, ins.line)
                 for hit in s.sinks.get(idx, []):
                     if hit.category not in t.sanitized:
                         self.report(replace(entered, steps=entered.steps + hit.steps,
                                             confidence=min(t.confidence, hit.confidence)), hit)
+                    else:
+                        self.sink_stopped(t, hit.category, hit.sink, hit=hit)
                 if idx in s.returns:
-                    result = merge(result, entered.sanitize(s.returns[idx]).step(self.ts(ins.node, f"returned from {fname}()")))
+                    result = merge(result, entered.sanitize(s.returns[idx], by).step(
+                        self.ts(ins.node, f"returned from {fname}()")))
                 if callee.is_ctor:                           # new Wrapper(request, x): the object carries x
                     result = merge(result, t.weaken().step(self.ts(ins.node, f"through new {fname}()")))
             if callee.is_ctor and s.source_object is not None and not self.summary_mode:
@@ -1537,8 +1550,10 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
                     if hit.category not in receiver_t.sanitized:
                         self.report(replace(entered, steps=entered.steps + hit.steps,
                                             confidence=min(receiver_t.confidence, hit.confidence)), hit)
+                    else:
+                        self.sink_stopped(receiver_t, hit.category, hit.sink, hit=hit)
                 if THIS in s.returns:
-                    result = merge(result, entered.sanitize(s.returns[THIS]).step(
+                    result = merge(result, entered.sanitize(s.returns[THIS], (f"{fname}()", self.m.path, ins.line)).step(
                         self.ts(ins.node, f"returned from {fname}()")))
             if s.source_return is not None and not self.summary_mode:
                 result = merge(result, s.source_return.step(self.ts(ins.node, f"returned from {fname}()")))

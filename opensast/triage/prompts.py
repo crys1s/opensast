@@ -14,7 +14,7 @@ from typing import Dict, List
 
 from .. import rules
 
-PROMPT_VERSION = "triage-1"
+PROMPT_VERSION = "triage-2"
 CHECKLIST_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "checklists")
 ANSWERS = ("yes", "no", "unknown")
 
@@ -24,7 +24,9 @@ group at a time you decide whether it is a real, exploitable vulnerability (true
 
 You get a seed bundle (JSON): the rule, its CWE and sink kind, the engine's trace from source to sink with the code \
 at each hop (line-numbered), notes from the engine, and the HTTP route and guards when known. Read-only tools let you \
-read more code, find callers, list route guards and look for sanitisers on the path.
+read more code, find callers and callees, inspect a function's engine summary, list route guards and look for \
+sanitisers on the path. Call-graph answers come from the engine's own resolution; an answer labelled "name match only" \
+is a text search and may include unrelated functions with the same name.
 
 How to judge:
 - The engine's trace is a claim to check, not a fact. Look for what breaks it: a sanitiser, a cast to a number, an \

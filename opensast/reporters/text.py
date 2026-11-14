@@ -59,6 +59,8 @@ def _triage_lines(t: dict, c) -> list:
         out.append(f"             {t['reason'][:500]}")
     for e in t.get("evidence", [])[:4]:
         out.append(c(DIM, f"             evidence {e.get('file', '')}:{e.get('line', '')}: {e.get('quote', '')[:160]}"))
+        if e.get("engine"):
+            out.append(c(DIM, f"               engine: {e['engine'][:200]}"))
     if t.get("fix"):
         out.append(f"             suggested fix: {t['fix'][:400]}")
     return out

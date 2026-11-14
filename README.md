@@ -642,7 +642,15 @@ report section, always needs human, never counted. The shipped packs are never w
 
 **What is sent.** The engine's trace with the code at each hop, a short repository summary
 (languages, frameworks, routes and guards) and what the agent reads through read-only tools
-(`read_file`, `callers`, `route_guards`, `find_sanitiser`), all jailed to the scanned folder.
+(`read_file`, `callers`, `callees`, `inspect_symbol`, `route_guards`, `find_sanitiser`), all jailed
+to the scanned folder. `callers`, `callees` and `inspect_symbol` answer from the engine's own call
+graph and function summaries (Java, C#, PHP, JavaScript/TypeScript, Go, C and Python); for other
+languages they search by name and say so. `find_sanitiser` first lists what the engine applied:
+the sanitisers on the finding's own path and the sink kinds they are safe for, and nearby flows a
+sanitiser stopped. A false positive whose only evidence is a sanitiser the engine applied on that
+path for another sink kind (HTML-escaping before SQL) becomes needs human (`contradicts_engine`).
+`--save-facts` with `-f json -o REPORT.json` writes these facts to `REPORT.json.facts.json`, so a
+later `--triage-only REPORT.json` has them too; facts of files changed since the scan are dropped.
 Never sent: the whole repository, secret findings, credential files, lines the secret detectors
 flag, and paths in `send_paths_exclude`.
 

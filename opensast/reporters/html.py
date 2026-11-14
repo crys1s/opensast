@@ -73,7 +73,9 @@ def _triage_box(t: dict) -> str:
             b.append(f"<div>{e(t['reason'])}</div>")
         if t.get("evidence"):
             b.append("<ul>" + "".join(f"<li><code>{e(x.get('file', ''))}:{e(x.get('line', ''))}</code> "
-                                      f"<code>{e(x.get('quote', ''))}</code></li>" for x in t["evidence"][:4]) + "</ul>")
+                                      f"<code>{e(x.get('quote', ''))}</code>"
+                                      + (f" <em>engine: {e(x['engine'])}</em>" if x.get("engine") else "") + "</li>"
+                                      for x in t["evidence"][:4]) + "</ul>")
         if t.get("fix"):
             b.append(f"<div><span class='k'>Suggested fix:</span></div><pre><code>{e(t['fix'])}</code></pre>")
         box.append("".join(b) + "</div>")

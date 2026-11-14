@@ -16,6 +16,7 @@ nothing has run against a live model yet, and nothing is committed.
 | `opensast/ai.py` (`--ai-explain`, `--ai-summary`) | One-shot explanations and a summary, 17-line snippets, secret lines replaced by a marker | **Left as is.** Triage reuses its flags `--ai-provider`, `--ai-region`, `--ai-aws-profile` and `--ai-dry-run`. |
 | Route inventory (`opensast/routes`) and SAST-ACL-* / SAST-RATE-001 | Routes, handlers, guards, public markers | **Reused** by the `route_guards` tool, the repository summary, the seed bundle's route field and code-triage candidate types 3 and 4. |
 | Model packs (`opensast/packs`) | Sources, sinks and sanitisers per language | **Reused**: `find_sanitiser` reads them, code triage uses them to skip modelled calls, and proposals are written as real pack files the engines load. |
+| Call resolution and summaries of the taint engines (`JavaProject._calls` and `summaries` for Java, C#, PHP, JS, Go and C; `CallGraph.calls` and `summaries` for Python v2) | Which project function each call runs, what each function does with its inputs | **Exported** as engine facts (`opensast/facts.py`, `ScanOptions.record_facts`, on with `--triage`/`--triage-code`). `callers`, `callees`, `inspect_symbol` and `find_definition` answer from them; without facts for a language they fall back to a name search labelled "name match only". Recording adds no measurable time (BenchmarkJava 209 s either way; 7.5k symbols, 8.2k edges). JavaScript functions inlined by the lowerer are recorded through `FunctionIL.inlined_calls`. Sanitisers are recorded on the taint (`Taint.cleared`, excluded from equality so the fixpoints are unaffected); sink checks that skip already-safe data add a stopped flow (`project.stopped`, at most 20 per file and sink kind, 5,000 per project), and reported flows keep the sanitisers on their path (`project.applied`). `find_sanitiser` and the verdict validator (`contradicts_engine`) use both. |
 
 ## Provider decision
 
@@ -64,8 +65,11 @@ have not been verified live.
   prefilter never sends suppressed, baselined, secret, dependency or review findings.
 - **Evidence check:** every quote must appear (whitespace and line numbers ignored) in the seed
   bundle or in a tool result *of that conversation*. An escalated run also gets the first run's
-  tool results. Downgrades are applied in this order: unverified_evidence, no_evidence,
-  comment_only_evidence, low_confidence. Refusal, invalid output after one retry and a budget stop
+  tool results. Downgrades are applied in this order: contradicts_engine (a false positive whose
+  only code evidence is a sanitiser the engine applied on this path for other sink kinds; checked
+  first, and only when every quote is verified), unverified_evidence, no_evidence,
+  comment_only_evidence, low_confidence. Evidence items citing a line the engine has a fact about
+  carry an `engine` note in the annotation and the reports. Refusal, invalid output after one retry and a budget stop
   become model_refused, invalid_output and budget; none of these three is cached.
 - **Cache key:** the bundle hash (code at each hop, trace, route), rule version, prompt version,
   both model ids, the escalation policy, min_confidence and max_tool_calls. Changing any of them

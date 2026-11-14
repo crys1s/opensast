@@ -91,6 +91,7 @@ def render(result, **_) -> str:
                 if t and t.get("verdict"):
                     out += [f"**{triage_head(t)}.** {t.get('reason', '')}".rstrip(), ""]
                     out += [f"- evidence `{e.get('file', '')}:{e.get('line', '')}`: `{_cell(e.get('quote', ''))[:160]}`"
+                            + (f" (engine: {_cell(e['engine'])[:200]})" if e.get("engine") else "")
                             for e in t.get("evidence", [])[:4]]
                     if t.get("evidence"):
                         out.append("")
