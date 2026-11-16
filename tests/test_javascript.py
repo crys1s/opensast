@@ -101,6 +101,15 @@ app.use(async ctx => {
         self.assertEqual({(line, rule) for _, line, rule in hits({"koa.js": src})},
                          {(4, "SAST-XSS-001"), (5, "SAST-REDIR-001")})
 
+    def test_page_url_with_its_origin_swapped_is_not_an_open_redirect(self):
+        src = r"""if (location.hostname === 'old.example') {
+  const next = location.href.replace(/^https?:\/\/old\.example/, 'https://new.example');
+  location.replace(next);
+}
+location.replace(location.hash.slice(1).replace(/^https?:\/\/old\.example/, 'https://new.example'));
+"""
+        self.assertEqual({(line, rule) for _, line, rule in hits({"dom.js": src})}, {(5, "SAST-REDIR-001")})
+
     def test_react_dangerously_set_inner_html(self):
         src = """export function Page() {
   const q = location.hash;

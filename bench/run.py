@@ -40,7 +40,9 @@ def fetch_archive(t):
         CACHE.mkdir(parents=True, exist_ok=True)
         print(f"downloading {t['archive']} ({t.get('size', 'large')}) ...", flush=True)
         tmp = zpath.with_suffix(".part")
-        with urllib.request.urlopen(t["archive"]) as r, open(tmp, "wb") as out:
+        # NIST's server answers 403 to Python's default user agent
+        req = urllib.request.Request(t["archive"], headers={"User-Agent": "opensast-bench/1.0"})
+        with urllib.request.urlopen(req) as r, open(tmp, "wb") as out:
             shutil.copyfileobj(r, out, 1 << 20)
         tmp.replace(zpath)
     if t.get("sha256"):

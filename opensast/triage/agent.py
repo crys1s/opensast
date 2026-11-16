@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
+from .. import activity
 from .bedrock import BudgetStop, Client, Reply
 from .verdict import Corpus
 
@@ -43,32 +45,46 @@ def _json_in(text: str) -> Optional[dict]:
         return None
 
 
-def prior_text(log: List[Tuple[str, dict, str]]) -> str:
-    """Another model's tool results, so an escalated run does not repeat the calls."""
-    if not log:
-        return ""
-    parts = ["Tool results already gathered by a first-pass reviewer (do not repeat these calls; quote from them "
-             "as from any tool result):"]
-    for name, args, out in log:
-        parts.append(f"[{name} {json.dumps(args, sort_keys=True)}]\n{out}")
+def prior_text(log: List[Tuple[str, dict, str]], first: Optional[dict] = None) -> str:
+    """For an escalated run: the first-pass verdict, to be challenged rather than endorsed, and that model's
+    tool results, so the calls are not repeated."""
+    parts = []
+    if first is not None:
+        parts.append(f"A first-pass reviewer answered {first.get('verdict')} (confidence {first.get('confidence', 0):.2f}"
+                     + (f", downgraded: {first['downgrade']}" if first.get("downgrade") else "") + "). Its reason: "
+                     f"{str(first.get('reason', ''))[:600]}\nDo not adopt this answer: check the code and its evidence "
+                     "yourself, and say where you disagree.")
+    if log:
+        parts.append("Tool results already gathered by the first-pass reviewer (do not repeat these calls; quote from "
+                     "them as from any tool result):")
+        for name, args, out in log:
+            parts.append(f"[{name} {json.dumps(args, sort_keys=True)}]\n{out}")
     return "\n\n".join(parts)
 
 
 def converse(client: Client, model: str, system: List[object], tools: List[dict], first_message: str,
              submit: str, parse: Callable[[object], Tuple[Optional[dict], Optional[str]]],
              run_tool: Callable[[str, dict], Tuple[str, bool]], max_tool_calls: int,
-             corpus: Optional[Corpus] = None) -> Run:
+             corpus: Optional[Corpus] = None, tag: str = "") -> Run:
+    """``tag`` names the conversation in the activity log (a finding id and the model's role)."""
     run = Run(model=model, corpus=corpus or Corpus())
     messages: List[dict] = [{"role": "user", "content": [{"text": first_message}]}]
     retried = False
     for _turn in range(max_tool_calls + 4):
+        t0 = time.monotonic()
         try:
             reply: Reply = client.call(model, system, tools, messages)
         except BudgetStop as exc:
             run.error, run.detail = "budget", str(exc)
+            activity.event("model.budget_stop", tag=tag, model=model, detail=str(exc))
             return run
         run.calls += 1
         run.cost += reply.cost
+        activity.event("model.call", tag=tag, model=model, turn=run.calls, seconds=round(time.monotonic() - t0, 3),
+                       input_tokens=reply.input_tokens, output_tokens=reply.output_tokens,
+                       cache_read=reply.cache_read, cache_write=reply.cache_write, cost_usd=round(reply.cost, 6),
+                       stop_reason=reply.stop_reason, refused=reply.refused,
+                       tool_requests=[c.name for c in reply.tool_calls])
         if reply.refused:
             run.error, run.detail = "model_refused", reply.stop_reason
             return run
@@ -97,9 +113,14 @@ def converse(client: Client, model: str, system: List[object], tools: List[dict]
         for c in reply.tool_calls:
             if run.tool_calls >= max_tool_calls:
                 out, err = f"error: the limit of {max_tool_calls} tool call(s) is reached; call {submit} now", True
+                activity.event("tool.refused", tag=tag, model=model, tool=c.name, reason="tool-call limit reached")
             else:
                 run.tool_calls += 1
+                t1 = time.monotonic()
                 out, err = run_tool(c.name, c.input)
+                activity.event("tool.call", tag=tag, model=model, tool=c.name, input=c.input,
+                               output_chars=len(out or ""), error=(out or "")[:200] if err else None,
+                               seconds=round(time.monotonic() - t1, 3))
                 run.tool_log.append((c.name, c.input, out))
                 if not err:
                     run.corpus.add(out)

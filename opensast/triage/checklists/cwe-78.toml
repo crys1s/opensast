@@ -6,6 +6,7 @@ kinds = ["cmd"]
 [[question]]
 id = "shell"
 text = "Is the command run through a shell (shell=True, sh -c, a single command string) rather than as an argument list?"
+critical = true
 
 [[question]]
 id = "leading_dash"

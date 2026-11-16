@@ -111,7 +111,13 @@ def sink_quote(request) -> tuple:
     raise AssertionError(f"no sink line in {hop['code']!r}")
 
 
-def verdict_tool(v="true_positive", confidence=0.95, quote_from=sink_quote, **kw):
+def answered(request) -> dict:
+    """A scripted model answers the deciding (critical) questions of the bundle's checklist."""
+    from opensast.triage import prompts
+    return {q: "no" for q in prompts.critical_for(bundle_of(request)["rule"]["checklist"])}
+
+
+def verdict_tool(v="true_positive", confidence=0.95, quote_from=sink_quote, checklist=answered, **kw):
     def handler(request, n):
         tools = [t["toolSpec"]["name"] for t in request.get("toolConfig", {}).get("tools", [])]
         if "submit_verdict" not in tools:
@@ -119,7 +125,8 @@ def verdict_tool(v="true_positive", confidence=0.95, quote_from=sink_quote, **kw
         f, line, q = quote_from(request)
         return tool_use("submit_verdict", {"verdict": v, "confidence": confidence,
                                            "evidence": [{"file": f, "line": line, "quote": q}],
-                                           "checklist": {}, "reason": "scripted", "fix": "use a safe API"}, **kw)
+                                           "checklist": checklist(request), "reason": "scripted",
+                                           "fix": "use a safe API"}, **kw)
     return handler
 
 

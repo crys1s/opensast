@@ -6,6 +6,7 @@ kinds = []
 [[question]]
 id = "literal_key"
 text = "Is the signing or encryption key a literal or constant in the source, rather than read from configuration, the environment or a key store?"
+critical = true
 
 [[question]]
 id = "production"

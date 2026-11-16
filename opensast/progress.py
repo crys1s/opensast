@@ -22,6 +22,8 @@ import threading
 import time
 from typing import Callable, List, Optional, TextIO, Tuple
 
+from . import activity
+
 MODES = ("auto", "bar", "log", "off")
 SLOW_FILE_SECONDS = 2.0       # a file taking longer than this is named in the log
 BAR_REDRAW = 0.1              # seconds between redraws of the status line
@@ -39,16 +41,17 @@ class Null:
     active = False
 
     def phase(self, name: str, total: Optional[int] = None, unit: str = ""):
-        pass
+        activity.event("phase", name=name, total=total, unit=unit or None)
 
     def step(self, item=None, n: int = 1):
         pass
 
     def ticker(self, name: str, total: Optional[int] = None, unit: str = "") -> Callable:
+        self.phase(name, total, unit)
         return _noop
 
     def note(self, msg: str, level: str = "info"):
-        pass
+        activity.event("scan.note", level=level, message=msg)
 
     def clear(self):
         pass
@@ -103,6 +106,7 @@ class Reporter:
     # -- what the engine calls -------------------------------------------------------------------
 
     def phase(self, name: str, total: Optional[int] = None, unit: str = ""):
+        activity.event("phase", name=name, total=total, unit=unit or None)
         with self.lock:
             self._end_phase()
             self.name, self.total, self.unit, self.done, self.item = name, total, unit, 0, ""
@@ -123,6 +127,7 @@ class Reporter:
 
     def note(self, msg: str, level: str = "info"):
         """``info`` goes to stderr and the log file, ``debug`` to the log file only."""
+        activity.event("scan.note", level=level, message=msg)
         with self.lock:
             self._line(msg, stderr=level != "debug" and self.mode != "off")
             self._draw(force=True)

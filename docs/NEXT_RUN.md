@@ -70,9 +70,12 @@ Everything below is committed on `autonomous` and pushed to `origin/autonomous`:
 | `40936ee` | Engine work E0-E9 for PHP (DVWA 0.306 -> 0.944) |
 | `1de82df` | Coverage plan: coverage tier, `bench.run --triage`, rules 121 -> 132 |
 | `1359d34` | Engine facts for the triage agent (call graph, summaries, stopped flows) |
+| `2110cc5` | Merge: authentication, authorization, SQL injection and session checks; 21 auth triage checklists (`docs/AUTH_COVERAGE.md`) |
+| `ec170b0` | Merge: CodeQL pack gating, C# extension-method sinks and Dapper (`docs/CODEQL_GATING.md`) |
 
-132 rules; full suite 459 OK (about 80 s on Windows). The last default gate (13 November, after
-`1359d34`'s changes) passed with every score at its baseline:
+137 rules; full suite 469 OK at `ec170b0` (the two merges and `ccb27dd` are local, not yet pushed).
+The last default gate (13 November, after `1359d34`'s changes) passed with every score at its
+baseline (RailsGoat recall 0.917 -> 0.923 after the merge: a new label the auth checks find):
 
 | Target | Recall | Precision |
 |---|---|---|
@@ -82,6 +85,49 @@ Everything below is committed on `autonomous` and pushed to `origin/autonomous`:
 | JuiceShop / DVNA / NodeGoat | 0.842 / 1.0 / 1.0 | 0.696 / 0.857 / 1.0 |
 | RailsGoat / GoVWA | 0.917 / 1.0 | 1.0 / 1.0 |
 
+### Full benchmark run, 14 November (`ec170b0`)
+
+Every application, the NIST samples and every healthy project, from a clean worktree at
+`ec170b0`. The scanner code on `claude/next-run` is the same apart from the two fixes below.
+
+| Target | Recall | Precision | Baseline (recall / precision) |
+|---|---|---|---|
+| BenchmarkJava | 1.0 | 1.0 | same |
+| BenchmarkPython | 0.927 | 0.853 | same |
+| DVWA / DSVW / DVPWA / PyGoat | 0.944 / 0.524 / 1.0 / 0.938 | 1.0 / 0.647 / 1.0 / 1.0 | same |
+| JuiceShop / DVNA / NodeGoat | 0.842 / 1.0 / 1.0 | 0.696 / 0.857 / 1.0 | same |
+| RailsGoat / GoVWA | 0.923 / 1.0 | 1.0 / 1.0 | 0.917 / 1.0 (auth checks) |
+| SARD-CSharp (NIST C#) | 0.978 | 0.856 | same |
+| SARD-PHP (NIST PHP, SARD 103) | 0.59 | 0.699 | same |
+| SARD-PHP-2022 (sample) | 0.848 | 0.922 | same |
+| Juliet-CSharp | 0.947 | 1.0 | same |
+| Juliet-Java | **0.798** | **0.970** | 0.645 / 0.964 |
+| Juliet-C | **0.306** | **0.825** | 0.105 / 0.530 (the tree-sitter C engine, `a4eaf59`) |
+
+Healthy projects: every count equals its baseline except:
+
+- **Healthy-cli** now finishes (14 findings, 580 s); its baseline is a timeout.
+- **Healthy-commons-text** and **Healthy-gson** still time out after an hour (Java performance,
+  step 6).
+- **Healthy-starlette** rose by 1 and **Healthy-koel** by 1, two false positives, fixed on
+  `claude/next-run`:
+  - **starlette:** `location.replace(location.href.replace(/^https?:\/\/starlette\.io/,
+    "https://starlette.dev"))` is the page's own URL with its origin swapped for a constant
+    one. It now counts as a fixed host (`js_taint.host_fixed`; it accepts only the whole page
+    URL, not `location.hash`).
+  - **koel:** `Folder::find($id)` and `$repo->findOneBy([...])` with a request id: the id
+    picks a stored record, and the record is not the request data
+    (`PHPProject.RECORD_LOOKUP`, unmodelled ORM lookups only).
+  - The koel fix also removes 9 similar false positives (redirects and headers built from records
+    fetched by id): koel goes from 98 to 88 findings (baseline 97).
+  - Gates after both fixes: the PHP gate (DVWA, SARD-PHP, SARD-PHP-2022, the four PHP healthy
+    projects) and the JavaScript gate (Juice Shop, DVNA, NodeGoat, six healthy projects) passed;
+    491 tests OK.
+
+The NIST full suites failed to download in that run: NIST's server answers HTTP 403 to
+Python's default user agent. `bench/run.py` now sends `opensast-bench/1.0`; the full-suite results
+are under "Full NIST suites" below.
+
 Never run yet: any AI feature against a live model.
 
 Next, in order:
@@ -90,12 +136,37 @@ Next, in order:
    DVWA, DVNA, NodeGoat and BenchmarkPython. Record retention of true positives and false
    positives removed per target, and how often the agent uses `callers`, `callees`,
    `inspect_symbol` and `find_sanitiser`, and how often `contradicts_engine` fires.
-2. **Triage hardening** (from the blueprint review): evidence-supports-claim checks beyond
-   `contradicts_engine`, more escalation triggers, reconciliation that keeps both models' outputs,
-   a separate `not_investigated` status, adversarial fixtures, evaluation by configuration, and an
-   audit record per finding.
-3. **Triage Phase 5**: feedback, `opensast triage review` / `stats`, deprecating `--review-gate`
-   (`docs/AI_TRIAGE_NOTES.md`, Open items).
+2. **Triage hardening** (from the blueprint review; tracked in `docs/AI_AGENT_PROGRESS.md`).
+   - Done on 14 November (`claude/next-run`):
+     - evidence must sit at its cited line (`misplaced_evidence`);
+     - critical checklist questions (`critical_unknown`);
+     - the strong model is told the first verdict and asked to challenge it;
+     - both outputs are kept, and a weak reversal becomes `model_disagreement`;
+     - `status: not_investigated` for budget and provider stops;
+     - a `tools_used` audit record;
+     - the checklist version in the cache key;
+     - coverage-tier findings keep a quarter of the triage slots;
+     - offline tests in `tests/test_triage_validation.py`.
+   - Left: claim-support rules ("parameterised", "authenticated", "unreachable"), evidence ids and
+     `limitations` in the output, configurations A-D in the evaluation, and adversarial probes.
+3. **Triage Phase 5**, done on 14 November (`claude/next-run`):
+   - `opensast triage review REPORT.json FINDING_ID true_positive|false_positive` records human
+     decisions in `.opensast/triage-feedback.jsonl`;
+   - `opensast triage stats REPORT.json [--activity LOG]` shows verdicts, downgrades, escalations,
+     reversals, findings not investigated, tool use, cost, per-rule counts, and how often the AI
+     agreed with humans;
+   - `--review-gate` warns that it is deprecated.
+
+   Also new: `--activity-log FILE`, a JSON Lines audit of the scan and the agent (`opensast/activity.py`):
+   - phases, notes and file errors;
+   - every model call (tokens, cost, seconds);
+   - every tool call (input, output size, seconds);
+   - first-pass, escalation and final verdict per finding;
+   - code-triage reviews.
+
+   No code, prompts or tool outputs are written. A dry run on DVWA (`--triage --ai-dry-run`)
+   would send 131 findings at an estimated $4.48. The model check needs `boto3` and AWS access,
+   which is the owner's setup for step 1.
 4. **Stopped flows as coverage-tier findings**, only if step 1 shows triage can bring them to the
    coverage gate (see the engine-facts section below).
 5. The open items of `docs/COVERAGE_PLAN.md` (CWE 620, 1236, 525, 539, 204, 138, 213, 436, 362,

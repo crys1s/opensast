@@ -6,6 +6,7 @@ kinds = []
 [[question]]
 id = "guard_unseen"
 text = "Does the route have a guard the engine did not see (a decorator, middleware, filter, router group or framework default)?"
+critical = true
 
 [[question]]
 id = "siblings_guarded"
