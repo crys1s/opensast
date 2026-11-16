@@ -4,7 +4,15 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
-## Status at 15 November 2026 (`autonomous` branch, merged from `claude/acl-labels`)
+## Status at 15 November 2026: version 0.13.0 (`autonomous` branch)
+
+0.13.0 is `autonomous` with `claude/acl-labels` (below) and `claude/next-run` merged in: the triage
+hardening and Phase 5 work (second-model challenge and reconciliation, evidence at its cited line,
+critical checklist questions, `--activity-log`, human feedback and `opensast triage stats`; see
+`docs/AI_AGENT_PROGRESS.md`). `claude/parallel-jobs` (`--jobs`, uncommitted in `opensast-jobs`) is
+not merged, on the owner's word. Every other branch was already in `autonomous`.
+
+### Work merged from `claude/acl-labels`
 
 Access-control labels (handoff step 4), the rest of G6.8 SAML, and the C engine's speed on large
 projects. Full suite OK; default gate passes (every score at its baseline except RailsGoat, below).

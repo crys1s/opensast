@@ -44,8 +44,8 @@ Any of these gives you the folder that holds this README:
   `git clone https://github.com/crys1s/opensast.git`, then `cd opensast`.
 - **From a zip someone sent you:** unzip it anywhere. If Windows marks the files as downloaded
   (PowerShell refuses to run the scripts), run `Get-ChildItem -Recurse | Unblock-File` in the folder.
-- **Without the source at all:** a wheel (`opensast-0.11.0-py3-none-any.whl`, see
-  [Sharing OpenSAST](#sharing-opensast)) installs with `pip install opensast-0.11.0-py3-none-any.whl`,
+- **Without the source at all:** a wheel (`opensast-0.13.0-py3-none-any.whl`, see
+  [Sharing OpenSAST](#sharing-opensast)) installs with `pip install opensast-0.13.0-py3-none-any.whl`,
   or use the [Docker image](#docker). With only the wheel you get the scanner but not the tests,
   samples, scripts or benchmarks.
 
@@ -86,7 +86,7 @@ Optional extras: `pip install ".[bedrock]"` for the AI features on Amazon Bedroc
 Run these four checks once after installing (and after pulling a new version):
 
 ```bash
-opensast --version                          # opensast 0.11.0
+opensast --version                          # opensast 0.13.0
 opensast engines                            # every language should say "tree-sitter grammar installed"
 python -m unittest discover -s tests        # about 460 tests; ends with "OK" (a few are skipped without boto3/jsonschema)
 opensast scan samples/vulnerable --fail-on NEVER   # about 100 findings across 9 languages
@@ -235,15 +235,15 @@ if benchmarks ran without `scripts\bench.ps1`, gigabytes of downloaded test code
 
   ```powershell
   git add -A
-  git archive --format=zip --prefix=opensast/ -o ..\opensast-0.11.0.zip (git write-tree)
+  git archive --format=zip --prefix=opensast/ -o ..\opensast-0.13.0.zip (git write-tree)
   ```
 
   On macOS and Linux write `$(git write-tree)` instead of `(git write-tree)`. The zip is about
   600 KB. Do not zip the folder with Explorer or `Compress-Archive`: those copy everything,
   including `.venv` and the benchmark cache.
 - **Send only the scanner,** as a wheel: `pip wheel --no-deps -w dist .` writes
-  `dist/opensast-0.11.0-py3-none-any.whl` (about 370 KB). The other person runs
-  `pip install opensast-0.11.0-py3-none-any.whl`, which also fetches tree-sitter from PyPI.
+  `dist/opensast-0.13.0-py3-none-any.whl` (about 370 KB). The other person runs
+  `pip install opensast-0.13.0-py3-none-any.whl`, which also fetches tree-sitter from PyPI.
 
 **Where benchmark downloads go.** `scripts\bench.ps1` and `scripts\fetch-nist.ps1` keep them in
 `%USERPROFILE%\opensast-bench`, outside the repository, so they are never committed or zipped.

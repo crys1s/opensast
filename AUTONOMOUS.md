@@ -11,7 +11,7 @@ Read this first, then `CLAUDEcode.md` (project overview and ground rules) and `d
 `C:\Users\JJohn\Desktop\Codes\opensast\opensast-autonomous` with its own `.venv`. It is `main`
 plus: the AGPL relicence and third-party rule imports, the healthy-code precision benchmark, and
 the CodeQL model packs. `main` itself has the Go and C/C++ tree-sitter engines and the NIST
-full-suite bench work. The package version is still `0.11.0`; the branch milestone is the tag
+full-suite bench work. The package version is `0.13.0` (15 November 2026); the first branch milestone was the tag
 `autonomous-v0.1`.
 
 Do not merge `autonomous` into `main` or make the repository public without first removing
