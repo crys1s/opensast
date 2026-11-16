@@ -324,6 +324,8 @@ def _parser() -> argparse.ArgumentParser:
     rt.add_argument("-o", "--output", help="write to this file instead of stdout")
     rt.add_argument("--unguarded", action="store_true", help="only routes with no guard and not marked public")
     rt.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB", help="exclude files matching GLOB")
+    rt.add_argument("--openapi", metavar="SPEC", help="compare with an OpenAPI 3 / Swagger 2 file (JSON or YAML): list "
+                                                      "routes the spec does not document and operations no route serves")
     c = sub.add_parser("cwe", help="CWE coverage per language against the Mend SAST CWE list")
     c.add_argument("-f", "--format", choices=["text", "json", "markdown"], default="text")
     c.add_argument("--language", help="show one language's covered and missing CWEs")
@@ -349,6 +351,8 @@ def _print_routes(args) -> int:
             (cfg if not rel.lower().endswith(routes.ROUTE_EXTS) else src)[rel] = text
     inv = routes.build(src, cfg, routes.app_roots(os.path.relpath(f, base).replace(os.sep, "/") for f in files))
     rows = [r for r in inv.routes if not args.unguarded or (not r.guards and not r.public)]
+    if getattr(args, "openapi", None):
+        return _routes_vs_openapi(args, rows)
     if args.format == "json":
         text = json.dumps({"routes": [r.to_dict() for r in rows], "global_guards": inv.global_guards,
                            "rate_limiter": inv.limiter or None}, indent=2)
@@ -368,6 +372,48 @@ def _print_routes(args) -> int:
         out.append(f"\n{len(inv.routes)} routes, {n_open} with no guard"
                    + (f"; global: {'; '.join(inv.global_guards.values())}" if inv.global_guards else "")
                    + (f"; rate limiter: {inv.limiter}" if inv.limiter else "; no rate limiter found"))
+        text = "\n".join(out)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text + ("" if text.endswith("\n") else "\n"))
+    else:
+        print(text)
+    return EXIT_OK
+
+
+def _routes_vs_openapi(args, rows) -> int:
+    import csv
+    import io
+    from .routes import openapi
+    try:
+        spec = openapi.load(args.openapi)
+    except (OSError, ValueError) as exc:
+        print(f"error: cannot read {args.openapi}: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    d = openapi.diff(rows, spec)
+    und, miss = d["undocumented"], d["missing"]
+    if args.format == "json":
+        text = json.dumps({"openapi": args.openapi, "base_path": openapi.base_path(spec),
+                           "operations": len(openapi.operations(spec)), "routes": len(rows),
+                           "undocumented": [r.to_dict() for r in und],
+                           "missing": [{"method": m, "path": p} for m, p in miss]}, indent=2)
+    elif args.format == "csv":
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["kind", "method", "path", "file", "line", "guards"])
+        for r in und:
+            w.writerow(["undocumented", r.method, r.path, r.file, r.line, "; ".join(r.guards)])
+        for m, p in miss:
+            w.writerow(["missing", m, p, "", "", ""])
+        text = buf.getvalue()
+    else:
+        out = [f"In the code, not in {os.path.basename(args.openapi)} ({len(und)}): undocumented endpoints"]
+        for r in und:
+            guard = "; ".join(r.guards) if r.guards else (f"public: {r.public}" if r.public else "NO GUARD")
+            out.append(f"  {r.method:<7} {r.path:<45} {guard:<30} {r.file}:{r.line}")
+        out.append(f"\nIn {os.path.basename(args.openapi)}, not in the code ({len(miss)}): removed, renamed or not parsed")
+        out += [f"  {m:<7} {p}" for m, p in miss]
+        out.append(f"\n{len(rows)} routes in the code, {len(openapi.operations(spec))} operations in the spec")
         text = "\n".join(out)
     if args.output:
         with open(args.output, "w", encoding="utf-8", newline="") as fh:

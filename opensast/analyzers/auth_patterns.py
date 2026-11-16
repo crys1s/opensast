@@ -676,9 +676,108 @@ def ruby_sql(rel: str, text: str) -> List[Hit]:
     return out
 
 
+# ---- G6.9: kid / jku / x5u from the token header (SAST-JWT-006) ---------------------------------
+# The header is read before the signature is checked, so whatever it names is the attacker's choice.
+_JWT_HDR = re.compile(
+    r"""\.header\.(kid|jku|x5u)\b|\b[hH]eaders?\s*\[\s*['"](kid|jku|x5u)['"]\s*\]|"""
+    r"""\bget_unverified_header\s*\([^)]*\)\s*(?:\[\s*['"](kid|jku|x5u)['"]\s*\]|\.get\(\s*['"](kid|jku|x5u)['"])|"""
+    r"""\.Header\s*\[\s*"(kid|jku|x5u)"\s*\]|\.getHeader(?:Claim)?\s*\(\s*"(kid|jku|x5u)"\s*\)|"""
+    r"""\.get(KeyId|KeyID|JwkSetUrl|JWKURL|X509Url|X509URL)\s*\(\s*\)|\bheader->(kid|jku|x5u)\b|\.Header\.(Kid|Jku|X5u)\b""")
+_JWT_FILE = re.compile(r"jwt|jose|jsonwebtoken|JsonWebToken|JWSHeader|SigningKeyResolver|get_unverified_header|Jwts\.", re.I)
+_JWT_DESTRUCT = re.compile(r"""\{\s*([^{}=]*\b(?:kid|jku|x5u)\b[^{}=]*)\}\s*=\s*[^;\n]*\bheader\b""")
+_JWT_ASSIGN = re.compile(r"""(?:\b(?:const|let|var|final|String|string|val|auto)\s+|\$)?\b(\w+)\s*(?::=|=)(?!=)\s*([^;\n]*)""")
+_JWT_SINKS = (
+    ("as a file path", re.compile(r"\b(?:readFile(?:Sync)?|createReadStream|open|fopen|file_get_contents|"
+                                  r"ReadFile|ReadAllText|ReadAllBytes|OpenRead)\s*\(|\bpath\.(?:join|resolve)\s*\(|"
+                                  r"\bnew\s+File(?:InputStream|Reader)?\s*\(|\bPaths\.get\s*\(|\bFiles\.read\w*\s*\(|"
+                                  r"\bos\.(?:Open|ReadFile)\s*\(|\bioutil\.ReadFile\s*\(|\bFile\.(?:read|open)\b")),
+    ("in an SQL query", re.compile(r"(?i)\b(?:select|update|delete)\b[^;\n]*\b(?:from|where|set)\b[^;\n]*"
+                                   r"(?:\$\{|['\"]\s*\+|\+\s*['\"]|\{\w+\}|['\"]\s*%\s*[\w(]|\.format\(|\"\s*\.\s*\$|"
+                                   r"\.\s*\$\w+\s*\.\s*\")")),
+    ("as the URL its keys are fetched from", re.compile(
+        r"\b(?:fetch|got|urlopen|urlretrieve)\s*\(|\baxios(?:\.\w+)?\s*\(|\brequests\.(?:get|post)\s*\(|"
+        r"\bhttp\.Get\s*\(|\bGetAsync\s*\(|\bjwksUri\b|\bjwks_?uri\b|\bPyJWKClient\s*\(|\bJwksClient\s*\(|"
+        r"\bjwksClient\s*\(|\bcreateRemoteJWKSet\s*\(|\bUrlJwkProvider\s*\(|\bJwkProviderBuilder\s*\(|"
+        r"\bnew\s+URL\s*\(|\bRemoteJWKSet\s*\(|\bJWKSet\.load\s*\(")),
+)
+_JWT_ALLOW = re.compile(r"(?i)\b(?:if|unless|when|guard)\b[^\n]*(?:allow|trust|whitelist|known|permitted|includes\(|"
+                        r"in\s+\w*(?:ALLOWED|TRUSTED)|===?\s*['\"]https://|==\s*\")")
+
+
+def jwt_header_keys(rel: str, text: str) -> List[Hit]:
+    """``kid``, ``jku`` or ``x5u`` from a JWT's header used as a file path, inside SQL text, or as the
+    URL the verification keys are fetched from (SAST-JWT-006, CWE-347). A kid used only to pick a
+    key from a fixed map or a parameterised lookup is not reported."""
+    if not rel.endswith(CODE) or not _JWT_FILE.search(text) or not _JWT_HDR.search(text):
+        return []
+    lines = text.split("\n")
+    names: Dict[str, str] = {}                     # variable -> header field it holds
+    for line in lines:
+        hm = _JWT_HDR.search(line)
+        if hm:
+            field = next(g for g in hm.groups() if g).lower()
+            field = {"keyid": "kid", "jwkseturl": "jku", "jwkurl": "jku", "x509url": "x5u"}.get(field, field)
+            am = _JWT_ASSIGN.search(line)
+            if am and _JWT_HDR.search(am.group(2)):
+                names[am.group(1)] = field
+        dm = _JWT_DESTRUCT.search(line)
+        if dm:
+            for part in dm.group(1).split(","):
+                key, _, alias = part.strip().partition(":")
+                key, alias = key.strip(), (alias.strip() or key.strip())
+                if key in ("kid", "jku", "x5u") and re.match(r"^\w+$", alias):
+                    names[alias] = key
+    for line in lines:                              # a variable checked against an allow-list is fine
+        if _JWT_ALLOW.search(line):
+            for n in [n for n in names if re.search(r"\b%s\b" % re.escape(n), line)]:
+                names.pop(n)
+    out, seen = [], set()
+    for i, line in enumerate(lines, 1):
+        direct = _JWT_HDR.search(line)
+        used = [n for n in names if re.search(r"(?<![.\w])%s\b" % re.escape(n), line)]
+        if (not direct and not used) or _JWT_ALLOW.search(line):
+            continue
+        for what, sink in _JWT_SINKS:
+            m = sink.search(line)
+            if not m:
+                continue
+            after = line[m.start():]
+            in_sink = [n for n in used if re.search(r"(?<![.\w])%s\b" % re.escape(n), after)]
+            if not (_JWT_HDR.search(after) or in_sink):
+                continue
+            if (i, what) in seen:
+                continue
+            seen.add((i, what))
+            field = names[in_sink[0]] if in_sink else next(g for g in _JWT_HDR.search(after).groups() if g).lower()
+            field = {"keyid": "kid", "jwkseturl": "jku", "jwkurl": "jku", "x509url": "x5u"}.get(field, field)
+            out.append(Hit("SAST-JWT-006", i, f"The token header's '{field}' is used {what} before the signature is "
+                           "checked, so the attacker chooses the key the token is verified with.", Confidence.MEDIUM))
+    return out
+
+
+# ---- G6.9: OAuth redirect URIs compared by prefix (SAST-OAUTH-002) -------------------------------
+_REDIRECT_VAR = r"(?:redirect_?ur[il]|redirectUr[il]|RedirectUr[il]|callback_?url|callbackUrl|CallbackUrl)"
+_REDIRECT_PREFIX = re.compile(
+    rf"""\b\w*{_REDIRECT_VAR}\w*\s*\.\s*(?:startsWith|startswith|StartsWith|start_with\?)\s*\(\s*(?!['"`]/['"`])|"""
+    rf"""\bstrings\.HasPrefix\s*\(\s*\w*{_REDIRECT_VAR}\w*\s*,|"""
+    rf"""\bstr_starts_with\s*\(\s*\$\w*{_REDIRECT_VAR}\w*\s*,|"""
+    rf"""\bstrpos\s*\(\s*\$\w*{_REDIRECT_VAR}\w*\s*,[^)]*\)\s*===?\s*0\b|"""
+    rf"""\b\w*{_REDIRECT_VAR}\w*\s*\.\s*indexOf\s*\([^)]*\)\s*===?\s*0\b""")
+
+
+def redirect_prefix_checks(rel: str, text: str) -> List[Hit]:
+    """An OAuth redirect or callback URL accepted when it starts with a registered one: an attacker
+    registers https://app.example.com.evil.net or adds a path an open redirect follows (SAST-OAUTH-002)."""
+    if not rel.endswith(CODE) or not re.search(r"(?i)redirect_?uri|callback_?url", text):
+        return []
+    return [Hit("SAST-OAUTH-002", _line(text, m.start()), "The redirect URI is accepted when it starts with an allowed "
+                "value; a longer host or path that merely begins with it gets the authorization code.",
+                Confidence.MEDIUM) for m in _REDIRECT_PREFIX.finditer(text)]
+
+
 FILE_CHECKS: List[Callable[[str, str], List[Hit]]] = [ruby_sql, rails_unscoped_find, aspnet_antiforgery,long_sessions, message_handlers, java_cookies, go_cookies,
                                                       ruby_secrets, js_secrets, python_checks, password_lengths,
-                                                      logout_handlers]
+                                                      logout_handlers, jwt_header_keys, redirect_prefix_checks]
 
 
 def scan_file(rel: str, text: str) -> List[Hit]:

@@ -44,6 +44,12 @@ RULES = [
          "Read the assertion only from what the signature covers: xml-crypto's getSignedReferences(), signxml's "
          "verify(...).signed_xml, or the element the Reference URI points to, and reject documents with more than "
          "one assertion.", owasp=_A07, cwes=(287,)),
+    Rule("SAST-JWT-006", "jwt-header-key-lookup",
+         "The kid, jku or x5u from a token's header is used as a file path, inside SQL text, or as the URL the "
+         "verification keys are fetched from, before the signature is checked: the attacker picks the key.", 347,
+         S.HIGH, "auth",
+         "Look the kid up in a fixed set of keys (a map or a parameterised query) and fetch keys only from the JWKS URL "
+         "you configured; never from the token's jku or x5u.", owasp=_A07, cwes=(22, 89, 918)),
     Rule("SAST-AUTH-004", "ldap-unauthenticated-bind",
          "An LDAP bind is made with no password (an anonymous or unauthenticated bind), which many directories "
          "accept as a successful login.", 287, S.HIGH, "auth",
@@ -58,5 +64,6 @@ CHECKLIST = {
     "SAST-SAML-002": ("WSTG-ATHN-04", "API2:2023"),
     "SAST-SAML-003": ("WSTG-CRYP-04", "API2:2023"),
     "SAST-SAML-004": ("WSTG-ATHN-04", "API2:2023"),
+    "SAST-JWT-006": ("WSTG-SESS-10", "API2:2023"),
     "SAST-AUTH-004": ("WSTG-ATHN-04", "API2:2023"),
 }

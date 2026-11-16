@@ -11,13 +11,13 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-15 | External Control of System or Configuration Setting |  |  | ✅ | ➕ | ➕ |  |  |  |  | ➕ |  |  | SAST-CONF-005 |
 | CWE-16 | Configuration |  |  | ✅ | ✅ |  |  |  |  |  |  |  |  | SAST-CONF-008 |
 | CWE-20 | Improper Input Validation (incl. Mail Relay, Memcache Injection) | ✅ |  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  |  | SAST-AI-001, SAST-MAIL-001, SAST-MEMC-001, SAST-VALID-001 |
-| CWE-22 | Path Traversal | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-PATH-001, SAST-PATH-002 |
+| CWE-22 | Path Traversal | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-JWT-006, SAST-PATH-001, SAST-PATH-002 |
 | CWE-59 | Link Following |  | ➕ |  |  |  |  |  |  | ➕ |  | ✅ | ➕ | SAST-PATH-003 |
 | CWE-73 | External Control of File Name or Path | ➕ | ➕ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | ✅ | ✅ | ✅ | ➕ | SAST-PATH-001 |
 | CWE-74 | Injection |  |  | ✅ |  |  |  |  |  |  |  |  |  | SAST-JNDI-001 |
 | CWE-78 | OS Command Injection | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-CMDI-001, SAST-CMDI-002 |
 | CWE-79 | Cross-site Scripting | ✅ | ➕ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | SAST-XSS-001, SAST-XSS-002 |
-| CWE-89 | SQL Injection | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-SQLI-001, SAST-SQLI-002, SAST-SQLI-003 |
+| CWE-89 | SQL Injection | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-JWT-006, SAST-SQLI-001, SAST-SQLI-002, SAST-SQLI-003 |
 | CWE-90 | LDAP Injection | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | SAST-LDAP-001 |
 | CWE-94 | Code Injection | ✅ |  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |  | ✅ | ✅ |  | SAST-CODE-001, SAST-CODE-002, SAST-EL-001 |
 | CWE-98 | PHP Remote File Inclusion |  |  |  |  |  |  |  |  |  | ✅ |  |  | SAST-INCL-001 |
@@ -37,7 +37,7 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-250 | Execution with Unnecessary Privileges | ➕ | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | SAST-PRIV-001 |
 | CWE-256 | Plaintext Storage of a Password |  |  | ✅ |  |  |  |  |  |  |  |  |  | SAST-STORE-002 |
 | CWE-260 | Password in Configuration File | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | SAST-SECRET-001 |
-| CWE-284 | Unsafe Permission Check |  |  | ✅ | ➕ | ➕ | ➕ |  |  |  |  | ➕ |  | SAST-ACL-003, SAST-AUTHZ-003 |
+| CWE-284 | Unsafe Permission Check |  |  | ✅ | ➕ | ➕ | ➕ |  |  |  |  | ➕ |  | SAST-ACL-003, SAST-ACL-005, SAST-AUTHZ-003 |
 | CWE-295 | Improper Certificate Validation | ✅ | ➕ | ✅ | ✅ | ➕ | ➕ | ➕ | ✅ | ✅ | ➕ | ➕ | ➕ | SAST-CRYPTO-004, SAST-SAML-002 |
 | CWE-297 | Improper Validation of Certificate with Host Mismatch | ➕ | ➕ | ✅ |  |  |  | ➕ | ➕ |  |  |  | ➕ | SAST-CRYPTO-015 |
 | CWE-312 | Cleartext Storage of Sensitive Information | ➕ |  | ✅ | ✅ | ➕ | ➕ | ➕ | ✅ |  | ➕ |  |  | SAST-JWT-003, SAST-STORE-001 |
@@ -51,7 +51,7 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-335 | Incorrect Usage of Seeds in PRNG | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ |  |  | ➕ | ➕ | ➕ | ➕ | SAST-CRYPTO-010 |
 | CWE-338 | Use of Cryptographically Weak PRNG | ➕ | ➕ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | SAST-CRYPTO-003 |
 | CWE-346 | Origin Validation Error |  |  |  |  |  |  | ➕ | ✅ |  |  |  |  | SAST-WEB-001 |
-| CWE-347 | Improper Verification of Cryptographic Signature | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ✅ | ➕ |  | ➕ | ➕ | SAST-AUTH-001, SAST-JWT-001, SAST-SAML-001, SAST-SAML-004 |
+| CWE-347 | Improper Verification of Cryptographic Signature | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ✅ | ➕ |  | ➕ | ➕ | SAST-AUTH-001, SAST-JWT-001, SAST-JWT-006, SAST-SAML-001, SAST-SAML-004 |
 | CWE-352 | Cross-Site Request Forgery | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ➕ |  | ➕ | ➕ |  | SAST-AUTHZ-001, SAST-CSRF-001, SAST-CSRF-002, SAST-OAUTH-001 |
 | CWE-367 | Time-of-check Time-of-use Race Condition |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-RACE-001 |
 | CWE-369 | Divide By Zero |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-MEM-007 |
@@ -85,7 +85,7 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-915 | Mass Assignment | ➕ |  |  |  |  |  | ➕ | ➕ |  | ➕ | ✅ |  | SAST-INTEG-004 |
 | CWE-916 | Use of Password Hash With Insufficient Computational Effort | ➕ | ➕ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | ✅ | ➕ | ✅ | ➕ | SAST-CRYPTO-013 |
 | CWE-917 | Expression Language Injection |  |  | ✅ |  |  |  |  |  |  |  |  |  | SAST-EL-001 |
-| CWE-918 | Server-Side Request Forgery | ✅ | ➕ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | ✅ | SAST-SSRF-001 |
+| CWE-918 | Server-Side Request Forgery | ✅ | ➕ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | ✅ | SAST-JWT-006, SAST-SSRF-001 |
 | CWE-926 | Improper Export of Android Application Components |  |  | ✅ | ✅ |  |  |  |  |  |  |  |  | SAST-MOBILE-001 |
 | CWE-941 | Incorrectly Specified Destination in a Communication Channel | ✅ | ➕ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | ➕ | ✅ | ➕ | ➕ | SAST-SSRF-002 |
 | CWE-943 | NoSQL Injection | ✅ |  | ➕ |  |  |  | ✅ | ✅ |  | ➕ |  |  | SAST-NOSQL-001 |

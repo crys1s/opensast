@@ -485,6 +485,11 @@ _RULES = [
          285, S.MEDIUM, "access-control",
          "Require a role or permission on admin routes (hasRole('ADMIN'), [Authorize(Roles = \"Admin\")], "
          "@staff_member_required, can: middleware).", owasp=_A01, cwes=(269,)),
+    Rule("SAST-ACL-005", "tenant-isolation-missing",
+         "A route queries a model with no tenant filter, while the app's other routes filter the same model by tenant: "
+         "one tenant can read or change another tenant's records.", 639, S.HIGH, "access-control",
+         "Scope every query on tenant-owned models by the caller's tenant (a filter on tenant_id taken from the "
+         "session, a tenant-scoped manager or global query filter, or row-level security).", owasp=_A01, cwes=(284, 566)),
     Rule("SAST-RATE-001", "missing-rate-limit-on-authentication",
          "Login, password reset, OTP or token endpoints have no rate limiting or account lockout.", 307, S.MEDIUM,
          "auth", "Add a rate limiter (express-rate-limit, Flask-Limiter, AddRateLimiter, bucket4j, Laravel throttle, "

@@ -12,6 +12,34 @@ critical checklist questions, `--activity-log`, human feedback and `opensast tri
 `docs/AI_AGENT_PROGRESS.md`). `claude/parallel-jobs` (`--jobs`, uncommitted in `opensast-jobs`) is
 not merged, on the owner's word. Every other branch was already in `autonomous`.
 
+### G6.1 and G6.9, the rest (15 November, after 0.13.0)
+
+- **SAST-JWT-006** (new, CWE-347; also 22, 89, 918): `kid`, `jku` or `x5u` read from the token header
+  (`jwt.decode(..., {complete: true}).header`, `get_unverified_header()`, `token.Header["kid"]`,
+  `getHeader().getKeyId()`, `$header->kid`, `.Header.Kid`, destructuring) and used as a file path,
+  inside SQL text built by interpolation or concatenation, or as the URL keys are fetched from
+  (`jwksUri`, `PyJWKClient`, `fetch`, `requests.get`, ...). A kid used as a map key or a bound SQL
+  parameter, and a value checked against an allow-list, are not reported.
+- **SAST-OAUTH-002, prefix matching:** a redirect or callback URI accepted by `startsWith` /
+  `startswith` / `StartsWith` / `strings.HasPrefix` / `str_starts_with` / `strpos(...) === 0` /
+  `indexOf(...) === 0` against something other than `"/"`.
+- **SAST-ACL-005** (new, CWE-639; tenant isolation): a route queries a model (Django, SQLAlchemy,
+  Sequelize/Mongoose/TypeORM, Prisma, Rails, Laravel, EF Core, Spring Data) with no tenant filter in
+  the statement or the handler, while at least two other routes of the same app filter that model by
+  tenant. Admin and role-guarded routes are skipped; so are projects with global tenant scoping
+  (acts_as_tenant, django-tenants, EF `HasQueryFilter`, Hibernate `@TenantId`, stancl/tenancy,
+  row-level security).
+- **`opensast routes --openapi SPEC`** (API9): routes the code serves that the spec does not
+  document, and operations the spec documents that no route serves; OpenAPI 3 `servers` and
+  Swagger 2 `basePath` are honoured; JSON, YAML with PyYAML, and a small built-in YAML reader.
+- Probes: `tests/probes/auth/{vulnerable,safe}/jwt_keys.{js,py}`, `tests/probes/routes/*/flask_tenant/`;
+  `tests/test_openapi.py`. 141 rules; 494 tests OK.
+- Precision: the JWT-006 and redirect checks were run over 177,225 files of every cached benchmark
+  app and healthy project: 0 findings. SAST-ACL-005 over the same apps: 0 findings. None of them is
+  multi-tenant, so ACL-005 is measured only by its probes for now.
+- Checklists: web 101, 105 and API 13, 27, 74 to Covered; API 5 and 75 from Gap to Partial.
+  G6.9 left: nothing static. G6.1 left: per-tenant labels on a real multi-tenant app.
+
 ### Work merged from `claude/acl-labels`
 
 Access-control labels (handoff step 4), the rest of G6.8 SAML, and the C engine's speed on large

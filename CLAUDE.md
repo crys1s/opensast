@@ -14,7 +14,7 @@ rules for 12 languages, secret scanning, dependency and config checks, a route i
 access-control checks, and HTML/Markdown/JSON/SARIF reports. An optional AI layer (Amazon Bedrock
 or the Anthropic API) explains and reviews findings, and AI triage (`--triage`, `--triage-code`)
 annotates findings with cited verdicts using read-only tools backed by the engine's own facts.
-It has 139 rules, each mapped to a CWE, OWASP Top 10 2021 and 2025, and OWASP WSTG / API Top 10
+It has 141 rules, each mapped to a CWE, OWASP Top 10 2021 and 2025, and OWASP WSTG / API Top 10
 2023 ids.
 
 - `README.md`: how to use it, all features.

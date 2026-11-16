@@ -10,7 +10,7 @@ model on Amazon Bedrock or the Anthropic API explains findings and suggests fixe
 summarises the report (`--ai-summary`), or reviews the findings against the code as an agent
 (`--review`).
 
-It covers 12 languages and 139 rules, including every CWE on the
+It covers 12 languages and 141 rules, including every CWE on the
 [Mend SAST CWE list](https://docs.mend.io/platform/latest/sast-cwe-list) for each language
 Mend lists. [docs/CWE_COVERAGE.md](docs/CWE_COVERAGE.md) has the full matrix.
 
@@ -290,7 +290,7 @@ test can decide.
 | A04 Insecure Design | unrestricted upload, error details to the client, trust-boundary violations, hidden form fields, cleartext storage, sensitive JWT claims, secrets in query strings | 9 |
 | A05 Security Misconfiguration | XXE and entity expansion, debug mode, bind 0.0.0.0, permissive CORS, cookies without Secure/HttpOnly, backup files, the project folder served as static files, clickjacking and security headers turned off, TRACE allowed, upload limits removed, containers running as root, exported Android components | 17 |
 | A06 Vulnerable and Outdated Components | known-CVE dependencies, unpinned dependencies, unmaintained packages | 3 |
-| A07 Identification and Authentication Failures | hard-coded and well-known default passwords and 79 secret detectors, TLS certificate and hostname checks off, JWT `none`/unverified, JWT audience/issuer unchecked, long token lifetimes, no rate limit on login and reset, reset links built from the Host header, predictable session ids, session fixation, SAML signatures not required, IdP certificate unchecked, unsigned logout, long clock skew, SHA-1 signatures or fingerprints, XML signature wrapping in hand-rolled checks | 13 |
+| A07 Identification and Authentication Failures | hard-coded and well-known default passwords and 79 secret detectors, TLS certificate and hostname checks off, JWT `none`/unverified, JWT audience/issuer unchecked, long token lifetimes, no rate limit on login and reset, reset links built from the Host header, predictable session ids, session fixation, kid/jku/x5u from a JWT header used as a path, in SQL or as the key URL, OAuth redirect URIs accepted by prefix, SAML signatures not required, IdP certificate unchecked, unsigned logout, long clock skew, SHA-1 signatures or fingerprints, XML signature wrapping in hand-rolled checks | 13 |
 | A08 Software and Data Integrity Failures | unsafe deserialisation, `curl \| sh`, scripts without SRI, mass assignment, prototype pollution, unpinned CI actions, `pull_request_target` checking out PR code | 7 |
 | A09 Security Logging and Monitoring Failures | log injection, secrets in logs, swallowed exceptions | 3 |
 | A10 SSRF | outbound requests and socket destinations from user input | 2 |
@@ -304,7 +304,8 @@ control on that inventory:
 ```bash
 opensast routes .                     # method, path, guards, file:line, framework and handler
 opensast routes . --unguarded         # only routes with no guard that are not marked public
-opensast routes . -f json -o routes.json   # also csv; an API inventory to diff against an OpenAPI file
+opensast routes . -f json -o routes.json   # also csv; an API inventory
+opensast routes . --openapi openapi.yaml    # routes the spec does not document, operations no route serves
 ```
 
 Frameworks: Flask, Flask-RESTful, FastAPI, Django and Django REST framework, aiohttp, Express (and
@@ -323,6 +324,7 @@ and group guards, and global policies (`anyRequest().authenticated()`, `Fallback
 | SAST-ACL-002 | a path guarded for one HTTP method but not another (`GET /items/:id` guarded, `DELETE` not) | medium |
 | SAST-ACL-003 | IDOR: an id from the URL, or one the client sends in the body or query string for a record a user owns, loads that record with no owner, tenant or permission check | low |
 | SAST-ACL-004 | an admin route that only checks that someone is logged in | low |
+| SAST-ACL-005 | tenant isolation: a model the app's other routes filter by tenant, queried here with no tenant filter | low |
 | SAST-RATE-001 | login, reset, OTP and token routes in a project with no rate limiter or lockout | medium |
 
 An app with no authentication anywhere is not reported route by route (that is a design
@@ -448,7 +450,7 @@ opensast triage stats REPORT.json [--activity LOG]          what triage did, and
 opensast triage review REPORT.json FINDING_ID true_positive|false_positive [--note TEXT]
 
 opensast rules [--owasp CODES] [--cwe IDS] [--checklist IDS]
-opensast routes [PATH] [-f text|json|csv] [--unguarded]   HTTP routes and their guards
+opensast routes [PATH] [-f text|json|csv] [--unguarded] [--openapi SPEC]   HTTP routes and their guards
 opensast checklist [--family wstg|api2023] [-f text|json|markdown] [--all]   rules per checklist item
 opensast owasp [-f json]                       OWASP Top 10 coverage
 opensast cwe [-f text|json|markdown] [--language X]   coverage of the Mend CWE list

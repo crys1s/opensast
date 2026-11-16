@@ -16,8 +16,13 @@ case to OpenSAST's rules; the plan items (G6.x) are in [NEXT_RUN.md](NEXT_RUN.md
 
 | Checklist | Covered | Partial | Gap (planned) | Runtime only | P1 covered or partial |
 |---|---:|---:|---:|---:|---:|
-| PT-Web (111) | 39 | 39 | 15 | 18 | 34 of 35 |
-| PT-API (95) | 31 | 33 | 18 | 13 | 24 of 26 |
+| PT-Web (111) | 41 | 37 | 15 | 18 | 34 of 35 |
+| PT-API (95) | 34 | 32 | 16 | 13 | 25 of 26 |
+
+Updated 15 November 2026 (later) for the rest of G6.1 and G6.9: SAST-JWT-006 (kid/jku/x5u from the
+token header), redirect URIs accepted by prefix (SAST-OAUTH-002), tenant isolation (SAST-ACL-005) and
+`opensast routes --openapi`. Web 101 and 105, API 13, 27 and 74 moved to Covered; API 5 and 75 from Gap to
+Partial.
 
 Updated 15 November 2026 for G6.8 (SAML): SAST-SAML-003 (SHA-1 signatures and fingerprints) and
 SAST-SAML-004 (XML signature wrapping in hand-rolled checks), plus unsigned authn responses, Spring
@@ -41,10 +46,8 @@ The P1 cases that are still not fully covered:
 - **Access control** (web 24, 36, 38, 39, 92; API 1-3, 5, 6, 44): the route checks find missing
   authentication, unguarded methods, admin routes without a role check and URL ids used without
   an owner check, but by heuristics (low or medium confidence). Ids taken from the request body
-  (API 2) are checked for user-owned records; tenant isolation (API 5) is not checked yet: G6.1.
+  (API 2) are checked for user-owned records; tenant isolation (API 5) by a heuristic (SAST-ACL-005).
 - **SAML** (web 95-97, API 19-21): G6.8, not started.
-- **JWT/OAuth details** (web 101, 105; API 13, 27): jku/x5u trust, kid injection and prefix
-  matching of redirect URIs in custom code: G6.9.
 - **Injection variants**: stored and DOM XSS (web 52, 53: second-order flows and SPA template
   sinks): G6.4, plan 2.4 and 3.8.
 - **Exposed management and default accounts** (web 13, 14, 22; API 67, 68) and cloud metadata
@@ -160,11 +163,11 @@ test whatever SAST does.
 | 98 | FED | P1 | SAML XML input is protected against XXE (external entity injection) and entity expansion attacks. | Covered | SAST-XXE-001/002 | Parser settings apply to SAML parsing too |  |
 | 99 | FED | P3 | SAML logout requests are signed and validated, preventing forged single-logout. | Covered | SAST-SAML-002 | want/requireLogoutRequestSigned and LogoutResponseSigned false | G6.8 (done 15 Nov) |
 | 100 | FED | P3 | The SAML assertion validity window is appropriately short and NotBefore / NotOnOrAfter conditions are ... | Covered | SAST-SAML-002 | acceptedClockSkewMs huge or -1, ruby-saml allowed_clock_drift of 5 minutes or more, skip_conditions | G6.8 (done 15 Nov) |
-| 101 | FED | P1 | JWTs are validated - signature, algorithm, issuer, audience and expiry - and that alg:none, key confusion, ... | Partial | SAST-AUTH-001, SAST-JWT-001/002/005 | Verification off, alg none, no or mixed algorithm list, literal or default secrets, aud/iss checks off; jku/x5u trust and kid injection are not checked | G6.9 |
+| 101 | FED | P1 | JWTs are validated - signature, algorithm, issuer, audience and expiry - and that alg:none, key confusion, ... | Covered | SAST-AUTH-001, SAST-JWT-001/002/004/005/006 | Verification off, alg none, no or mixed algorithms, literal keys, expiry, aud/iss off; kid/jku/x5u from the header used as a path, in SQL or as the key URL (JWT-006) | G6.1/G6.9 (done 15 Nov) |
 | 102 | FED | P2 | Expired or revoked JWTs are not accepted and that logout invalidates refresh tokens server-side. | Partial | SAST-AUTH-001 | Expiry checks disabled; revocation is runtime |  |
 | 103 | FED | P3 | JWTs and other tokens do not disclose sensitive information such as passwords, hashes, internal IP addresses ... | Covered | SAST-JWT-003 | Password, hash, card or similar fields (or a whole user object) put into a JWT payload |  |
 | 104 | FED | P1 | OAuth 2.0 clients do not embed the client secret in shipped client-side code and do not store access/refresh ... | Covered | SAST-SECRET-001/002 | Client secrets in source and bundles (bundles are still scanned for secrets) |  |
-| 105 | FED | P1 | OAuth 2.0 redirect_uri is validated against an exact-match allowlist and that authorization codes cannot be ... | Partial | SAST-REDIR-001, SAST-OAUTH-002 | Open redirects and wildcard redirect URIs in code and Spring config; prefix matching in custom code is not | G6.9 |
+| 105 | FED | P1 | OAuth 2.0 redirect_uri is validated against an exact-match allowlist and that authorization codes cannot be ... | Covered | SAST-REDIR-001, SAST-OAUTH-002 | Open redirects, wildcard redirect URIs, and redirect URIs accepted by prefix (startsWith, HasPrefix, strpos === 0) | G6.1/G6.9 (done 15 Nov) |
 | 106 | FED | P3 | OAuth 2.0 scopes are minimal and that access tokens have short lifetimes and sufficient entropy. | Partial | SAST-JWT-004 | Token lifetimes over 30 days, no expiry, long clock skew; wildcard scopes are not checked | G6.9 |
 | 107 | FED | P3 | OAuth 2.0 authorization and token endpoints enforce rate limiting. | Covered | SAST-RATE-001 | As 23, for token endpoints |  |
 | 108 | FED | P2 | PKCE is enforced for public clients and that the state (or nonce) parameter is present, unpredictable and ... | Covered | SAST-OAUTH-001 | state: false, PKCE off or plain, implicit flow (passport, ASP.NET, Spring) |  |
@@ -180,7 +183,7 @@ test whatever SAST does.
 | 2 | API1:2023 | P1 | Object identifiers submitted in the request body - including nested objects and arrays - are subject to the ... | Gap (planned) |  | As 1, ids in the body | G6.1 |
 | 3 | API1:2023 | P1 | Authorization is enforced on state-changing methods (POST/PUT/PATCH/DELETE) and not only on read operations ... | Partial | SAST-ACL-002, SAST-ACL-003 | As 1, per method; a method left unguarded on a guarded path | G6.1 |
 | 4 | API1:2023 | P2 | Unguessable identifiers (GUID/UUID/hashes) are not relied on as the sole access control. Harvest identifiers ... | Partial | SAST-ACL-003 | As 1 | G6.1 |
-| 5 | API1:2023 | P1 | Tenant isolation in multi-tenant APIs. Attempt cross-tenant access by manipulating tenant/organisation ... | Gap (planned) |  | Tenant isolation: queries without the tenant/org column of the principal | G6.1 |
+| 5 | API1:2023 | P1 | Tenant isolation in multi-tenant APIs. Attempt cross-tenant access by manipulating tenant/organisation ... | Partial | SAST-ACL-005 | A model the app filters by tenant in other routes, queried here with no tenant filter (heuristic; global tenant scoping and RLS are recognised) | G6.1/G6.9 (done 15 Nov) |
 | 6 | API2:2023 | P1 | All non-public API endpoints must authenticate each request. Check if any API method can be invoked by an ... | Partial | SAST-ACL-001 | Routes with no authentication in an app that authenticates others | G6.1 |
 | 7 | API2:2023 | P2 | Anti-automation controls are effective at mitigating breached credential testing, brute force and account ... | Covered | SAST-RATE-001 | As web 23 |  |
 | 8 | API2:2023 | P3 | The API does not allow an attacker to enumerate valid users of the system via the login, registration or ... | Gap (planned) |  | As web 19 | G6.3 |
@@ -188,7 +191,7 @@ test whatever SAST does.
 | 10 | API2:2023 | P2 | The password reset and account recovery flow: token entropy, single use, short expiry, binding to the ... | Partial | SAST-CRYPTO-003, SAST-SESS-001, SAST-RESET-001 | As web 29 | G6.3 |
 | 11 | API2:2023 | P2 | Multi-factor and step-up authentication cannot be bypassed by calling the post-authentication endpoint ... | Runtime only |  | MFA bypass |  |
 | 12 | API2:2023 | P3 | An expired or revoked token is not accepted by the API, and that logout invalidates the session server-side ... | Partial | SAST-AUTH-001 | As web 102 |  |
-| 13 | API2:2023 | P1 | Stateless session tokens use digital signatures, encryption and other countermeasures to protect against ... | Partial | SAST-AUTH-001, SAST-JWT-001/002 | Unverified/unsigned tokens, algorithm list, literal keys | G6.9 |
+| 13 | API2:2023 | P1 | Stateless session tokens use digital signatures, encryption and other countermeasures to protect against ... | Covered | SAST-AUTH-001, SAST-JWT-001/002/006 | Unverified/unsigned tokens, algorithm list, literal keys, kid/jku/x5u from the header (JWT-006) | G6.1/G6.9 (done 15 Nov) |
 | 14 | API2:2023 | P1 | A JWT with the algorithm set to 'none', or with an empty signature, is rejected by the resource server. | Covered | SAST-AUTH-001 | alg none accepted |  |
 | 15 | API2:2023 | P3 | The resource server does not accept a JWT signed with HS256 using the RS256 public key as the HMAC secret ... | Covered | SAST-JWT-001 | verify()/decode()/Parse without an algorithm list, or HMAC and RSA algorithms mixed |  |
 | 16 | API2:2023 | P2 | HMAC-signed JWTs use a high-entropy secret that is not recoverable by offline dictionary or brute-force ... | Covered | SAST-JWT-002 | Literal signing keys and literal fallbacks (process.env.X || 'secret', os.getenv('X', 'secret'), @Value defaults); weak keys supplied at deploy time are runtime |  |
@@ -202,7 +205,7 @@ test whatever SAST does.
 | 24 | API2:2023 | P3 | Handle-based OAuth 2.0 access tokens are generated with sufficient entropy and are not predictable. | Partial | SAST-CRYPTO-003 | Token generation from weak random |  |
 | 25 | API2:2023 | P3 | OAuth 2.0 refresh tokens are generated with sufficient entropy and are rotated on use. | Partial | SAST-CRYPTO-003 | As 24; rotation is runtime |  |
 | 26 | API2:2023 | P3 | OAuth 2.0 access token lifetimes are appropriately short for the risk of the protected resource. | Partial | SAST-JWT-004 | As web 106 | G6.9 |
-| 27 | API2:2023 | P1 | Redirect_uri is validated against an exact-match allowlist. Test for open redirect, path and subdomain ... | Partial | SAST-REDIR-001, SAST-OAUTH-002 | As web 105 | G6.9 |
+| 27 | API2:2023 | P1 | Redirect_uri is validated against an exact-match allowlist. Test for open redirect, path and subdomain ... | Covered | SAST-REDIR-001, SAST-OAUTH-002 | As web 105 | G6.1/G6.9 (done 15 Nov) |
 | 28 | API2:2023 | P2 | PKCE is enforced for public clients, and that the authorization code is single-use, short-lived and bound to ... | Covered | SAST-OAUTH-001 | As web 108 |  |
 | 29 | API2:2023 | P2 | The state (or nonce) parameter is present, unpredictable and validated, preventing CSRF against the ... | Covered | SAST-OAUTH-001 | As web 108 |  |
 | 30 | API2:2023 | P2 | API keys are not used as the sole authentication for sensitive operations, are not transmitted in the URL, ... | Covered | SAST-WEB-002 | Keys/tokens in query strings |  |
@@ -249,8 +252,8 @@ test whatever SAST does.
 | 71 | API9:2023 | P4 | Old or previous API versions are decommissioned and not accessible, unless explicitly required for backward ... | Partial | `opensast routes` | As web 93 | G6.1 |
 | 72 | API9:2023 | P2 | Non-production environments (dev, test, UAT, staging) are not reachable from the internet and do not contain ... | Runtime only |  | Non-production exposure |  |
 | 73 | API9:2023 | P3 | API documentation and schema discovery are not publicly exposed where unintended - Swagger / OpenAPI ... | Gap (planned) |  | Swagger/OpenAPI UI and specs served unconditionally (UseSwagger outside IsDevelopment, springdoc enabled, FastAPI docs_url) | G6.2 |
-| 74 | API9:2023 | P2 | Enumerate undocumented and shadow endpoints via directory and parameter fuzzing, client-side JavaScript, ... | Partial | `opensast routes` | The inventory lists every endpoint (JSON/CSV); the diff against an OpenAPI file is next | G6.1 |
-| 75 | API9:2023 | P4 | A current inventory of API hosts, versions, environments and third-party integrations exists, including which ... | Gap (planned) |  | Route inventory + SBOM (plan 2.6) | G6.1 |
+| 74 | API9:2023 | P2 | Enumerate undocumented and shadow endpoints via directory and parameter fuzzing, client-side JavaScript, ... | Covered | `opensast routes --openapi` | The inventory lists every endpoint (JSON/CSV); --openapi lists routes the spec does not document and operations no route serves | G6.1/G6.9 (done 15 Nov) |
+| 75 | API9:2023 | P4 | A current inventory of API hosts, versions, environments and third-party integrations exists, including which ... | Partial | `opensast routes --openapi` | Route inventory diffed against the spec; hosts, environments and an SBOM (plan 2.6) are not covered | G6.1/G6.9 (done 15 Nov) |
 | 76 | API10:2023 | P2 | Data received from third-party or upstream APIs is validated and sanitized before being processed, stored or ... | Gap (planned) |  | Upstream API responses as an untrusted source (like LLM output): `threat = "upstream"` | G6.4 |
 | 77 | API10:2023 | P3 | Outbound integration calls use TLS with full certificate and hostname validation, and that validation is not ... | Covered | SAST-CRYPTO-004/015 |  |  |
 | 78 | API10:2023 | P3 | Redirects returned by integrated services are not blindly followed, particularly where the redirect target ... | Gap (planned) |  | As 57 | G6.4 |

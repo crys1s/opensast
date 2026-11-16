@@ -32,6 +32,8 @@ EXPECTED = {
     # ids sent in the body or form (forged references), each beside a safe twin that checks the owner
     ("express/app.js", 14, "SAST-ACL-003"), ("flask/app.py", 38, "SAST-ACL-003"),
     ("rails/app/controllers/accounts_controller.rb", 2, "SAST-ACL-003"),
+    # a model the app filters by tenant elsewhere, queried here without a tenant filter
+    ("flask_tenant/app.py", 23, "SAST-ACL-005"),
     ("gin/main.go", 7, "SAST-RATE-001"), ("gin/main.go", 9, "SAST-ACL-003"), ("gin/main.go", 10, "SAST-ACL-002"),
     ("nestjs/users.controller.ts", 9, "SAST-ACL-003"), ("nestjs/users.controller.ts", 14, "SAST-ACL-002"),
     ("nextjs/app/api/orders/[id]/route.ts", 10, "SAST-ACL-002"),

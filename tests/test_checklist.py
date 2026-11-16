@@ -30,7 +30,7 @@ class Checklist(unittest.TestCase):
         self.assertFalse(checklists.matches(("WSTG-ATHZ-04",), {"api2023"}))
         res = scan(PROBES, ScanOptions(scan_secrets=False, checklist={"API1"}))
         self.assertTrue(res.findings)
-        self.assertEqual({f.rule.id for f in res.findings}, {"SAST-ACL-003"})
+        self.assertEqual({f.rule.id for f in res.findings}, {"SAST-ACL-003", "SAST-ACL-005"})
 
     def test_command(self):
         buf = io.StringIO()

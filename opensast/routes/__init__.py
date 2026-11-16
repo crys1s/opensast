@@ -358,4 +358,79 @@ def check(inv: Inventory, lines: Dict[str, List[str]]) -> List[Finding]:
             add("SAST-CSRF-002", r,
                 f"{_describe(r)} changes state for a cookie-authenticated session, and {why}: another site can "
                 f"submit it in the user's name.", Confidence.LOW)
+    _tenant_isolation(inv, lines, add)
     return out
+
+
+# --- SAST-ACL-005: tenant isolation (G6.1) -------------------------------------------------------
+# A query on a model that the app's other routes filter by tenant, made here with no tenant filter.
+_TENANT = re.compile(r"tenant\w*|Tenant\w*|\borg(?:anization|anisation)?_?[iI]d\b|organi[sz]ationId|"
+                     r"\bworkspace_?[iI]d\b|workspaceId|\bcompany_?[iI]d\b|companyId")
+_TENANT_GLOBAL = re.compile(r"acts_as_tenant|ActsAsTenant|set_current_tenant|BelongsToTenant|TenantScope|"
+                            r"django_tenants|django-tenants|TenantMixin|TenantManager|HasQueryFilter\s*\([^)]*Tenant|"
+                            r"@TenantId|@Filter\s*\(\s*name\s*=\s*\"tenant|stancl/tenancy|spatie/laravel-multitenancy|"
+                            r"row_level_security|ROW LEVEL SECURITY|SET\s+app\.current_tenant", re.I)
+_MODEL_CALLS = (
+    re.compile(r"\b([A-Z]\w*)\.objects\.(?:all|filter|get|exclude|values|first)\s*\("),          # Django
+    re.compile(r"\b([A-Z]\w*)\.query\.(?:all|filter|filter_by|get|first|order_by)\b"),           # Flask-SQLAlchemy
+    re.compile(r"\bsession\.query\(\s*([A-Z]\w*)|\bselect\(\s*([A-Z]\w*)\s*\)"),                 # SQLAlchemy
+    re.compile(r"\b([A-Z]\w*)\.(?:findAll|findOne|find|findByPk|findById|findMany|count|findAndCountAll)\s*\("),
+    re.compile(r"\bprisma\.(\w+)\.(?:findMany|findFirst|findUnique|count)\s*\("),                 # Prisma
+    re.compile(r"\b([A-Z]\w*)\.(?:all|where|find_by|find|first)\b(?!\s*=)"),                     # Rails
+    re.compile(r"\b([A-Z]\w*)::(?:all|where|find|findOrFail|query|first|get)\s*\("),              # Laravel
+    re.compile(r"\b_?(?:db|context|ctx|dbContext)\.(\w+)\.(?:Where|First\w*|Single\w*|Find\w*|ToList\w*)\s*\("),
+    re.compile(r"\b(\w+?)Repository\.(?:findAll|findById|findBy\w+)\s*\("),                       # Spring Data
+)
+
+
+def _statement(body: str, start: int) -> str:
+    """The call at ``start`` with its arguments and any chained calls on the lines after it."""
+    depth, i, n = 0, start, min(len(body), start + 600)
+    while i < n:
+        c = body[i]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c in ";\n" and depth <= 0:
+            nxt = body[i + 1:i + 120].lstrip()
+            if c == "\n" and nxt.startswith("."):
+                i += 1
+                continue
+            break
+        i += 1
+    return body[start:i]
+
+
+def _model_queries(body: str):
+    for pat in _MODEL_CALLS:
+        for m in pat.finditer(body):
+            model = next((g for g in m.groups() if g), "")
+            if model and model.lower() not in ("json", "math", "object", "array", "promise", "date", "string", "number"):
+                yield model.lower(), m.start(), _statement(body, m.start())
+
+
+def _tenant_isolation(inv: Inventory, lines: Dict[str, List[str]], add) -> None:
+    if any(_TENANT_GLOBAL.search("\n".join(ls)) for ls in lines.values()):
+        return                                      # the ORM or the database scopes every query by tenant
+    scoped: Dict[tuple, set] = {}                   # (app, model) -> routes that filter it by tenant
+    queries = []
+    for r in inv.routes:
+        if not r.body or r.method in ("OPTIONS", "HEAD"):
+            continue
+        for model, pos, stmt in _model_queries(r.body):
+            if _TENANT.search(stmt):
+                scoped.setdefault((r.app, model), set()).add(id(r))
+            else:
+                queries.append((r, model, pos))
+    seen = set()
+    for r, model, pos in queries:
+        others = scoped.get((r.app, model), set()) - {id(r)}
+        if len(others) < 2 or not _authenticated(r) or _TENANT.search(r.body) or id(r) in seen:
+            continue
+        if any(ROLE_GUARD.search(g) for g in r.guards) or ADMIN_PATH.search(r.path):
+            continue                                # an admin or role-guarded route may see every tenant
+        seen.add(id(r))
+        add("SAST-ACL-005", r, f"{_describe(r)} queries '{model}' with no tenant filter, while {len(others)} other "
+            f"routes of this app filter '{model}' by tenant: one tenant can read or change another's records.",
+            Confidence.LOW)
