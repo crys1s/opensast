@@ -186,11 +186,12 @@ On `samples/vulnerable` (83 groups, 15 code candidates) the estimate is about $3
 
 ## Open items
 
-- **Phase 5 is not built.** That covers `feedback.py`, `opensast triage review` and
-  `opensast triage stats`, the deprecation aliases for `--review`, `--review-hunt`,
-  `--review-gate` and `--ai-explain`, and the full README section; a shorter README section is
-  in. `--review-gate` lets the AI change the exit code, which conflicts with the triage rules; it
-  should be deprecated rather than aliased.
+- **Phase 5, built on 14 November.** `feedback.py`, `opensast triage review` and
+  `opensast triage stats` exist, and `--review-gate` prints a deprecation warning (it lets the AI
+  change the exit code, which triage never does). `--activity-log` records every model and tool
+  call (`opensast/activity.py`).
+  - Still open: deprecation aliases for `--review`, `--review-hunt` and `--ai-explain`.
+  - The blueprint review and its status are in `docs/AI_AGENT_PROGRESS.md`.
 - **Live check.** No call has been made to Bedrock or the Anthropic API. To check:
   1. the default model ids exist in the account's Region (`--ai-dry-run` reports this);
   2. `cachePoint` in `system` is accepted for both models and `cacheReadInputTokens` comes back

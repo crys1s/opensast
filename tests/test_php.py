@@ -65,6 +65,17 @@ class Engine(unittest.TestCase):
         self.assertEqual([e for e in res.errors if e["kind"] == "error"], [])
         return sorted((f.rule.id, f.line) for f in res.findings if f.rule.id.split("-")[-1] == "001")
 
+    def test_a_record_looked_up_by_a_request_id_is_not_request_data(self):
+        got = self.scan("""            <?php
+            function show() {
+                $folder = Folder::find($_GET['id']);
+                for ($i = 0; $i < intval($folder->size); $i++) { echo 1; }
+                $n = intval($_GET['n']);
+                for ($j = 0; $j < $n; $j++) { echo 2; }
+            }
+            """)
+        self.assertEqual([x for x in got if x[0] == "SAST-DOS-001"], [("SAST-DOS-001", 6)])
+
     def test_sinks_sanitisers_and_checks(self):
         got = self.scan("""\
             <?php

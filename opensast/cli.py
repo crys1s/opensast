@@ -15,8 +15,9 @@ import argparse
 import json
 import os
 import sys
+import time
 
-from . import __version__, progress, rules
+from . import __version__, activity, progress, rules
 from .engine import ScanOptions, compare_engines, parse_engines, scan, scan_git_history
 from .models import Confidence, Severity
 from .reporters import RENDERERS
@@ -64,6 +65,11 @@ def _common(s: argparse.ArgumentParser, fail_default: str = "high", confidence_d
     lg.add_argument("--log-file", metavar="FILE",
                     help="append a timestamped log of the scan to FILE: phases and their times, progress every "
                          "10 s, slow files, every skipped or failed file")
+    lg.add_argument("--activity-log", metavar="FILE",
+                    help="append an audit log of the scan and the AI agent to FILE as JSON Lines: phases, file "
+                         "errors, every model call (tokens, cost, time), every tool the agent ran (input, output "
+                         "size), and each verdict with its downgrade, escalation and evidence lines. No code, "
+                         "prompts or tool outputs are written")
     s._report_group = out
     s.add_argument("--config", metavar="FILE",
                    help="settings file (default: .opensast.toml in the current directory, if there is one); "
@@ -211,8 +217,9 @@ def _parser() -> argparse.ArgumentParser:
     rv.add_argument("--review-dry-run", action="store_true",
                     help="show what would be sent to the model, without calling it")
     rv.add_argument("--review-gate", action="store_true",
-                    help="findings the agent judges false positive with high confidence do not count for "
-                         "--fail-on (they are still reported)")
+                    help="deprecated: findings the agent judges false positive with high confidence do not count "
+                         "for --fail-on (they are still reported). AI triage never changes the exit code; use "
+                         "--triage and 'opensast triage review' instead")
     tr = s.add_argument_group(
         "AI triage (optional, off by default; sends traces and the code the agent reads to a model)",
         "--triage: a bounded agent checks each finding and adds a verdict (true positive, false positive, needs "
@@ -288,6 +295,22 @@ def _parser() -> argparse.ArgumentParser:
     pk.add_argument("--language", choices=["python", "java", "csharp", "php", "javascript", "go", "c"], default="python",
                     help="which engine's packs (java, csharp, php: the tree-sitter engines)")
     pk.add_argument("-v", "--verbose", action="store_true", help="list every source, sink and sanitiser")
+    tg = sub.add_parser("triage", help="AI triage statistics and human feedback on its verdicts",
+                        description="opensast triage stats REPORT.json [--activity LOG]: what triage did (verdicts, "
+                                    "downgrades, escalations, reversals, tools, cost) and, where humans gave "
+                                    "feedback, how often the AI agreed. opensast triage review REPORT.json "
+                                    "FINDING_ID true_positive|false_positive: record a human's decision in "
+                                    ".opensast/triage-feedback.jsonl.")
+    tg.add_argument("action", choices=["stats", "review"])
+    tg.add_argument("report", help="a JSON report written with --triage")
+    tg.add_argument("finding", nargs="?", metavar="FINDING_ID", help="with review: the triage finding id (f-xxxxxx)")
+    tg.add_argument("disposition", nargs="?", choices=["true_positive", "false_positive"],
+                    help="with review: what the human decided")
+    tg.add_argument("--note", default="", help="with review: why")
+    tg.add_argument("--reviewer", default="", help="with review: who decided")
+    tg.add_argument("--activity", metavar="LOG", help="with stats: an --activity-log file, for calls, tokens, time")
+    tg.add_argument("--root", default=".", metavar="DIR", help="the project folder holding .opensast/ (default: .)")
+    tg.add_argument("-f", "--format", choices=["text", "json"], default="text")
     ck = sub.add_parser("checklist", help="which rules cover each OWASP WSTG test and API Top 10 2023 risk")
     ck.add_argument("--family", choices=["all", "wstg", "api2023"], default="all")
     ck.add_argument("-f", "--format", choices=["text", "json", "markdown"], default="text")
@@ -695,6 +718,8 @@ def main(argv=None) -> int:
         if args.action != "list":
             return _packs_action(args)
         return _print_packs(args)
+    if args.command == "triage":
+        return _triage_command(args)
     if args.command == "routes":
         return _print_routes(args)
     if args.command == "checklist":
@@ -715,6 +740,16 @@ def main(argv=None) -> int:
         print(f"error: --log-file: {exc}", file=sys.stderr)
         return EXIT_ERROR
     progress.install(reporter)
+    activity_path = getattr(args, "activity_log", None)
+    if activity_path:
+        try:
+            activity.open_log(activity_path)
+        except OSError as exc:
+            progress.uninstall("stopped")
+            print(f"error: --activity-log: {exc}", file=sys.stderr)
+            return EXIT_ERROR
+    t_start = time.monotonic()
+    activity.event("scan.start", command=args.command, target=target, argv=list(argv or sys.argv[1:]))
     failed = False
     try:
         opts = ScanOptions(
@@ -778,15 +813,27 @@ def main(argv=None) -> int:
         else:
             opts.secrets_only = True
             result = scan(target, opts)
+        for err in (result.errors or [])[:200]:
+            activity.event("file.error", file=err.get("file"), kind=err.get("kind"), error=err.get("error"))
+        sev: dict = {}
+        for f in result.findings:
+            sev[f.severity.name.lower()] = sev.get(f.severity.name.lower(), 0) + 1
+        activity.event("scan.end", files_scanned=result.files_scanned, findings=len(result.findings),
+                       by_severity=sev, errors=len(result.errors or []),
+                       triaged=sum(1 for f in result.findings if getattr(f, "triage", None)),
+                       seconds=round(time.monotonic() - t_start, 2))
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:   # packs.ModelError is a ValueError
         failed = True
+        activity.event("scan.failed", error=str(exc))
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
-    except BaseException:
+    except BaseException as exc:
         failed = True
+        activity.event("scan.failed", error=type(exc).__name__)
         raise
     finally:
         progress.uninstall("stopped" if failed else "finished")
+        activity.close()
     if git_mode and result.errors and not result.findings and result.files_scanned == 0:
         print(f"error: {result.errors[0]['error']}", file=sys.stderr)
         return EXIT_ERROR
@@ -933,8 +980,29 @@ def _packs_action(args) -> int:
     return EXIT_OK
 
 
+def _triage_command(args) -> int:
+    from .triage import feedback
+    try:
+        if args.action == "review":
+            if not args.finding or not args.disposition:
+                raise ValueError("review needs FINDING_ID and true_positive|false_positive")
+            e = feedback.record(args.report, args.finding, args.disposition, args.root, args.note, args.reviewer)
+            print(f"recorded {e['disposition']} for {e['finding_id']} ({e['rule']} {e['file']}:{e['line']}); "
+                  f"the AI said {e['ai_verdict']}")
+            return EXIT_OK
+        s = feedback.stats(args.report, args.root, args.activity)
+        print(json.dumps(s, indent=1) if args.format == "json" else feedback.render(s))
+        return EXIT_OK
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
 def _review_setup(args):
     """(ReviewOptions, provider) when --review or --review-hunt is on, else (None, None)."""
+    if getattr(args, "review_gate", False):
+        print("warning: --review-gate is deprecated: it lets the AI change the exit code, which AI triage never "
+              "does. Use --triage, and opensast triage review to record human decisions.", file=sys.stderr)
     if not (getattr(args, "review", False) or getattr(args, "review_hunt", False)):
         return None, None
     from .review import ReviewOptions

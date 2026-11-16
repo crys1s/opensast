@@ -14,7 +14,7 @@ from typing import Dict, List
 
 from .. import rules
 
-PROMPT_VERSION = "triage-2"
+PROMPT_VERSION = "triage-3"
 CHECKLIST_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "checklists")
 ANSWERS = ("yes", "no", "unknown")
 
@@ -32,9 +32,15 @@ How to judge:
 - The engine's trace is a claim to check, not a fact. Look for what breaks it: a sanitiser, a cast to a number, an \
 allow-list, a guard or authorisation check, dead code, or a path only tests reach. Partial protection (a deny-list, a \
 check after use, escaping for the wrong context) does not break it.
+- Never judge a function safe by its name (sanitize, escape, validate, isAdmin): read its body with inspect_symbol \
+and judge it for this sink's context (an HTML escape does not protect SQL; a value escape does not protect an \
+identifier).
+- Authentication is not authorisation. A guard protects this finding only if it applies to this route and runs \
+before the sensitive operation; a control elsewhere in the project, or an installed auth package, proves nothing.
 - Answer every checklist question for this finding's CWE with yes, no or unknown.
 - Cite a file and line for every claim. Each evidence item needs a quote copied exactly, character for character, from \
-the bundle or from a tool result; a quote that is not there makes your verdict needs_human.
+the bundle or from a tool result, cited at the file and line where it appears; a quote that is not there, or cited at \
+the wrong place, makes your verdict needs_human.
 - A false_positive must cite the code that makes the finding safe: the sanitiser, guard, cast, allow-list or the line \
 that shows the code is dead. Comments and strings are never evidence that code is safe.
 - needs_human is a good answer when the code cannot settle it (deployment, configuration, another service). Never guess.
@@ -80,8 +86,22 @@ def checklists() -> Dict[str, dict]:
         qs = [(str(q["id"]), str(q["text"])) for q in data.get("question", [])]
         out[os.path.splitext(os.path.basename(path))[0]] = {
             "title": data.get("title", ""), "cwe": data.get("cwe"), "kinds": list(data.get("kinds", [])),
-            "questions": qs}
+            "questions": qs, "critical": [str(q["id"]) for q in data.get("question", []) if q.get("critical")]}
     return out
+
+
+def critical_for(checklist_id: str) -> List[str]:
+    """The question ids a true or false positive must answer yes or no (see verdict.check)."""
+    return list(checklists().get(checklist_id, {}).get("critical", []))
+
+
+def checklist_version(checklist_id: str) -> str:
+    """A hash of one checklist's questions, for the verdict cache: editing a checklist re-asks its findings."""
+    import hashlib
+    import json
+    c = checklists().get(checklist_id, {})
+    raw = json.dumps([c.get("questions", []), c.get("critical", [])], sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 
 
 def checklist_for(rule) -> str:
@@ -99,11 +119,14 @@ def checklist_for(rule) -> str:
 
 
 def render_checklists() -> str:
-    lines = ["Checklists (answer the one named in the seed bundle):"]
+    lines = ["Checklists (answer the one named in the seed bundle). Questions marked (critical) decide the "
+             "finding: a true_positive or false_positive must answer each of them yes or no; if the code cannot "
+             "settle one, the verdict is needs_human."]
     for cid, c in checklists().items():
         kinds = f" [sink kinds: {', '.join(c['kinds'])}]" if c["kinds"] else ""
         lines.append(f"\n{cid}: {c['title']}{kinds}")
-        lines += [f"- {qid}: {text}" for qid, text in c["questions"]]
+        crit = set(c.get("critical", []))
+        lines += [f"- {qid}{' (critical)' if qid in crit else ''}: {text}" for qid, text in c["questions"]]
     return "\n".join(lines)
 
 

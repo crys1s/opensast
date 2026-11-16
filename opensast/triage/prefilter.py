@@ -5,7 +5,9 @@
   ``SAST-AI-001`` leads.
 * Duplicates share one verdict: same rule, same sink file and normalised sink code, and the same
   trace once line numbers are removed. The first finding of a group (most severe) is the one sent.
-* Highest severity first; ``--triage-max-findings`` caps the groups after de-duplication.
+* Highest severity first; ``--triage-max-findings`` caps the groups after de-duplication. When
+  there are more groups than the cap, a quarter of it (``COVERAGE_SHARE``) is kept for
+  coverage-tier findings, which are all low confidence and would otherwise never be reached.
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ from typing import Iterable, List, Optional, Set, Tuple
 from ..models import Finding
 
 SKIP_CATEGORIES = {"secrets", "dependencies", "review"}
+COVERAGE_SHARE = 0.25
 _DIGITS = re.compile(r"\d+")
 
 
@@ -59,4 +62,15 @@ def prefilter(findings: Iterable[Finding], max_groups: int,
         groups.setdefault(k, Group(k)).findings.append(f)
     ordered = list(groups.values())
     limit = max(0, max_groups)
-    return ordered[:limit], ordered[limit:], dropped
+    if len(ordered) <= limit:
+        return ordered, [], dropped
+    # over the limit: coverage-tier findings (all low confidence) would never be reached, though that tier
+    # exists to be triaged, so they keep a share of the slots
+    cov = [g for g in ordered if g.rep.extra.get("tier") == "coverage"]
+    strict = [g for g in ordered if g.rep.extra.get("tier") != "coverage"]
+    reserve = min(len(cov), int(limit * COVERAGE_SHARE))
+    take = strict[:limit - reserve]
+    take += cov[:limit - len(take)]
+    chosen = {id(g) for g in take}
+    take.sort(key=lambda g: order(g.rep))
+    return take, [g for g in ordered if id(g) not in chosen], dropped

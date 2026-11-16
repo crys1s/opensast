@@ -14,6 +14,7 @@ text = "Does the model have fields a user must not set (role, admin, owner or te
 [[question]]
 id = "allow_list"
 text = "Does an allow-list of fields (strong parameters, a serializer, DTO or form with explicit fields) exclude those fields?"
+critical = true
 
 [[question]]
 id = "privileged_caller"

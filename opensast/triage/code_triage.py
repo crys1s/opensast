@@ -35,6 +35,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from .. import progress, rules
 from ..routes.model import BODY_AUTH, BODY_LOOKUP, BODY_OWNER
+from .. import activity
 from . import agent, cache as cache_mod, proposals, prompts
 from .bedrock import BudgetStop, Client, TriageError
 from .verdict import Corpus
@@ -627,6 +628,8 @@ class CodeTriage:
                 if a is None:
                     continue
                 self.rep.reviewed += 1
+                activity.event("code_triage.classify", candidate=c.cid, title=c.title, role=a.get("role"),
+                               kind=a.get("kind"))
                 if a["role"] == "unverified":
                     self.rep.unverified += 1
                 answers[c.cid] = a
@@ -647,7 +650,7 @@ class CodeTriage:
                     json.dumps([first[c.cid] for c in batch if c.cid in first], indent=1))
         run = agent.converse(self.client, model, self.system, [prompts.SUBMIT_MODELS], msg, "submit_models",
                              _parse_models({c.cid for c in batch}, corpus), lambda n, a: ("error: no tools", True),
-                             0, corpus)
+                             0, corpus, tag="code_triage models")
         if run.error == "budget":
             raise BudgetStop(run.detail)
         return (run.answer or {}).get("items", {})
@@ -681,12 +684,14 @@ class CodeTriage:
             else [prompts.SUBMIT_REVIEW]
         run = agent.converse(self.client, self.opts.model_fast, self.system, tools, text, "submit_review",
                              _parse_review(corpus), lambda n, a: self.tools.run(n, a, None, code_mode=True),
-                             self.opts.max_tool_calls, corpus)
+                             self.opts.max_tool_calls, corpus, tag=f"code_triage {c.cid}")
         if run.error == "budget":
             raise BudgetStop(run.detail)
         if run.answer is None:
             return None
         self.rep.reviewed += 1
+        activity.event("code_triage.review", candidate=c.cid, title=c.title, result=run.answer.get("result"),
+                       kind=(run.answer.get("lead") or {}).get("kind"), tool_calls=run.tool_calls)
         if run.answer["result"] == "unverified":
             self.rep.unverified += 1
         self.cache.put_answer(k, run.answer)

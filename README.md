@@ -441,6 +441,11 @@ opensast scan PATH
   --no-secrets, --no-trace, --color {auto,always,never}
   --progress {auto,bar,log,off}    live progress and time left on stderr (auto: bar only in a terminal)
   --log-file FILE                  write a timestamped log of every phase, slow or failed files and timings
+  --activity-log FILE              JSON Lines audit of the scan and the AI agent: phases, file errors, every
+                                   model call (tokens, cost, time), every tool call, each verdict (no code)
+
+opensast triage stats REPORT.json [--activity LOG]          what triage did, and AI/human agreement
+opensast triage review REPORT.json FINDING_ID true_positive|false_positive [--note TEXT]
 
 opensast rules [--owasp CODES] [--cwe IDS] [--checklist IDS]
 opensast routes [PATH] [-f text|json|csv] [--unguarded]   HTTP routes and their guards
@@ -653,6 +658,25 @@ path for another sink kind (HTML-escaping before SQL) becomes needs human (`cont
 later `--triage-only REPORT.json` has them too; facts of files changed since the scan are dropped.
 Never sent: the whole repository, secret findings, credential files, lines the secret detectors
 flag, and paths in `send_paths_exclude`.
+
+**Checks on every verdict.** A verdict becomes needs human when:
+- a quote is not in what the model was shown (`unverified_evidence`), or is not at the cited line
+  (`misplaced_evidence`);
+- a false positive rests on comments or strings (`comment_only_evidence`), or on a wrong-context
+  sanitiser (`contradicts_engine`);
+- a deciding checklist question is left unknown (`critical_unknown`);
+- confidence is below 0.7.
+
+On escalation the strong model is shown the first verdict and told to challenge it; both answers
+are kept (`first_pass`), and a reversal below 0.85 confidence becomes `model_disagreement`.
+Budget and provider stops are marked `status: not_investigated`.
+
+**Audit and feedback.**
+- `--activity-log FILE` writes one JSON line per event: every model call, every tool the agent ran
+  (with its input), and each verdict, without code or prompts.
+- `opensast triage review REPORT.json f-xxxxxx false_positive` records a human decision.
+- `opensast triage stats REPORT.json` reports verdicts, downgrades, tool use, cost and how often
+  the AI agreed with those decisions.
 
 **Bedrock setup.** Credentials come only from boto3's default chain (`AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY` and `AWS_DEFAULT_REGION`, or `aws configure`, SSO or a role). OpenSAST

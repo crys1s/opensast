@@ -66,6 +66,10 @@ TEXT_ARGS = {"repeat": (), "slice": (), "substring": (), "substr": (), "charAt":
 # property assignments that are sinks on a receiver of unknown type (el.innerHTML = x)
 ANY_PROPERTIES = {"innerHTML", "outerHTML", "srcdoc"}
 _HOST_FIXED = re.compile(r"^\s*(?:https?:)?//[^/?#]+[/?#]", re.I)
+_HOST_ONLY = re.compile(r"^\s*https?://[^/?#\s]+/?$", re.I)
+_ORIGIN_PATTERN = re.compile(r"^/\^https?\??:")                 # a regex literal anchored at the scheme
+_WHOLE_PAGE_URL = {"the page URL (location.href)", "the page URL (document.URL)",
+                   "the page URL (document.documentURI)"}  # not .hash or .search: no origin to swap
 _PRIMS = {"string", "number", "boolean", "any", "unknown", "void", "never", "object", "undefined", "null", "bigint",
           "symbol", "String", "Number", "Boolean", "Object"}
 
@@ -768,10 +772,21 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
         """``"https://api.example.com/users/" + id``: the request can only go to that host.
         ``new URL("/home", request.url)``: a constant path on the request's own origin."""
         d = self.fn.defs.get(op.name) if isinstance(op, il.Var) and op.is_temp else None
+        if isinstance(op, il.Var) and not op.is_temp:
+            defs = [i for i in self.fn.instructions() if isinstance(i, il.Assign) and i.dst == op.name]
+            if len(defs) == 1 and isinstance(defs[0].src, il.Var) and defs[0].src.is_temp:
+                d = self.fn.defs.get(defs[0].src.name)       # const next = ...; location.replace(next)
         if isinstance(d, il.Call) and d.new and (d.name or "").endswith("URL") and d.args:
             first = self.cval(d.args[0])
             if isinstance(first, str) and (first.startswith("/") and not first.startswith("//") or
                                            _HOST_FIXED.match(first)):
+                return True
+        if isinstance(d, il.Call) and d.method in ("replace", "replaceAll") and len(d.args) >= 2 and                 isinstance(d.receiver, il.Var):
+            # location.href.replace(/^https?:\/\/old\.example/, "https://new.example"): the page's own
+            # URL with its origin swapped for a constant one stays on that host or on the page's origin
+            pat, rep = self.cval(d.args[0]), self.cval(d.args[1])
+            t = self.val(d.receiver)
+            if isinstance(pat, str) and _ORIGIN_PATTERN.match(pat) and isinstance(rep, str) and                     _HOST_ONLY.match(rep) and t is not None and t.origin in _WHOLE_PAGE_URL:
                 return True
         parts = self.pieces(op, 0)
         if not parts or not isinstance(parts[0], str):

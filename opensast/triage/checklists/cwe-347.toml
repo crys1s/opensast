@@ -6,6 +6,7 @@ kinds = []
 [[question]]
 id = "unsigned_accepted"
 text = "Can a token or assertion with no signature, or with alg 'none', be accepted on this path?"
+critical = true
 
 [[question]]
 id = "alg_pinned"

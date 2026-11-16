@@ -10,6 +10,7 @@ text = "Does the affected route or form change state (POST, PUT, DELETE, or a GE
 [[question]]
 id = "token_checked"
 text = "Is an anti-CSRF token still sent and verified on this path (framework middleware, a global filter, or a check in the handler)?"
+critical = true
 
 [[question]]
 id = "cookie_auth"

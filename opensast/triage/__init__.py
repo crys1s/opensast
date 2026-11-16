@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import List, Optional, Set
 
-from .. import progress
+from .. import activity, progress
 from ..models import Finding, Severity
 from . import agent, cache as cache_mod, code_triage, context, prompts, repo_summary, verdict
 from .bedrock import BudgetStop, Client, TriageError, check_models
@@ -50,6 +50,8 @@ class TriageSummary:
     needs_human: int = 0
     cached: int = 0
     escalated: int = 0
+    reversed: int = 0               # the strong model turned a true positive into a false positive or back
+    not_investigated: int = 0       # budget or provider stops: never reviewed, whatever the verdict says
     over_limit: int = 0
     not_sent: int = 0
     meter: dict = field(default_factory=dict)
@@ -110,14 +112,15 @@ def _escalate(opts: TriageOptions, v: dict, rep: Finding) -> bool:
     return "unsure" in e and (v["verdict"] == "needs_human" or v.get("confidence", 0) < opts.min_confidence)
 
 
-def _finalize(run: agent.Run, corpus: verdict.Corpus, opts: TriageOptions, engine=None) -> dict:
+def _finalize(run: agent.Run, corpus: verdict.Corpus, opts: TriageOptions, engine=None, lines_of=None,
+              critical=()) -> dict:
     if run.error == "budget":
         return verdict.needs_human("budget", run.detail)
     if run.error == "model_refused":
         return verdict.needs_human("model_refused", "the model declined to answer")
     if run.error or run.answer is None:
         return verdict.needs_human("invalid_output", run.detail)
-    return verdict.check(run.answer, corpus, opts.min_confidence, engine)
+    return verdict.check(run.answer, corpus, opts.min_confidence, engine, lines_of=lines_of, critical=critical)
 
 
 def _annotate(group: Group, ann: dict):
@@ -203,35 +206,53 @@ def _triage_findings(result, opts, summary, client, cache, ws, tools, routes, su
     def one(group: Group):
         rep = group.rep
         bundle = context.seed_bundle(rep, ws, routes, len(group.findings))
+        cid = bundle["rule"]["checklist"]
         k = cache_mod.key(context.bundle_hash(bundle), context.rule_version(rep.rule), prompts.PROMPT_VERSION,
-                          opts.model_fast, opts.model_strong, ",".join(opts.escalate), f"{opts.min_confidence:.3f}",
-                          str(opts.max_tool_calls))
+                          prompts.checklist_version(cid), opts.model_fast, opts.model_strong, ",".join(opts.escalate),
+                          f"{opts.min_confidence:.3f}", str(opts.max_tool_calls))
+        critical = prompts.critical_for(cid)
+        fid = bundle["finding_id"]
         hit = cache.get(k)
         if hit is not None:
-            _annotate(group, dict(hit, cache_hit=True, cost_usd=0.0, finding_id=bundle["finding_id"],
+            activity.event("triage.cache_hit", finding_id=fid, rule=rep.rule.id, location=f"{rep.file}:{rep.line}",
+                           verdict=hit.get("verdict"))
+            _annotate(group, dict(hit, cache_hit=True, cost_usd=0.0, finding_id=fid,
                                   group_size=len(group.findings)))
             with lock:
                 summary.cached += 1
                 _count(summary, group, hit["verdict"])
             return
         if client.stopped is not None:
+            activity.event("triage.skipped", finding_id=fid, rule=rep.rule.id, location=f"{rep.file}:{rep.line}",
+                           reason=str(client.stopped))
             return
+        activity.event("triage.group", finding_id=fid, rule=rep.rule.id, cwe=rep.rule.cwe_id,
+                       severity=rep.severity.name.lower(), location=f"{rep.file}:{rep.line}",
+                       group_size=len(group.findings), checklist=cid, critical=critical,
+                       tier=rep.extra.get("tier", "default"), trace_hops=len(bundle["trace"]))
         btext = context.bundle_text(bundle)
         run_tool = lambda name, args: tools.run(name, args, bundle)     # noqa: E731
         judge = lambda ev: tools.judge_evidence(bundle, ev)             # noqa: E731
         try:
             fast = agent.converse(client, opts.model_fast, system, specs, context.seed_message(bundle, opts.max_tool_calls),
                                   "submit_verdict", verdict.parse, run_tool, opts.max_tool_calls,
-                                  verdict.Corpus(btext))
-            v, runs, escalated = _finalize(fast, fast.corpus, opts, judge), [fast], False
+                                  verdict.Corpus(btext), tag=f"{fid} fast")
+            v, runs, escalated = _finalize(fast, fast.corpus, opts, judge, tools.lines_of, critical), [fast], False
+            activity.event("triage.first_pass", finding_id=fid, model=fast.model, verdict=v["verdict"],
+                           confidence=v.get("confidence"), downgrade=v.get("downgrade"), error=fast.error)
             if _escalate(opts, v, rep):
+                activity.event("triage.escalate", finding_id=fid, model=opts.model_strong,
+                               why="high severity" if rep.severity >= Severity.HIGH and "high" in opts.escalate
+                               else (v.get("downgrade") or "unsure"))
                 corpus = verdict.Corpus(btext, *fast.corpus.texts())
                 strong = agent.converse(client, opts.model_strong, system, specs,
-                                        context.seed_message(bundle, opts.max_tool_calls, agent.prior_text(fast.tool_log)),
-                                        "submit_verdict", verdict.parse, run_tool, opts.max_tool_calls, corpus)
-                sv = _finalize(strong, strong.corpus, opts, judge)
-                if sv.get("downgrade") != "budget":
-                    v, escalated = sv, True
+                                        context.seed_message(bundle, opts.max_tool_calls,
+                                                             agent.prior_text(fast.tool_log, v)),
+                                        "submit_verdict", verdict.parse, run_tool, opts.max_tool_calls, corpus,
+                                        tag=f"{fid} strong")
+                sv = _finalize(strong, strong.corpus, opts, judge, tools.lines_of, critical)
+                if sv.get("downgrade") not in verdict.NOT_INVESTIGATED:
+                    v, escalated = verdict.reconcile(v, sv), True
                 runs.append(strong)
         except TriageError:
             return
@@ -242,14 +263,26 @@ def _triage_findings(result, opts, summary, client, cache, ws, tools, routes, su
                "model": final_model, "escalated": escalated, "tool_calls": sum(r.tool_calls for r in runs),
                "cache_hit": False, "prompt_version": prompts.PROMPT_VERSION,
                "cost_usd": round(sum(r.cost for r in runs), 5), "finding_id": bundle["finding_id"],
-               "group_size": len(group.findings)}
+               "group_size": len(group.findings),
+               "status": "not_investigated" if v.get("downgrade") in verdict.NOT_INVESTIGATED else "investigated",
+               "tools_used": [{"model": r.model, "tool": n, "input": a} for r in runs for n, a, _o in r.tool_log][:20]}
         if v.get("downgrade"):
             ann["downgrade"] = v["downgrade"]
+        for extra in ("first_pass", "reversed"):
+            if extra in v:
+                ann[extra] = v[extra]
         if ann.get("downgrade") not in NO_CACHE:
             cache.put(k, {x: y for x, y in ann.items() if x not in ("cache_hit", "cost_usd", "finding_id", "group_size")})
         _annotate(group, ann)
+        activity.event("triage.verdict", finding_id=fid, verdict=ann["verdict"], confidence=ann["confidence"],
+                       downgrade=ann.get("downgrade"), status=ann["status"], escalated=escalated,
+                       reversed=bool(ann.get("reversed")), first_pass=(ann.get("first_pass") or {}).get("verdict"),
+                       model=final_model, tool_calls=ann["tool_calls"], cost_usd=ann["cost_usd"],
+                       checklist=ann["checklist"], evidence=[f"{e.get('file')}:{e.get('line')}" for e in ann["evidence"]])
         with lock:
             summary.escalated += int(escalated)
+            summary.not_investigated += int(ann["status"] == "not_investigated")
+            summary.reversed += int(bool(ann.get("reversed")))
             _count(summary, group, v["verdict"])
 
     prog = progress.current()

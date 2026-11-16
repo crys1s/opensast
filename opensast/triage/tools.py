@@ -232,6 +232,14 @@ class Tools:
             self._code_files = [r for r in self.ws.files() if r.lower().endswith(CODE_EXTS)]
         return self._code_files
 
+    def lines_of(self, path: str) -> Optional[List[str]]:
+        """The scanned file's lines for the evidence check, through the same path jail as the tools
+        (None for paths outside the repository or excluded from what may be sent)."""
+        full, rel = self.ws.resolve(str(path or ""))
+        if full is None or not os.path.isfile(full):
+            return None
+        return self._lines(rel)
+
     def _lines(self, rel: str) -> Optional[List[str]]:
         full = os.path.join(self.ws.root, rel)
         lines = self.ws._lines(full)

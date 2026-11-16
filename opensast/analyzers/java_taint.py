@@ -170,6 +170,7 @@ class JavaProject:
     MAP_TYPES = MAP_TYPES
     NUMERIC_TYPES = NUMERIC_TYPES
     NORMALISING = JAVA_NORMALISING
+    RECORD_LOOKUP = None                                 # a compiled pattern of ORM lookup methods
     STRING_TYPE = "java.lang.String"
     OBJECT_TYPE = "java.lang.Object"
     PROPERTIES_TYPE = "java.util.Properties"
@@ -1329,6 +1330,12 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
         src = self.model_source(ancestors, method, node)
         if src is not None:
             return src
+        if self.p.RECORD_LOOKUP is not None and ins.receiver is not None and not ins.new and method and \
+                self.p.RECORD_LOOKUP.match(method) and not any(
+                    (anc, method) in model.propagators or model.sinks.get((anc, method)) for anc in ancestors):
+            # Folder::find($id), $repo->findOneBy(['id' => $id]): the id picks a stored record;
+            # what comes back is the record, not the request data
+            return None
         everything = merge(*arg_t) if (ins.new or ins.receiver is None or self.p.static_class(
             self.method, ins.receiver, self.types)) else merge(receiver_t, *arg_t)
         if everything is None:

@@ -10,6 +10,7 @@ text = "Is the record looked up by an id taken from the request (path, query or 
 [[question]]
 id = "owner_scoped"
 text = "Is the lookup scoped to the current user or tenant (current_user.records, WHERE owner = me), or followed by an ownership check?"
+critical = true
 
 [[question]]
 id = "policy"

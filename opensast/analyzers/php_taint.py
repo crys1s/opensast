@@ -225,6 +225,8 @@ class PHPProject(JavaProject):
     MAP_TYPES: set = set()
     NUMERIC_TYPES = {"int", "float", "bool"}
     NORMALISING = ("realpath",)
+    RECORD_LOOKUP = re.compile(r"(?i)^(?:find|findorfail|findornew|findmany|findone|findoneby\w*|findby\w*|"
+                               r"first|firstorfail|firstwhere|sole)$")
     STRING_TYPE = "string"
     OBJECT_TYPE = "mixed"
     PROPERTIES_TYPE = "<none>"
