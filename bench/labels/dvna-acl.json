@@ -1,0 +1,85 @@
+{
+ "scope": "line",
+ "tolerance": 1,
+ "note": "DVNA (MIT): access-control and brute-force flaws (OWASP 2017 A2/A5 in its docs). Real: admin pages behind a login check only, user edit by an id from the form, credential endpoints with no limiter.",
+ "files": [
+  "routes/app.js",
+  "routes/main.js"
+ ],
+ "labels": [
+  {
+   "file": "routes/app.js",
+   "line": 42,
+   "category": "acl-admin",
+   "cwes": [
+    285,
+    269,
+    862
+   ],
+   "real": true
+  },
+  {
+   "file": "routes/app.js",
+   "line": 44,
+   "category": "acl-admin",
+   "cwes": [
+    285,
+    269,
+    862
+   ],
+   "real": true
+  },
+  {
+   "file": "routes/app.js",
+   "line": 58,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": true,
+   "note": "userEditSubmit looks the user up by req.body.id"
+  },
+  {
+   "file": "routes/main.js",
+   "line": 51,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "routes/main.js",
+   "line": 63,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "routes/main.js",
+   "line": 65,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  }
+ ],
+ "unlabelled_cwes": [
+  269,
+  284,
+  285,
+  306,
+  307,
+  565,
+  639,
+  799,
+  862
+ ]
+}

@@ -47,7 +47,8 @@ class Probes(unittest.TestCase):
         self.assertEqual(sorted(found(os.path.join(PROBES, "safe"), rule_ids)), [])
 
     def test_new_rules_are_in_the_catalogue(self):
-        for rid in ("SAST-SESS-002", "SAST-SESS-003", "SAST-SAML-001", "SAST-SAML-002", "SAST-AUTH-004"):
+        for rid in ("SAST-SESS-002", "SAST-SESS-003", "SAST-SAML-001", "SAST-SAML-002", "SAST-SAML-003",
+                    "SAST-SAML-004", "SAST-AUTH-004"):
             r = rules.get(rid)
             self.assertTrue(r.checklist, rid)
             self.assertTrue(r.owasp2025, rid)

@@ -1,0 +1,141 @@
+{
+ "scope": "line",
+ "tolerance": 1,
+ "note": "OWASP Juice Shop (MIT): its broken-access-control challenges with a server-side route (View Basket, Manipulate Basket, Forged Feedback, Forged Review, Product Tampering) and login brute force. Not real: the admin version/configuration endpoints the frontend loads for every visitor, and the accounting-role delivery toggle.",
+ "files": [
+  "server.ts"
+ ],
+ "labels": [
+  {
+   "file": "server.ts",
+   "line": 642,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": true,
+   "note": "View Basket: retrieveBasket by :id"
+  },
+  {
+   "file": "server.ts",
+   "line": 458,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": true
+  },
+  {
+   "file": "server.ts",
+   "line": 459,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": true,
+   "note": "Manipulate Basket: BasketId from the body"
+  },
+  {
+   "file": "server.ts",
+   "line": 434,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": true,
+   "note": "Forged Feedback: UserId from the body"
+  },
+  {
+   "file": "server.ts",
+   "line": 673,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": true,
+   "note": "Forged Review: author from the body"
+  },
+  {
+   "file": "server.ts",
+   "line": 674,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": true,
+   "note": "Edit any review: _id from the body"
+  },
+  {
+   "file": "server.ts",
+   "line": 402,
+   "category": "acl-missing-auth",
+   "cwes": [
+    306,
+    862,
+    285
+   ],
+   "real": true,
+   "note": "Product Tampering: the PUT guard is commented out; finale exposes the route"
+  },
+  {
+   "file": "server.ts",
+   "line": 635,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "server.ts",
+   "line": 645,
+   "category": "acl-admin",
+   "cwes": [
+    285,
+    269,
+    862
+   ],
+   "real": false
+  },
+  {
+   "file": "server.ts",
+   "line": 646,
+   "category": "acl-admin",
+   "cwes": [
+    285,
+    269,
+    862
+   ],
+   "real": false
+  },
+  {
+   "file": "server.ts",
+   "line": 665,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": false,
+   "note": "guarded by isAccounting(); toggling any order is that role's job"
+  }
+ ],
+ "unlabelled_cwes": [
+  269,
+  284,
+  285,
+  306,
+  307,
+  565,
+  639,
+  799,
+  862
+ ]
+}

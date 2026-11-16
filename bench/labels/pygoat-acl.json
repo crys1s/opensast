@@ -1,0 +1,171 @@
+{
+ "scope": "line",
+ "tolerance": 1,
+ "note": "PyGoat (MIT) Flask labs: credential and OTP endpoints with no limiter, admin decided by a client cookie, a role taken from the request when a token is issued. Not real: the JWT issue/verify endpoints as brute-force targets.",
+ "files": [
+  "challenge/labs/bopla_lab/app.py",
+  "challenge/labs/security_headers_lab/app.py",
+  "dockerized_labs/auth_failure_lab/app.py",
+  "dockerized_labs/broken_access_lab/main.py",
+  "dockerized_labs/broken_auth_lab/app.py",
+  "dockerized_labs/insecure_design_lab/app.py",
+  "dockerized_labs/insufficient_logging_lab/app.py",
+  "dockerized_labs/sec_misconfig/app.py",
+  "dockerized_labs/sensitive_data_exposure/dataexposure/urls.py"
+ ],
+ "labels": [
+  {
+   "file": "challenge/labs/bopla_lab/app.py",
+   "line": 66,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "challenge/labs/security_headers_lab/app.py",
+   "line": 70,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/auth_failure_lab/app.py",
+   "line": 117,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/broken_access_lab/main.py",
+   "line": 33,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/broken_access_lab/main.py",
+   "line": 35,
+   "category": "acl-client-role",
+   "cwes": [
+    565,
+    285,
+    639
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/broken_auth_lab/app.py",
+   "line": 46,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/broken_auth_lab/app.py",
+   "line": 95,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/insecure_design_lab/app.py",
+   "line": 49,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/insufficient_logging_lab/app.py",
+   "line": 34,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/insufficient_logging_lab/app.py",
+   "line": 54,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "dockerized_labs/sec_misconfig/app.py",
+   "line": 91,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": false
+  },
+  {
+   "file": "dockerized_labs/sec_misconfig/app.py",
+   "line": 112,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": false
+  },
+  {
+   "file": "dockerized_labs/sec_misconfig/app.py",
+   "line": 95,
+   "category": "acl-client-role",
+   "cwes": [
+    269,
+    285
+   ],
+   "real": true,
+   "note": "get-token signs the role sent in the body"
+  },
+  {
+   "file": "dockerized_labs/sensitive_data_exposure/dataexposure/urls.py",
+   "line": 7,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  }
+ ],
+ "unlabelled_cwes": [
+  269,
+  284,
+  285,
+  306,
+  307,
+  565,
+  639,
+  799,
+  862
+ ]
+}

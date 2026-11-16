@@ -10,7 +10,7 @@ model on Amazon Bedrock or the Anthropic API explains findings and suggests fixe
 summarises the report (`--ai-summary`), or reviews the findings against the code as an agent
 (`--review`).
 
-It covers 12 languages and 132 rules, including every CWE on the
+It covers 12 languages and 139 rules, including every CWE on the
 [Mend SAST CWE list](https://docs.mend.io/platform/latest/sast-cwe-list) for each language
 Mend lists. [docs/CWE_COVERAGE.md](docs/CWE_COVERAGE.md) has the full matrix.
 
@@ -290,7 +290,7 @@ test can decide.
 | A04 Insecure Design | unrestricted upload, error details to the client, trust-boundary violations, hidden form fields, cleartext storage, sensitive JWT claims, secrets in query strings | 9 |
 | A05 Security Misconfiguration | XXE and entity expansion, debug mode, bind 0.0.0.0, permissive CORS, cookies without Secure/HttpOnly, backup files, the project folder served as static files, clickjacking and security headers turned off, TRACE allowed, upload limits removed, containers running as root, exported Android components | 17 |
 | A06 Vulnerable and Outdated Components | known-CVE dependencies, unpinned dependencies, unmaintained packages | 3 |
-| A07 Identification and Authentication Failures | hard-coded and well-known default passwords and 79 secret detectors, TLS certificate and hostname checks off, JWT `none`/unverified, JWT audience/issuer unchecked, long token lifetimes, no rate limit on login and reset, reset links built from the Host header, predictable session ids, session fixation | 13 |
+| A07 Identification and Authentication Failures | hard-coded and well-known default passwords and 79 secret detectors, TLS certificate and hostname checks off, JWT `none`/unverified, JWT audience/issuer unchecked, long token lifetimes, no rate limit on login and reset, reset links built from the Host header, predictable session ids, session fixation, SAML signatures not required, IdP certificate unchecked, unsigned logout, long clock skew, SHA-1 signatures or fingerprints, XML signature wrapping in hand-rolled checks | 13 |
 | A08 Software and Data Integrity Failures | unsafe deserialisation, `curl \| sh`, scripts without SRI, mass assignment, prototype pollution, unpinned CI actions, `pull_request_target` checking out PR code | 7 |
 | A09 Security Logging and Monitoring Failures | log injection, secrets in logs, swallowed exceptions | 3 |
 | A10 SSRF | outbound requests and socket destinations from user input | 2 |
@@ -321,7 +321,7 @@ and group guards, and global policies (`anyRequest().authenticated()`, `Fallback
 |---|---|---|
 | SAST-ACL-001 | a state-changing or account route with no authentication, in an app that authenticates other routes | medium (low for GET) |
 | SAST-ACL-002 | a path guarded for one HTTP method but not another (`GET /items/:id` guarded, `DELETE` not) | medium |
-| SAST-ACL-003 | IDOR: an id from the URL loads a record with no owner, tenant or permission check | low |
+| SAST-ACL-003 | IDOR: an id from the URL, or one the client sends in the body or query string for a record a user owns, loads that record with no owner, tenant or permission check | low |
 | SAST-ACL-004 | an admin route that only checks that someone is logged in | low |
 | SAST-RATE-001 | login, reset, OTP and token routes in a project with no rate limiter or lockout | medium |
 

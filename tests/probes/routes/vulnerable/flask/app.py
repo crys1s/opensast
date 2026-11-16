@@ -35,3 +35,10 @@ def show_invoice(invoice_id):
 def purge():
     Invoice.query.delete()
     return "", 204
+@app.post("/profile/update")
+@login_required
+def update_profile():
+    user = User.query.get(request.form["user_id"])
+    user.email = request.form["email"]
+    db.session.commit()
+    return "", 204

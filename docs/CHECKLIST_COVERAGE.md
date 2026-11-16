@@ -16,8 +16,14 @@ case to OpenSAST's rules; the plan items (G6.x) are in [NEXT_RUN.md](NEXT_RUN.md
 
 | Checklist | Covered | Partial | Gap (planned) | Runtime only | P1 covered or partial |
 |---|---:|---:|---:|---:|---:|
-| PT-Web (111) | 35 | 39 | 19 | 18 | 32 of 35 |
-| PT-API (95) | 28 | 33 | 21 | 13 | 22 of 26 |
+| PT-Web (111) | 39 | 39 | 15 | 18 | 34 of 35 |
+| PT-API (95) | 31 | 33 | 18 | 13 | 24 of 26 |
+
+Updated 15 November 2026 for G6.8 (SAML): SAST-SAML-003 (SHA-1 signatures and fingerprints) and
+SAST-SAML-004 (XML signature wrapping in hand-rolled checks), plus unsigned authn responses, Spring
+validators that always succeed, unsigned logout and ruby-saml clock drift under SAML-001/002. Web 95,
+96, 99, 100 and API 19, 20, 22 moved from Gap to Covered. SAST-ACL-003 also reports ids taken from
+the request body or query string (API 2), for records a user owns.
 
 Updated 13 November 2026 for the COVERAGE_PLAN.md rules: XML injection (SAST-XMLI-001), default
 passwords (SAST-SECRET-004), CSRF missing on cookie-session routes (SAST-CSRF-002, coverage
@@ -35,7 +41,7 @@ The P1 cases that are still not fully covered:
 - **Access control** (web 24, 36, 38, 39, 92; API 1-3, 5, 6, 44): the route checks find missing
   authentication, unguarded methods, admin routes without a role check and URL ids used without
   an owner check, but by heuristics (low or medium confidence). Ids taken from the request body
-  (API 2) and tenant isolation (API 5) are not checked yet: G6.1.
+  (API 2) are checked for user-owned records; tenant isolation (API 5) is not checked yet: G6.1.
 - **SAML** (web 95-97, API 19-21): G6.8, not started.
 - **JWT/OAuth details** (web 101, 105; API 13, 27): jku/x5u trust, kid injection and prefix
   matching of redirect URIs in custom code: G6.9.
@@ -148,12 +154,12 @@ test whatever SAST does.
 | 92 | WSTG-APIT | P1 | Backing APIs consumed by the web front-end enforce authentication and authorization on every request and are ... | Partial | SAST-ACL-001/003/004 | As 24, 38 and 39, for API routes | G6.1 |
 | 93 | WSTG-APIT | P4 | Alternate or deprecated API versions are not exposed unintentionally alongside the current API. | Partial | `opensast routes` | The inventory lists /v1 and /v2 trees side by side; flagging retired versions needs an OpenAPI diff | G6.1 |
 | 94 | WSTG-APIT | P2 | GraphQL endpoints disable introspection in production where appropriate, enforce depth and complexity limits, ... | Gap (planned) |  | GraphQL introspection on, no depth/complexity limit (plan 2.9) | G6.5 |
-| 95 | FED | P1 | The SAML assertion signature is validated by the service provider. | Gap (planned) |  | SAML libraries with signature checks off (wantAssertionsSigned=false, strict=false, skip validation) | G6.8 |
-| 96 | FED | P1 | The SAML signing certificate is validated against a trusted issuer and is not expired, self-signed or ... | Gap (planned) |  | SAML IdP certificate checks off or SHA-1 fingerprints | G6.8 |
-| 97 | FED | P1 | The service provider is not vulnerable to XML Signature Wrapping, where a validly signed assertion is ... | Partial |  | Hand-rolled XML signature verification (getElementsByTagName after verify) is flaggable; library XSW is runtime | G6.8 |
+| 95 | FED | P1 | The SAML assertion signature is validated by the service provider. | Covered | SAST-SAML-001 | Signature checks off: wantAssertionsSigned / wantAuthnResponseSigned / wantMessagesSigned false, python3-saml strict off, Spring validators that always succeed | G6.8 (done 15 Nov) |
+| 96 | FED | P1 | The SAML signing certificate is validated against a trusted issuer and is not expired, self-signed or ... | Covered | SAST-SAML-002, SAST-SAML-003 | IdP certificate validation off; SHA-1 signature, digest and fingerprint algorithms, SHA-1 (20-byte) fingerprints. Expiry and trust chain at runtime | G6.8 (done 15 Nov) |
+| 97 | FED | P1 | The service provider is not vulnerable to XML Signature Wrapping, where a validly signed assertion is ... | Partial | SAST-SAML-004 | Hand-rolled verification that reads the assertion from the whole document (xml-crypto, signxml, Java DOM); XSW inside a library is runtime | G6.8 (done 15 Nov)|
 | 98 | FED | P1 | SAML XML input is protected against XXE (external entity injection) and entity expansion attacks. | Covered | SAST-XXE-001/002 | Parser settings apply to SAML parsing too |  |
-| 99 | FED | P3 | SAML logout requests are signed and validated, preventing forged single-logout. | Gap (planned) |  | Unsigned SAML logout requests accepted (library settings) | G6.8 |
-| 100 | FED | P3 | The SAML assertion validity window is appropriately short and NotBefore / NotOnOrAfter conditions are ... | Gap (planned) |  | SAML clock skew / assertion lifetime settings very long | G6.8 |
+| 99 | FED | P3 | SAML logout requests are signed and validated, preventing forged single-logout. | Covered | SAST-SAML-002 | want/requireLogoutRequestSigned and LogoutResponseSigned false | G6.8 (done 15 Nov) |
+| 100 | FED | P3 | The SAML assertion validity window is appropriately short and NotBefore / NotOnOrAfter conditions are ... | Covered | SAST-SAML-002 | acceptedClockSkewMs huge or -1, ruby-saml allowed_clock_drift of 5 minutes or more, skip_conditions | G6.8 (done 15 Nov) |
 | 101 | FED | P1 | JWTs are validated - signature, algorithm, issuer, audience and expiry - and that alg:none, key confusion, ... | Partial | SAST-AUTH-001, SAST-JWT-001/002/005 | Verification off, alg none, no or mixed algorithm list, literal or default secrets, aud/iss checks off; jku/x5u trust and kid injection are not checked | G6.9 |
 | 102 | FED | P2 | Expired or revoked JWTs are not accepted and that logout invalidates refresh tokens server-side. | Partial | SAST-AUTH-001 | Expiry checks disabled; revocation is runtime |  |
 | 103 | FED | P3 | JWTs and other tokens do not disclose sensitive information such as passwords, hashes, internal IP addresses ... | Covered | SAST-JWT-003 | Password, hash, card or similar fields (or a whole user object) put into a JWT payload |  |
@@ -188,10 +194,10 @@ test whatever SAST does.
 | 16 | API2:2023 | P2 | HMAC-signed JWTs use a high-entropy secret that is not recoverable by offline dictionary or brute-force ... | Covered | SAST-JWT-002 | Literal signing keys and literal fallbacks (process.env.X || 'secret', os.getenv('X', 'secret'), @Value defaults); weak keys supplied at deploy time are runtime |  |
 | 17 | API2:2023 | P2 | JWT header parameters (jku, jwk, kid, x5u) are not attacker-controllable, and that kid is not vulnerable to ... | Gap (planned) |  | kid/jku/x5u from the token header used in a file path, SQL or as the JWKS URL | G6.9 |
 | 18 | API2:2023 | P2 | Registered JWT claims are validated - issuer (iss), audience (aud), expiry (exp) and not-before (nbf) - and ... | Partial | SAST-JWT-005 | verify_aud/verify_iss off, ValidateAudience/ValidateIssuer = false; calls that only omit audience are not flagged | G6.9 |
-| 19 | API2:2023 | P1 | The SAML assertion signature is validated by the service provider. | Gap (planned) |  | As web 95 | G6.8 |
-| 20 | API2:2023 | P1 | The SAML signing certificate is validated against a trusted issuer and is not expired, self-signed or ... | Gap (planned) |  | As web 96 | G6.8 |
-| 21 | API2:2023 | P1 | The service provider is not vulnerable to XML Signature Wrapping (XSW), where a validly signed assertion is ... | Partial |  | As web 97 | G6.8 |
-| 22 | API2:2023 | P3 | The SAML assertion validity window is appropriately short and that NotBefore / NotOnOrAfter conditions are ... | Gap (planned) |  | As web 100 | G6.8 |
+| 19 | API2:2023 | P1 | The SAML assertion signature is validated by the service provider. | Covered | SAST-SAML-001 | As web 95 | G6.8 (done 15 Nov) |
+| 20 | API2:2023 | P1 | The SAML signing certificate is validated against a trusted issuer and is not expired, self-signed or ... | Covered | SAST-SAML-002, SAST-SAML-003 | As web 96 | G6.8 (done 15 Nov) |
+| 21 | API2:2023 | P1 | The service provider is not vulnerable to XML Signature Wrapping (XSW), where a validly signed assertion is ... | Partial | SAST-SAML-004 | As web 97 | G6.8 (done 15 Nov)|
+| 22 | API2:2023 | P3 | The SAML assertion validity window is appropriately short and that NotBefore / NotOnOrAfter conditions are ... | Covered | SAST-SAML-002 | As web 100 | G6.8 (done 15 Nov) |
 | 23 | API2:2023 | P2 | OAuth 2.0 token and authorization endpoints enforce rate limiting. | Covered | SAST-RATE-001 | As web 23 |  |
 | 24 | API2:2023 | P3 | Handle-based OAuth 2.0 access tokens are generated with sufficient entropy and are not predictable. | Partial | SAST-CRYPTO-003 | Token generation from weak random |  |
 | 25 | API2:2023 | P3 | OAuth 2.0 refresh tokens are generated with sufficient entropy and are rotated on use. | Partial | SAST-CRYPTO-003 | As 24; rotation is runtime |  |

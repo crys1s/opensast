@@ -14,7 +14,7 @@ rules for 12 languages, secret scanning, dependency and config checks, a route i
 access-control checks, and HTML/Markdown/JSON/SARIF reports. An optional AI layer (Amazon Bedrock
 or the Anthropic API) explains and reviews findings, and AI triage (`--triage`, `--triage-code`)
 annotates findings with cited verdicts using read-only tools backed by the engine's own facts.
-It has 132 rules, each mapped to a CWE, OWASP Top 10 2021 and 2025, and OWASP WSTG / API Top 10
+It has 139 rules, each mapped to a CWE, OWASP Top 10 2021 and 2025, and OWASP WSTG / API Top 10
 2023 ids.
 
 - `README.md`: how to use it, all features.
@@ -88,11 +88,12 @@ python -m bench.run --only NIST-PHP-2022-full --suite NIST-PHP-2022-full=C:\path
 | OWASP BenchmarkPython | 0.927 | 0.853 |
 | DVWA / DSVW / DVPWA / PyGoat | 0.944 / 0.524 / 1.0 / 0.938 | 1.0 / 0.647 / 1.0 / 1.0 |
 | JuiceShop / DVNA / NodeGoat | 0.842 / 1.0 / 1.0 | 0.696 / 0.857 / 1.0 |
-| RailsGoat / GoVWA | 0.917 / 1.0 | 1.0 / 1.0 |
+| RailsGoat / GoVWA | 0.923 / 1.0 | 1.0 / 1.0 |
 | NIST SARD C# / Juliet C# 1.3 | 0.978 / 0.947 | 0.856 / 1.0 |
 | NIST SARD PHP / PHP 2022 sample | 0.59 / 0.848 | 0.699 / 0.922 |
 | NIST Juliet Java 1.3 | score 0.62 (recall 0.645) | 0.964 |
-| NIST Juliet C/C++ 1.3 | score 0.01 (recall 0.105) | 0.53 |
+| NIST Juliet C/C++ 1.3 (C engine, 15 Nov) | score 0.241 (recall 0.306) | 0.825 |
+| Access control (`acl:*`): DVNA / NodeGoat / JuiceShop / RailsGoat / PyGoat | 1.0 / 0.5 / 0.25 / 0.7 / 0.83 | 1.0 / 1.0 / 0.40 / 0.7 / 0.83 |
 
 The test suite and the default gate now run on Windows. Never run: the AI features against a
 live model.
@@ -127,9 +128,8 @@ The current order is at the top of `docs/NEXT_RUN.md` ("Status at 14 November 20
    triggers, reconciliation, `not_investigated`, adversarial fixtures, evaluation by configuration,
    an audit record per finding), then triage Phase 5.
 3. **Coverage plan open items** (`docs/COVERAGE_PLAN.md`) and **access-control labels**: the known
-   access-control and CSRF flaws of DVNA, NodeGoat, JuiceShop, RailsGoat and PyGoat in
-   `bench/labels/*.json` (CWE 862, 639, 285, 307, 352), so SAST-ACL-*, SAST-RATE-001 and
-   SAST-CSRF-002 are measured on real apps.
+   access-control flaws of DVNA, NodeGoat, JuiceShop, RailsGoat and PyGoat are in
+   `bench/labels/*-acl.json` (15 November); CSRF labels (CWE 352) for SAST-CSRF-002 are still to do.
 4. **Performance** (plan 1.6): commons-text and gson in Java summary round 4; Juliet Java as one
    project without `split`.
 5. **Part 6 in order**: G6.8 SAML, G6.2 security headers and platform config, G6.3 session

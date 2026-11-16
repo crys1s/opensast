@@ -292,7 +292,7 @@ ruby/users_controller.rb:27 SAST-LDAP-001 CWE-90 HIGH/HIGH
 ruby/users_controller.rb:28 SAST-LDAP-001 CWE-90 HIGH/HIGH
 ruby/users_controller.rb:3 SAST-SECRET-001 CWE-798 HIGH/MEDIUM
 ruby/users_controller.rb:32 SAST-CRLF-001 CWE-113 MEDIUM/HIGH
-ruby/users_controller.rb:34 SAST-RATE-001 CWE-307 MEDIUM/MEDIUM
+ruby/users_controller.rb:35 SAST-RATE-001 CWE-307 MEDIUM/MEDIUM
 ruby/users_controller.rb:36 SAST-MEM-012 CWE-244 LOW/LOW
 ruby/users_controller.rb:37 SAST-CRYPTO-013 CWE-916 HIGH/HIGH
 ruby/users_controller.rb:38 SAST-CONF-007 CWE-1004 MEDIUM/HIGH

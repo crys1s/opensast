@@ -540,10 +540,10 @@ def _symfony_access_control(config: Dict[str, str], inv: Inventory):
 # ==============================================================================================
 # Ruby on Rails
 # ==============================================================================================
-_RB_CLASS = re.compile(r"^(\s*)class\s+([\w:]+)\s*<\s*([\w:]+)", re.M)
+_RB_CLASS = re.compile(r"^([ \t]*)class\s+([\w:]+)\s*<\s*([\w:]+)", re.M)
 _RB_FILTER = re.compile(r"^\s*(before_action|before_filter|prepend_before_action|skip_before_action|skip_before_filter|"
                         r"skip_filter)\s+(.+)$", re.M)
-_RB_DEF = re.compile(r"^(\s*)def\s+(\w+[!?]?)", re.M)
+_RB_DEF = re.compile(r"^([ \t]*)def\s+(\w+[!?]?)", re.M)
 _RB_VERB = {"index": ("GET", ""), "show": ("GET", ":id"), "new": ("GET", "new"), "create": ("POST", ""),
             "edit": ("GET", ":id/edit"), "update": ("PATCH", ":id"), "destroy": ("DELETE", ":id")}
 

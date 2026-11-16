@@ -668,6 +668,30 @@
      "TN": 0,
      "recall": 0.938,
      "precision": 1.0
+    },
+    "acl:acl-client-role": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 2,
+     "TN": 0,
+     "recall": 0.0,
+     "precision": null
+    },
+    "acl:rate-limit": {
+     "TP": 10,
+     "FP": 2,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 0.833
+    },
+    "acl:_overall": {
+     "TP": 10,
+     "FP": 2,
+     "FN": 2,
+     "TN": 0,
+     "recall": 0.833,
+     "precision": 0.833
     }
    }
   },
@@ -923,6 +947,46 @@
      "TN": 3,
      "recall": 0.842,
      "precision": 0.696
+    },
+    "acl:acl-admin": {
+     "TP": 0,
+     "FP": 2,
+     "FN": 0,
+     "TN": 0,
+     "recall": null,
+     "precision": 0.0
+    },
+    "acl:acl-idor": {
+     "TP": 2,
+     "FP": 1,
+     "FN": 4,
+     "TN": 0,
+     "recall": 0.333,
+     "precision": 0.667
+    },
+    "acl:acl-missing-auth": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 1,
+     "TN": 0,
+     "recall": 0.0,
+     "precision": null
+    },
+    "acl:rate-limit": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 1,
+     "TN": 0,
+     "recall": 0.0,
+     "precision": null
+    },
+    "acl:_overall": {
+     "TP": 2,
+     "FP": 3,
+     "FN": 6,
+     "TN": 0,
+     "recall": 0.25,
+     "precision": 0.4
     }
    }
   },
@@ -992,6 +1056,38 @@
      "TN": 0,
      "recall": 1.0,
      "precision": 0.857
+    },
+    "acl:acl-admin": {
+     "TP": 2,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "acl:acl-idor": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "acl:rate-limit": {
+     "TP": 3,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "acl:_overall": {
+     "TP": 6,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
     }
    }
   },
@@ -1044,6 +1140,38 @@
      "FN": 0,
      "TN": 0,
      "recall": 1.0,
+     "precision": 1.0
+    },
+    "acl:acl-function-level": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 2,
+     "TN": 0,
+     "recall": 0.0,
+     "precision": null
+    },
+    "acl:acl-idor": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "acl:rate-limit": {
+     "TP": 1,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "acl:_overall": {
+     "TP": 2,
+     "FP": 0,
+     "FN": 2,
+     "TN": 0,
+     "recall": 0.5,
      "precision": 1.0
     }
    }
@@ -1680,94 +1808,94 @@
    "commit": "f88433e3443648a17671398797a04ea1f8e1a274",
    "scores": {
     "CWE-15": {
-     "TP": 0,
+     "TP": 39,
      "FP": 0,
-     "FN": 48,
+     "FN": 9,
      "TN": 48,
-     "recall": 0.0,
-     "precision": 0.0,
+     "recall": 0.812,
+     "precision": 1.0,
      "fpr": 0.0,
-     "youden": 0.0
+     "youden": 0.812
     },
     "CWE-23": {
-     "TP": 0,
+     "TP": 576,
      "FP": 0,
-     "FN": 2400,
+     "FN": 1824,
      "TN": 2400,
-     "recall": 0.0,
-     "precision": 0.0,
+     "recall": 0.24,
+     "precision": 1.0,
      "fpr": 0.0,
-     "youden": 0.0
+     "youden": 0.24
     },
     "CWE-36": {
-     "TP": 0,
+     "TP": 576,
      "FP": 0,
-     "FN": 2400,
+     "FN": 1824,
      "TN": 2400,
-     "recall": 0.0,
-     "precision": 0.0,
+     "recall": 0.24,
+     "precision": 1.0,
      "fpr": 0.0,
-     "youden": 0.0
+     "youden": 0.24
     },
     "CWE-78": {
-     "TP": 0,
+     "TP": 3110,
      "FP": 0,
-     "FN": 4800,
+     "FN": 1690,
      "TN": 4800,
-     "recall": 0.0,
-     "precision": 0.0,
+     "recall": 0.648,
+     "precision": 1.0,
      "fpr": 0.0,
-     "youden": 0.0
+     "youden": 0.648
     },
     "CWE-90": {
-     "TP": 0,
+     "TP": 372,
      "FP": 0,
-     "FN": 480,
+     "FN": 108,
      "TN": 480,
-     "recall": 0.0,
-     "precision": 0.0,
+     "recall": 0.775,
+     "precision": 1.0,
      "fpr": 0.0,
-     "youden": 0.0
+     "youden": 0.775
     },
     "CWE-114": {
-     "TP": 0,
+     "TP": 380,
      "FP": 0,
-     "FN": 576,
+     "FN": 196,
      "TN": 576,
-     "recall": 0.0,
-     "precision": 0.0,
+     "recall": 0.66,
+     "precision": 1.0,
      "fpr": 0.0,
-     "youden": 0.0
+     "youden": 0.66
     },
     "CWE-121": {
-     "TP": 1248,
-     "FP": 1248,
-     "FN": 3696,
-     "TN": 3696,
-     "recall": 0.252,
-     "precision": 0.5,
-     "fpr": 0.252,
-     "youden": 0.0
+     "TP": 1088,
+     "FP": 1056,
+     "FN": 3856,
+     "TN": 3888,
+     "recall": 0.22,
+     "precision": 0.507,
+     "fpr": 0.214,
+     "youden": 0.006
     },
     "CWE-122": {
-     "TP": 1488,
-     "FP": 1488,
-     "FN": 4434,
-     "TN": 4434,
-     "recall": 0.251,
-     "precision": 0.5,
-     "fpr": 0.251,
-     "youden": 0.0
+     "TP": 1328,
+     "FP": 1296,
+     "FN": 4594,
+     "TN": 4626,
+     "recall": 0.224,
+     "precision": 0.506,
+     "fpr": 0.219,
+     "youden": 0.005
     },
     "CWE-134": {
-     "TP": 480,
-     "FP": 480,
-     "FN": 2400,
-     "TN": 2400,
-     "recall": 0.167,
-     "precision": 0.5,
-     "fpr": 0.167,
-     "youden": 0.0
+     "TP": 2071,
+     "FP": 0,
+     "FN": 809,
+     "TN": 2880,
+     "recall": 0.719,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 0.719
     },
     "CWE-190": {
      "TP": 0,
@@ -1890,14 +2018,14 @@
      "youden": 0.0
     },
     "CWE-369": {
-     "TP": 63,
-     "FP": 66,
-     "FN": 801,
-     "TN": 798,
-     "recall": 0.073,
-     "precision": 0.488,
-     "fpr": 0.076,
-     "youden": -0.003
+     "TP": 483,
+     "FP": 0,
+     "FN": 381,
+     "TN": 864,
+     "recall": 0.559,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 0.559
     },
     "CWE-377": {
      "TP": 0,
@@ -1910,14 +2038,14 @@
      "youden": 0.0
     },
     "CWE-400": {
-     "TP": 0,
+     "TP": 287,
      "FP": 0,
-     "FN": 720,
+     "FN": 433,
      "TN": 720,
-     "recall": 0.0,
-     "precision": 0.0,
+     "recall": 0.399,
+     "precision": 1.0,
      "fpr": 0.0,
-     "youden": 0.0
+     "youden": 0.399
     },
     "CWE-415": {
      "TP": 280,
@@ -1950,26 +2078,26 @@
      "youden": 0.0
     },
     "CWE-789": {
-     "TP": 80,
-     "FP": 84,
-     "FN": 880,
-     "TN": 876,
-     "recall": 0.083,
-     "precision": 0.488,
-     "fpr": 0.087,
-     "youden": -0.004
+     "TP": 320,
+     "FP": 0,
+     "FN": 640,
+     "TN": 960,
+     "recall": 0.333,
+     "precision": 1.0,
+     "fpr": 0.0,
+     "youden": 0.333
     },
     "_overall": {
-     "TP": 3797,
-     "FP": 3366,
-     "FN": 32424,
-     "TN": 32855,
-     "recall": 0.105,
-     "precision": 0.53,
-     "fpr": 0.093,
-     "youden": 0.012
+     "TP": 11068,
+     "FP": 2352,
+     "FN": 25153,
+     "TN": 33869,
+     "recall": 0.306,
+     "precision": 0.825,
+     "fpr": 0.065,
+     "youden": 0.241
     },
-    "_avg_youden": 0.057
+    "_avg_youden": 0.25
    }
   },
   "RailsGoat": {
@@ -1992,7 +2120,7 @@
      "precision": 1.0
     },
     "mass-assignment": {
-     "TP": 1,
+     "TP": 2,
      "FP": 0,
      "FN": 0,
      "TN": 0,
@@ -2040,12 +2168,60 @@
      "precision": 1.0
     },
     "_overall": {
-     "TP": 11,
+     "TP": 12,
      "FP": 0,
      "FN": 1,
      "TN": 0,
-     "recall": 0.917,
+     "recall": 0.923,
      "precision": 1.0
+    },
+    "acl:_unlabelled_findings": {
+     "TP": 0,
+     "FP": 2,
+     "FN": 0,
+     "TN": 0,
+     "recall": null,
+     "precision": 0.0
+    },
+    "acl:acl-admin": {
+     "TP": 0,
+     "FP": 0,
+     "FN": 1,
+     "TN": 0,
+     "recall": 0.0,
+     "precision": null
+    },
+    "acl:acl-idor": {
+     "TP": 3,
+     "FP": 0,
+     "FN": 2,
+     "TN": 0,
+     "recall": 0.6,
+     "precision": 1.0
+    },
+    "acl:acl-missing-auth": {
+     "TP": 0,
+     "FP": 1,
+     "FN": 0,
+     "TN": 0,
+     "recall": null,
+     "precision": 0.0
+    },
+    "acl:rate-limit": {
+     "TP": 4,
+     "FP": 0,
+     "FN": 0,
+     "TN": 0,
+     "recall": 1.0,
+     "precision": 1.0
+    },
+    "acl:_overall": {
+     "TP": 7,
+     "FP": 3,
+     "FN": 3,
+     "TN": 0,
+     "recall": 0.7,
+     "precision": 0.7
     }
    }
   },
@@ -2098,7 +2274,7 @@
      "per10k": 5.2,
      "loc": 7692,
      "test_loc": 6427,
-     "test_findings": 47,
+     "test_findings": 50,
      "recall": null,
      "precision": null
     }

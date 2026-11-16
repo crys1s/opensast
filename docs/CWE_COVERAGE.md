@@ -38,7 +38,7 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-256 | Plaintext Storage of a Password |  |  | ✅ |  |  |  |  |  |  |  |  |  | SAST-STORE-002 |
 | CWE-260 | Password in Configuration File | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | ➕ | SAST-SECRET-001 |
 | CWE-284 | Unsafe Permission Check |  |  | ✅ | ➕ | ➕ | ➕ |  |  |  |  | ➕ |  | SAST-ACL-003, SAST-AUTHZ-003 |
-| CWE-295 | Improper Certificate Validation | ✅ | ➕ | ✅ | ✅ | ➕ | ➕ | ➕ | ✅ | ✅ | ➕ | ➕ | ➕ | SAST-CRYPTO-004 |
+| CWE-295 | Improper Certificate Validation | ✅ | ➕ | ✅ | ✅ | ➕ | ➕ | ➕ | ✅ | ✅ | ➕ | ➕ | ➕ | SAST-CRYPTO-004, SAST-SAML-002 |
 | CWE-297 | Improper Validation of Certificate with Host Mismatch | ➕ | ➕ | ✅ |  |  |  | ➕ | ➕ |  |  |  | ➕ | SAST-CRYPTO-015 |
 | CWE-312 | Cleartext Storage of Sensitive Information | ➕ |  | ✅ | ✅ | ➕ | ➕ | ➕ | ✅ |  | ➕ |  |  | SAST-JWT-003, SAST-STORE-001 |
 | CWE-319 | Cleartext Transmission of Sensitive Information | ➕ | ➕ | ✅ | ✅ | ✅ | ➕ | ➕ | ✅ | ✅ | ➕ | ➕ | ➕ | SAST-NET-001 |
@@ -46,17 +46,17 @@ Each ✅ is checked by `tests/test_cwe_owasp.py`, which scans `samples/cwe/<lang
 | CWE-322 | Key Exchange without Entity Authentication | ➕ |  | ➕ |  |  |  | ➕ | ➕ | ✅ |  | ➕ |  | SAST-CRYPTO-008 |
 | CWE-325 | Missing Cryptographic Step |  |  | ✅ | ➕ | ➕ | ➕ |  |  |  |  |  |  | SAST-CRYPTO-009 |
 | CWE-326 | Inadequate Encryption Strength | ➕ | ➕ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | ✅ | ✅ | ➕ | ➕ | SAST-CRYPTO-005 |
-| CWE-327 | Use of a Broken or Risky Cryptographic Algorithm | ✅ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | SAST-CRYPTO-002, SAST-CRYPTO-006, SAST-JWT-001 |
-| CWE-328 | Use of Weak Hash | ✅ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | SAST-CRYPTO-001 |
+| CWE-327 | Use of a Broken or Risky Cryptographic Algorithm | ✅ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | SAST-CRYPTO-002, SAST-CRYPTO-006, SAST-JWT-001, SAST-SAML-003 |
+| CWE-328 | Use of Weak Hash | ✅ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ | ➕ | SAST-CRYPTO-001, SAST-SAML-003 |
 | CWE-335 | Incorrect Usage of Seeds in PRNG | ➕ | ➕ | ✅ | ➕ | ➕ | ➕ |  |  | ➕ | ➕ | ➕ | ➕ | SAST-CRYPTO-010 |
 | CWE-338 | Use of Cryptographically Weak PRNG | ➕ | ➕ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | SAST-CRYPTO-003 |
 | CWE-346 | Origin Validation Error |  |  |  |  |  |  | ➕ | ✅ |  |  |  |  | SAST-WEB-001 |
-| CWE-347 | Improper Verification of Cryptographic Signature | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ✅ | ➕ |  | ➕ | ➕ | SAST-AUTH-001, SAST-JWT-001 |
+| CWE-347 | Improper Verification of Cryptographic Signature | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ✅ | ➕ |  | ➕ | ➕ | SAST-AUTH-001, SAST-JWT-001, SAST-SAML-001, SAST-SAML-004 |
 | CWE-352 | Cross-Site Request Forgery | ➕ |  | ✅ | ➕ | ➕ |  | ➕ | ➕ |  | ➕ | ➕ |  | SAST-AUTHZ-001, SAST-CSRF-001, SAST-CSRF-002, SAST-OAUTH-001 |
 | CWE-367 | Time-of-check Time-of-use Race Condition |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-RACE-001 |
 | CWE-369 | Divide By Zero |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-MEM-007 |
 | CWE-377 | Insecure Temporary File | ✅ | ➕ |  |  |  |  |  |  | ✅ |  |  |  | SAST-TEMP-001 |
-| CWE-384 | Session Fixation |  |  |  |  |  |  |  |  |  | ✅ |  |  | SAST-AUTH-003 |
+| CWE-384 | Session Fixation |  |  |  |  |  |  |  |  |  | ✅ |  |  | SAST-AUTH-003, SAST-SESS-003 |
 | CWE-400 | Uncontrolled Resource Consumption | ✅ |  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ➕ | ➕ | SAST-DOS-001, SAST-DOS-003 |
 | CWE-415 | Double Free |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-MEM-008 |
 | CWE-416 | Use After Free |  | ✅ |  |  |  |  |  |  |  |  |  |  | SAST-MEM-009 |

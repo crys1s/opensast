@@ -4,6 +4,62 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## Status at 15 November 2026 (`autonomous` branch, merged from `claude/acl-labels`)
+
+Access-control labels (handoff step 4), the rest of G6.8 SAML, and the C engine's speed on large
+projects. Full suite OK; default gate passes (every score at its baseline except RailsGoat, below).
+
+- **Access-control labels.** `bench/labels/{dvna,nodegoat,juiceshop,railsgoat,pygoat}-acl.json`
+  list each app's documented access-control and brute-force flaws (CWE 285, 269, 306, 307, 565,
+  639, 862) and the routes that look like flaws but are not (JuiceShop's admin version and
+  configuration endpoints, its accounting-role delivery toggle, RailsGoat's public tutorials,
+  PyGoat's JWT issue/verify endpoints as brute-force targets). A target's `acl_labels` is scored
+  apart, as `acl:*` keys beside the injection scores, so those are unchanged. First scores
+  (recall / precision): DVNA 1.0 / 1.0, NodeGoat 0.5 / 1.0, JuiceShop 0.25 / 0.40, RailsGoat
+  0.7 / 0.7, PyGoat 0.83 / 0.83; in `bench/baseline.json`.
+  Misses to work on: NodeGoat's benefits pages (the isAdmin middleware is defined and not used),
+  JuiceShop's basket by id, Forged Feedback/Review and Product Tampering (finale-generated
+  routes), RailsGoat's `before_action :administrative, if: :admin_param`, PyGoat's admin cookie
+  and role-from-request token. False positives: SAST-ACL-004 on JuiceShop's public
+  `/rest/admin/application-*`, SAST-AUTHZ-003 on RailsGoat's password reset and tutorials.
+- **Rails route lines were one early.** `_RB_DEF` / `_RB_CLASS` used `^(\s*)`, which matched the
+  newline before `def`: every Rails route sat on the line above its `def`, and the handler body
+  ran past its `end` (hiding IDORs behind the next method's `current_user`). Now `[ \t]*`.
+  Effects: RailsGoat messages#show IDOR found; RailsGoat recall 0.917 -> 0.923 (a mass-assignment
+  finding now on its labelled line); one snapshot line 34 -> 35 (`def login`).
+- **SAST-ACL-003 for ids from the body or query string** (G6.1, API 2): a lookup whose arguments
+  hold `req.body.x` / `req.query.x`, `request.form[...]` / `.args` / `.json`, `params[:a][:id]`,
+  `$_POST[...]`, `$request->input(...)` or `getParameter(...)`, when the id names, or is looked up
+  in, a record a user owns (user, account, order, basket, message, ...), and no line compares the
+  record with the caller or calls an authoriser. DVNA user edit and RailsGoat work info found;
+  shared records (DVNA's products) are left alone. Probes: Express, Flask, Rails, each with an
+  owner-checked twin. 0 findings of this kind on the 15 healthy repositories checked so far.
+- **G6.8 SAML, rest.** New **SAST-SAML-003** (SHA-1 signature, digest or fingerprint algorithms;
+  20-byte fingerprints; CWE-327/328) and **SAST-SAML-004** (XML signature wrapping in hand-rolled
+  checks: xml-crypto `checkSignature` then `getElementsByTagName`, signxml `verify()` without
+  `signed_xml`, Java `DOMValidateContext` with a tag-name lookup; CWE-347). SAML-001 also covers
+  `wantAuthnResponseSigned: false` and Spring validators returning `success()`; SAML-002 unsigned
+  logout (`want/requireLogout{Request,Response}Signed` false) and ruby-saml `allowed_clock_drift`
+  of 5 minutes or more. Probes in `tests/probes/auth/` (JS, Ruby, Java, Python). 139 rules.
+  Not done: `wantNameIdEncrypted` (off is the library default, not a weakness alone).
+  CHECKLIST_COVERAGE.md: web 95, 96, 99, 100 and API 19, 20, 22 Gap -> Covered.
+- **C engine on large projects.** Every call the engine could not resolve in the caller's file
+  (every libc call) scanned every function of the project: quadratic. On Juliet CWE-78 (8,200
+  files) "types and calls" was heading for 35 minutes; with a name index it takes 10 s, the whole
+  scan 2:49, peak working set 1.4 GB, the same findings. Memory grows about 1.4 GB per 8,200 C
+  files (all Juliet C targets are split per CWE; the largest, CWE-122, is about 1.7 GB).
+  **Juliet-C on the engine, all 28 mirrored CWEs** (24 min): recall 0.105 -> **0.306**, precision
+  0.53 -> **0.825**, score 0.012 -> **0.241**; baselined. Every CWE is at precision 1.0 except the
+  buffer-overflow pattern rules on CWE-121/122 (0.51, firing in good and bad code alike: all
+  2,352 false positives). Per CWE: 78 0.65, 134 0.72, 90 0.78, 114 0.66, 369 0.56, 400 0.40,
+  789 0.33, 415 0.29, 416 0.31, 23/36 0.24, 15 0.81, 242 1.0.
+- Healthy-flask's test-file count is 50, not the baseline's 47: the same on ec170b0, so from the
+  commits merged after the baseline was written, not from this work.
+
+Next: drop or rework the CWE-121/122 pattern rules now that the engine runs (they are all the
+false positives), the full NIST C/C++ zips on the engine, per-file memory in the shared IL (the
+engine keeps every file's lowered functions), and the access-control misses listed above.
+
 ## Status at 14 November 2026 (`autonomous` branch, pushed)
 
 Everything below is committed on `autonomous` and pushed to `origin/autonomous`:

@@ -1,0 +1,140 @@
+{
+ "scope": "line",
+ "tolerance": 1,
+ "note": "RailsGoat (MIT): IDOR in work info, user update, messages and pay; the admin filter skipped unless admin_id is 1; login and password reset with no limiter. Not real: the public tutorials controller.",
+ "files": [
+  "app/controllers/admin_controller.rb",
+  "app/controllers/messages_controller.rb",
+  "app/controllers/password_resets_controller.rb",
+  "app/controllers/pay_controller.rb",
+  "app/controllers/sessions_controller.rb",
+  "app/controllers/tutorials_controller.rb",
+  "app/controllers/users_controller.rb",
+  "app/controllers/work_info_controller.rb"
+ ],
+ "labels": [
+  {
+   "file": "app/controllers/admin_controller.rb",
+   "line": 3,
+   "category": "acl-admin",
+   "cwes": [
+    285,
+    269,
+    862
+   ],
+   "real": true
+  },
+  {
+   "file": "app/controllers/work_info_controller.rb",
+   "line": 3,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": true
+  },
+  {
+   "file": "app/controllers/users_controller.rb",
+   "line": 26,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": true
+  },
+  {
+   "file": "app/controllers/messages_controller.rb",
+   "line": 10,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": true
+  },
+  {
+   "file": "app/controllers/messages_controller.rb",
+   "line": 14,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": true
+  },
+  {
+   "file": "app/controllers/pay_controller.rb",
+   "line": 28,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": true
+  },
+  {
+   "file": "app/controllers/sessions_controller.rb",
+   "line": 11,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "app/controllers/password_resets_controller.rb",
+   "line": 5,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "app/controllers/password_resets_controller.rb",
+   "line": 19,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "app/controllers/password_resets_controller.rb",
+   "line": 29,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "app/controllers/tutorials_controller.rb",
+   "line": 6,
+   "category": "acl-missing-auth",
+   "cwes": [
+    306,
+    862,
+    285
+   ],
+   "real": false
+  }
+ ],
+ "unlabelled_cwes": [
+  269,
+  284,
+  285,
+  306,
+  307,
+  565,
+  639,
+  799,
+  862
+ ]
+}

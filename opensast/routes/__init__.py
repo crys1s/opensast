@@ -24,7 +24,7 @@ from ..models import Confidence, Finding, Severity
 from .. import rules
 from ..secrets.detectors import NON_PRODUCTION_PATH
 from .model import (ADMIN_PATH, AUTH_PATH, BODY_AUTH, BODY_LOOKUP, BODY_OWNER, BODY_ROLE, PUBLIC_PATH, SENSITIVE_PATH,
-                    Inventory, Route, id_params)
+                    ID_PARAM, Inventory, Route, id_params)
 from . import extract_clike, extract_js, extract_py
 
 __all__ = ["Inventory", "Route", "build", "check", "ROUTE_EXTS"]
@@ -158,6 +158,55 @@ def _uses_param(body: str, params: List[str]) -> Optional[str]:
     return None
 
 
+# An id the client sends in the body or the query string, by language (the name is the last group).
+_REQ_ID = re.compile(
+    r"\b(?:req|request|ctx\.request)\.(?:body|query)(?:\.(\w+)|\[\s*['\"](\w+)['\"]\s*\])|"              # Express, Koa
+    r"\brequest\.(?:form|args|values|json|data|GET|POST|query_params)(?:\.get\(\s*|\[\s*)['\"](\w+)['\"]|"  # Flask, Django, DRF
+    r"\bparams\[:\w+\]\[:(\w+)\]|"                                                                     # Rails, nested
+    r"\bparams\[:(\w+)\]|"                                                                             # Rails
+    r"\$_(?:GET|POST|REQUEST)\[\s*['\"](\w+)['\"]|\$request->(?:input|get|query|post)\(\s*['\"](\w+)['\"]|"  # PHP
+    r"\bgetParameter\(\s*\"(\w+)\"")                                                                   # servlets
+# Records that belong to someone: the id's name or the model it is looked up in.
+_OWNED = re.compile(r"user|account|owner|customer|member|profile|order|basket|cart|address|card|wallet|message|"
+                    r"invoice|payment|document|note|memo|employee|patient|student", re.I)
+# The handler ties the record to the caller: a comparison with the caller, or an authorisation call.
+_OWNER_TEST = re.compile(r"==|!=|\bis\b|\bequals\(|authori[sz]e|\bcan\(|[pP]olicy|has_?perm|permission|"
+                         r"check_object_permissions|Gate::|isGranted|403|Forbid", re.I)
+
+
+def _request_id_lookup(body: str, path_ids: List[str]) -> Optional[tuple]:
+    """(lookup call, request expression) when a lookup's arguments hold an id the client sent in the
+    body or query string, and the handler does not tie that record to the caller."""
+    hit = None
+    for m in _REQ_ID.finditer(body):
+        name = next(g for g in m.groups() if g)
+        if not ID_PARAM.search(name) or name in path_ids:
+            continue
+        before = body[max(0, m.start() - 240):m.start()]
+        calls = list(BODY_LOOKUP.finditer(before))
+        if not calls:
+            continue
+        call = calls[-1]
+        receiver = before[max(0, call.start() - 40):call.start()].split("\n")[-1]
+        if not (_OWNED.search(name) or _OWNED.search(receiver)):
+            continue                                       # a shared record (a product, a page): not the caller's
+        between = before[call.end():]
+        if between.count("(") + between.count("{") + between.count("[") + 1 <= \
+                between.count(")") + between.count("}") + between.count("]"):
+            continue                                       # the expression is not inside the call's arguments
+        hit = (call.group(0).rstrip("( "), m.group(0))
+        break
+    if not hit:
+        return None
+    rest = _REQ_ID.sub("_", body)
+    for line in rest.split("\n"):
+        if BODY_OWNER.search(line) and (_OWNER_TEST.search(line) or BODY_LOOKUP.search(line)):
+            return None
+        if re.search(r"authori[sz]e\(|\bcan\(|check_object_permissions|Gate::|denyAccessUnlessGranted", line):
+            return None
+    return hit
+
+
 def _snippet(lines: Dict[str, List[str]], r: Route) -> str:
     ls = lines.get(r.file) or []
     return ls[r.line - 1].strip() if 0 < r.line <= len(ls) else f"{r.method} {r.path}"
@@ -256,6 +305,7 @@ def check(inv: Inventory, lines: Dict[str, List[str]]) -> List[Finding]:
         params = id_params(r.path)
         if not params and r.framework == "rails" and ":id" in r.path:
             params = ["id"]
+        idor = False
         if authn and params and r.body and not admin:
             role_guard = any(ROLE_GUARD.search(g) for g in r.guards)
             call = _uses_param(r.body, params + [f"params[:{p}]" for p in params])
@@ -266,6 +316,15 @@ def check(inv: Inventory, lines: Dict[str, List[str]]) -> List[Finding]:
             if call and not role_guard and not BODY_OWNER.search(rest):
                 add("SAST-ACL-003", r,
                     f"{_describe(r)} loads a record with {call}() using '{params[0]}' from the URL, without checking "
+                    f"that it belongs to the caller (no owner, tenant or permission check in the handler).",
+                    Confidence.LOW)
+                idor = True                                # reported once per route
+        # ... or by an id the client sends in the body or query string (forged references)
+        if authn and r.body and not admin and not idor and not any(ROLE_GUARD.search(g) for g in r.guards):
+            hit = _request_id_lookup(r.body, params)
+            if hit:
+                add("SAST-ACL-003", r,
+                    f"{_describe(r)} loads a record with {hit[0]}() using {hit[1]} from the request, without checking "
                     f"that it belongs to the caller (no owner, tenant or permission check in the handler).",
                     Confidence.LOW)
 

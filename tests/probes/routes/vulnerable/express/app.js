@@ -11,3 +11,9 @@ app.get("/admin/users", requireAuth, async (req, res) => { res.json(await User.f
 app.get("/items/:id", requireAuth, (req, res) => res.json({}));
 app.delete("/items/:id", (req, res) => { Item.deleteOne({ _id: req.params.id }); res.sendStatus(204); });
 module.exports = app;
+app.post("/account/email", requireAuth, async (req, res) => {
+  const user = await User.findByPk(req.body.userId);
+  user.email = req.body.email;
+  await user.save();
+  res.sendStatus(204);
+});

@@ -27,8 +27,11 @@ EXPECTED = {
     ("aspnet/Program.cs", 20, "SAST-ACL-003"), ("aspnet/Program.cs", 24, "SAST-ACL-004"),
     ("laravel/routes/web.php", 6, "SAST-RATE-001"), ("laravel/routes/web.php", 9, "SAST-ACL-003"),
     ("laravel/routes/web.php", 11, "SAST-ACL-004"), ("laravel/routes/web.php", 15, "SAST-ACL-002"),
-    ("rails/app/controllers/messages_controller.rb", 3, "SAST-ACL-003"),
-    ("rails/app/controllers/messages_controller.rb", 7, "SAST-ACL-002"),
+    ("rails/app/controllers/messages_controller.rb", 4, "SAST-ACL-003"),
+    ("rails/app/controllers/messages_controller.rb", 8, "SAST-ACL-002"),
+    # ids sent in the body or form (forged references), each beside a safe twin that checks the owner
+    ("express/app.js", 14, "SAST-ACL-003"), ("flask/app.py", 38, "SAST-ACL-003"),
+    ("rails/app/controllers/accounts_controller.rb", 2, "SAST-ACL-003"),
     ("gin/main.go", 7, "SAST-RATE-001"), ("gin/main.go", 9, "SAST-ACL-003"), ("gin/main.go", 10, "SAST-ACL-002"),
     ("nestjs/users.controller.ts", 9, "SAST-ACL-003"), ("nestjs/users.controller.ts", 14, "SAST-ACL-002"),
     ("nextjs/app/api/orders/[id]/route.ts", 10, "SAST-ACL-002"),

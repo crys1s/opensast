@@ -87,6 +87,7 @@ class CProject(JavaProject):
         self.local_sources = True
         self.parts: Dict[str, List[JavaClass]] = {}       # owner (global or a C++ class) -> per-file parts
         self.file_part: Dict[str, JavaClass] = {}         # path -> its free-function part
+        self._global_index: Optional[Dict[str, List[JavaMethod]]] = None
 
     def add_file(self, path: str, source: str):
         try:
@@ -95,6 +96,7 @@ class CProject(JavaProject):
             self.errors.append((path, "could not parse: nesting too deep"))
             return
         self.units.append(unit)
+        self._global_index = None
         for c in unit.classes:
             if c.kind == "file":
                 owner = c.superclass if c.superclass != lower_c.LIBC else lower_c.GLOBAL
@@ -190,6 +192,18 @@ class CProject(JavaProject):
         s.out_params = outs
         return s
 
+    def _global_named(self, name: str) -> List[JavaMethod]:
+        """Every file's non-static functions called ``name``, from an index built once (a scan of all
+        functions per call made the "types and calls" phase quadratic: 35 minutes on one Juliet CWE)."""
+        idx = self._global_index
+        if idx is None:
+            idx = self._global_index = {}
+            for p in self.parts.get(lower_c.GLOBAL, []):
+                for f in p.methods:
+                    if not getattr(f, "file_static", False) and self.has_body(f):
+                        idx.setdefault(f.name, []).append(f)
+        return list(idx.get(name, ()))
+
     def _callees(self, m: JavaMethod, ins: il.Call, types) -> List[JavaMethod]:
         if ins.new:
             fqn = types.get(ins.dst) or self._resolve(self.unit_of[id(m.cls)], m.cls, ins.name)
@@ -208,15 +222,13 @@ class CProject(JavaProject):
                 found = [f for f in own.methods if f.name == ins.method and self.has_body(f)]
                 if found:
                     return found
-            return [f for p in self.parts.get(lower_c.GLOBAL, []) for f in p.methods
-                    if f.name == ins.method and not getattr(f, "file_static", False) and self.has_body(f)]
+            return self._global_named(ins.method)
         rt = self.receiver_type(m, ins.receiver, types) or self.static_class(m, ins.receiver, types)
         if rt and rt in self.classes:
             return self.find_methods(rt, ins.method, len(ins.args))
         if isinstance(ins.receiver, il.Var) and not ins.receiver.is_temp and ins.receiver.name not in types and \
                 not self._is_value(m, ins.receiver.name, types):     # N::f(x) in a namespace
-            return [f for p in self.parts.get(lower_c.GLOBAL, []) for f in p.methods
-                    if f.name == ins.method and not getattr(f, "file_static", False) and self.has_body(f)]
+            return self._global_named(ins.method)
         return []
 
     def class_named(self, m: JavaMethod, name: Optional[str]) -> Optional[str]:

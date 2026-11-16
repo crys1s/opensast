@@ -1,0 +1,63 @@
+{
+ "scope": "line",
+ "tolerance": 1,
+ "note": "NodeGoat (Apache-2.0): A4 IDOR on allocations, A7 benefits pages without the isAdmin middleware (the fix is commented out beside them), login with no lockout.",
+ "files": [
+  "app/routes/index.js"
+ ],
+ "labels": [
+  {
+   "file": "app/routes/index.js",
+   "line": 34,
+   "category": "rate-limit",
+   "cwes": [
+    307,
+    799
+   ],
+   "real": true
+  },
+  {
+   "file": "app/routes/index.js",
+   "line": 55,
+   "category": "acl-function-level",
+   "cwes": [
+    285,
+    269,
+    862
+   ],
+   "real": true
+  },
+  {
+   "file": "app/routes/index.js",
+   "line": 56,
+   "category": "acl-function-level",
+   "cwes": [
+    285,
+    269,
+    862
+   ],
+   "real": true
+  },
+  {
+   "file": "app/routes/index.js",
+   "line": 63,
+   "category": "acl-idor",
+   "cwes": [
+    639,
+    862
+   ],
+   "real": true
+  }
+ ],
+ "unlabelled_cwes": [
+  269,
+  284,
+  285,
+  306,
+  307,
+  565,
+  639,
+  799,
+  862
+ ]
+}

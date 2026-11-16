@@ -204,6 +204,49 @@ PATTERNS: List[Rx] = [
        "A huge (or unlimited) SAML clock skew accepts expired assertions.", Confidence.HIGH),
     Rx(JS + CONF, rx(r"""\bvalidateInResponseTo\s*:\s*(?:false|['"]never['"])"""), "SAST-SAML-002",
        "InResponseTo is not validated, so a captured SAML response can be replayed.", Confidence.MEDIUM),
+    # ---- G6.8 rest (15 November 2026): authn response, logout, clock drift, validators, algorithms, XSW
+    Rx(CODE + CONF, rx(r"""['"]?\bwantAuthnResponseSigned\b['"]?\s*[:=]\s*false\b"""), "SAST-SAML-001",
+       "Unsigned SAML authentication responses are accepted.", Confidence.HIGH),
+    Rx(JAVA + KT, rx(r"""\bset(?:Assertion(?:Signature)?|Response)Validator\s*\([^;]{0,240}?"""
+                     r"""Saml2ResponseValidatorResult\s*\.\s*success\s*\(\s*\)""", S), "SAST-SAML-001",
+       "The SAML response or assertion validator always succeeds, so signatures and conditions are not checked.",
+       Confidence.HIGH),
+    Rx(CODE + CONF, rx(r"""['"]?\b(?:set)?(?:[wW]ant|[rR]equire)Logout(?:Request|Response)Signed\b['"]?\s*"""
+                       r"""(?:[:=]>?\s*|\(\s*)(?:false|False|FALSE)\b"""), "SAST-SAML-002",
+       "Unsigned SAML logout messages are accepted, so anyone can end a user's session or replay a logout.",
+       Confidence.MEDIUM),
+    Rx(RB, rx(r"""\ballowed_clock_drift\s*(?:=|:|=>)\s*(?:(?:[3-9]\d{2}|\d{4,})(?:\.\d+)?\b|\d+(?:\.\d+)?\s*\.\s*"""
+              r"""(?:hours?|days?|weeks?)\b|(?:[6-9]|\d{2,})\s*\.\s*minutes?\b)"""), "SAST-SAML-002",
+       "ruby-saml allows five minutes or more of clock drift, so expired assertions are still accepted.",
+       Confidence.HIGH),
+    Rx(CODE + CONF, rx(r"""['"]?\b(?:signatureAlgorithm|signature_algorithm|digestAlgorithm|digest_algorithm|"""
+                       r"""certFingerprintAlgorithm|idp_cert_fingerprint_algorithm|signature_method|digest_method)\b"""
+                       r"""['"]?\s*(?:[:=]>?|=)\s*['"]?(?:sha-?1\b|https?://www\.w3\.org/2000/09/xmldsig#(?:rsa-|dsa-)?sha1\b)""",
+                       I), "SAST-SAML-003",
+       "SAML signatures or the IdP certificate fingerprint use SHA-1.", Confidence.HIGH, requires=re.compile(
+           r"saml|onelogin|xmldsig|idp", re.I)),
+    Rx(CODE + CONF, rx(r"""\b(?:XMLSecurity::Document::(?:RSA_|DSA_)?SHA1|OneLogin_Saml2_Constants(?:::|\.)(?:RSA_|DSA_)?"""
+                       r"""SHA1)\b"""), "SAST-SAML-003",
+       "SAML signatures or the IdP certificate fingerprint use SHA-1.", Confidence.HIGH),
+    Rx(CODE + CONF, rx(r"""['"]?\b(?:idp_cert_fingerprint|certFingerprint|idpCertFingerprint)\b['"]?\s*(?:[:=]>?|=)\s*"""
+                       r"""['"](?:[0-9A-Fa-f]{2}:){19}[0-9A-Fa-f]{2}['"]"""), "SAST-SAML-003",
+       "The IdP certificate is pinned by a SHA-1 fingerprint (20 bytes).", Confidence.MEDIUM),
+    # XML signature wrapping: the signature is checked, then the assertion is read from the whole document
+    Rx(JS, rx(r"""\.getElementsByTagName(?:NS)?\s*\([^)]*['"](?:saml2?:)?(?:Assertion|NameID|Subject|Attribute)['"]"""),
+       "SAST-SAML-004", "The SAML assertion is read from the whole document after checkSignature(), not from the "
+       "signed reference, so a second, unsigned assertion can be wrapped in (XML signature wrapping).",
+       Confidence.MEDIUM, requires=re.compile(r"\bcheckSignature\s*\("),
+       unless=re.compile(r"getSignedReferences\s*\(|signedReferences\b")),
+    Rx(PY, rx(r"""\.(?:find|findall|iterfind|iter|xpath)\s*\(\s*['"][^'"]*(?:Assertion|NameID)\b"""), "SAST-SAML-004",
+       "The SAML assertion is read from the parsed document instead of the verified result (signed_xml), so a "
+       "second, unsigned assertion can be wrapped in (XML signature wrapping).", Confidence.MEDIUM,
+       requires=re.compile(r"\bXMLVerifier\s*\(|\bxmlsec\.SignatureContext\s*\("),
+       unless=re.compile(r"\.signed_xml\b|\.signed_data\b")),
+    Rx(JAVA + KT, rx(r"""\.getElementsByTagName(?:NS)?\s*\([^)]*"(?:saml2?:)?(?:Assertion|NameID|Subject|Attribute)\""""),
+       "SAST-SAML-004", "The SAML assertion is looked up by tag name in a document whose signature was validated "
+       "separately, so a second, unsigned assertion can be wrapped in (XML signature wrapping).", Confidence.MEDIUM,
+       requires=re.compile(r"\bDOMValidateContext\b|\bXMLSignature\b"),
+       unless=re.compile(r"\.getReferences\s*\(|\bsetIdAttribute(?:NS|Node)?\s*\(")),
 ]
 
 # strict mode is a python3-saml / OneLogin setting only when the file is a SAML configuration

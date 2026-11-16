@@ -41,3 +41,12 @@ def purge():
         abort(403)
     Invoice.query.delete()
     return "", 204
+@app.post("/profile/update")
+@login_required
+def update_profile():
+    user = User.query.get(request.form["user_id"])
+    if user.id != current_user.id:
+        abort(403)
+    user.email = request.form["email"]
+    db.session.commit()
+    return "", 204

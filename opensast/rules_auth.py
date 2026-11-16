@@ -33,6 +33,17 @@ RULES = [
          "or a very large clock skew accepts expired assertions.", 295, S.MEDIUM, "auth",
          "Validate the IdP certificate and the assertion's conditions, audience, recipient and InResponseTo, "
          "and keep clock skew to a few minutes.", owasp=_A07, cwes=(613, 294)),
+    Rule("SAST-SAML-003", "saml-weak-algorithm",
+         "SAML signatures, digests or the IdP certificate fingerprint use SHA-1, for which collisions can be made.",
+         327, S.MEDIUM, "auth",
+         "Sign and digest with SHA-256 or stronger (rsa-sha256, sha256) and pin the IdP certificate itself, or its "
+         "SHA-256 fingerprint.", owasp=_A07, cwes=(328,)),
+    Rule("SAST-SAML-004", "saml-signature-wrapping",
+         "The code checks the SAML signature and then reads the assertion from the whole document, so an attacker "
+         "can wrap a forged, unsigned assertion beside the signed one (XML signature wrapping).", 347, S.HIGH, "auth",
+         "Read the assertion only from what the signature covers: xml-crypto's getSignedReferences(), signxml's "
+         "verify(...).signed_xml, or the element the Reference URI points to, and reject documents with more than "
+         "one assertion.", owasp=_A07, cwes=(287,)),
     Rule("SAST-AUTH-004", "ldap-unauthenticated-bind",
          "An LDAP bind is made with no password (an anonymous or unauthenticated bind), which many directories "
          "accept as a successful login.", 287, S.HIGH, "auth",
@@ -45,5 +56,7 @@ CHECKLIST = {
     "SAST-SESS-003": ("WSTG-SESS-06", "API2:2023"),
     "SAST-SAML-001": ("WSTG-ATHN-04", "API2:2023"),
     "SAST-SAML-002": ("WSTG-ATHN-04", "API2:2023"),
+    "SAST-SAML-003": ("WSTG-CRYP-04", "API2:2023"),
+    "SAST-SAML-004": ("WSTG-ATHN-04", "API2:2023"),
     "SAST-AUTH-004": ("WSTG-ATHN-04", "API2:2023"),
 }

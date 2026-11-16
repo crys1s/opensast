@@ -48,7 +48,8 @@
    "commit": "2aa4cc14f251e4a780e94e200aed6b36a5b15c21",
    "scan": ".",
    "scorer": "labels",
-   "labels": "labels/pygoat.json"
+   "labels": "labels/pygoat.json",
+   "acl_labels": "labels/pygoat-acl.json"
   },
   {
    "name": "JuiceShop",
@@ -65,6 +66,7 @@
    ],
    "scorer": "labels",
    "labels": "labels/juiceshop.json",
+   "acl_labels": "labels/juiceshop-acl.json",
    "note": "OWASP Juice Shop (MIT): TypeScript, Express and Angular; only the server and the Angular app are fetched"
   },
   {
@@ -73,7 +75,8 @@
    "commit": "9ba473add536f66ac9007966acb2a775dd31277a",
    "scan": ".",
    "scorer": "labels",
-   "labels": "labels/dvna.json"
+   "labels": "labels/dvna.json",
+   "acl_labels": "labels/dvna-acl.json"
   },
   {
    "name": "NodeGoat",
@@ -81,7 +84,8 @@
    "commit": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8",
    "scan": ".",
    "scorer": "labels",
-   "labels": "labels/nodegoat.json"
+   "labels": "labels/nodegoat.json",
+   "acl_labels": "labels/nodegoat-acl.json"
   },
   {
    "name": "RailsGoat",
@@ -90,6 +94,7 @@
    "scan": ".",
    "scorer": "labels",
    "labels": "labels/railsgoat.json",
+   "acl_labels": "labels/railsgoat-acl.json",
    "note": "OWASP RailsGoat (MIT): Ruby on Rails, hand-labelled from its documented vulnerabilities; Ruby uses the regex engine"
   },
   {

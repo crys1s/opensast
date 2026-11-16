@@ -16,3 +16,16 @@ app.get("/items/:id", requireAuth, (req, res) => res.json({}));
 app.delete("/items/:id", requireAuth, (req, res) => { Item.deleteOne({ _id: req.params.id, owner: req.user.id }); res.sendStatus(204); });
 app.get("/health", (req, res) => res.send("ok"));
 module.exports = app;
+app.post("/account/email", requireAuth, async (req, res) => {
+  const user = await User.findByPk(req.body.userId);
+  if (user.id !== req.user.id) return res.sendStatus(403);
+  user.email = req.body.email;
+  await user.save();
+  res.sendStatus(204);
+});
+app.post("/products/rename", requireAuth, async (req, res) => {
+  const product = await Product.findByPk(req.body.productId);
+  product.name = req.body.name;
+  await product.save();
+  res.sendStatus(204);
+});

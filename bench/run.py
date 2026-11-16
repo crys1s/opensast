@@ -338,6 +338,9 @@ def main():
             print(f"{t['name']:28} TIMED OUT ({exc})", flush=True)
             continue
         s = score(t, src, report, scanned)
+        if t.get("acl_labels"):                       # access-control flaws, scored apart (bench/labels/*-acl.json)
+            acl = score_labels.score(str(HERE / t["acl_labels"]), str(report), str(src / t["scan"]).rstrip("/.") + "/")
+            s.update({"acl:" + k: v for k, v in acl.items()})
         res["targets"][t["name"]] = {"commit": t["commit"], "seconds": secs, "scores": s}
         o = s["_overall"]
         if "loc" in o:
@@ -345,6 +348,9 @@ def main():
                   f"(tests: {o['test_findings']}) ({secs}s)", flush=True)
         else:
             print(f"{t['name']:16} recall={o['recall']} precision={o['precision']} ({secs}s)", flush=True)
+            if "acl:_overall" in s:
+                ac = s["acl:_overall"]
+                print(f"{'':16} access control: recall={ac['recall']} precision={ac['precision']}", flush=True)
         if a.triage and a.tool == "opensast":
             filtered = outdir / f"{t['name']}.{a.tool}.triaged.json"
             counts = triage_eval.triaged_report(str(report), str(filtered))
