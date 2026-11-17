@@ -329,14 +329,16 @@ def _parser() -> argparse.ArgumentParser:
     rt.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB", help="exclude files matching GLOB")
     rt.add_argument("--openapi", metavar="SPEC", help="compare with an OpenAPI 3 / Swagger 2 file (JSON or YAML): list "
                                                       "routes the spec does not document and operations no route serves")
-    cp = sub.add_parser("compare", help="compare a JSON report with Semgrep's: what OpenSAST missed, and confirmed "
-                                        "true positives Semgrep missed",
-                        description="opensast compare REPORT.json --semgrep SEMGREP.json: lists the Semgrep findings "
+    cp = sub.add_parser("compare", help="compare a JSON or HTML report with Semgrep's: what OpenSAST missed, and "
+                                        "confirmed true positives Semgrep missed",
+                        description="opensast compare REPORT --semgrep SEMGREP.json: lists the Semgrep findings "
                                     "OpenSAST did not report, and the OpenSAST findings that AI triage (or a human, "
                                     "with opensast triage review) confirmed as true positives and Semgrep did not "
                                     "report. Reads semgrep --json or --sarif output. Findings match on file, nearby "
-                                    "line and a compatible CWE.")
-    cp.add_argument("report", help="an OpenSAST JSON report (opensast scan -f json; with --triage for verdicts)")
+                                    "line and a compatible CWE. It also writes the HTML report with a section of the "
+                                    "Semgrep findings OpenSAST missed (--html-out) and the delta as Markdown "
+                                    "(--delta-md).")
+    cp.add_argument("report", help="an OpenSAST report: opensast scan -f json or -f html (with --triage for verdicts)")
     cp.add_argument("--semgrep", required=True, metavar="FILE", help="Semgrep output: semgrep scan --json or --sarif")
     cp.add_argument("--tolerance", type=int, default=2, metavar="N",
                     help="lines apart two findings may be and still match (default 2)")
@@ -347,8 +349,41 @@ def _parser() -> argparse.ArgumentParser:
                                                   "(default: the report's scanned folder)")
     cp.add_argument("-f", "--format", choices=["text", "json", "markdown"], default="text")
     cp.add_argument("-o", "--output", help="write to this file instead of stdout")
+    cp.add_argument("--html-out", metavar="FILE.html",
+                    help="where to write the HTML report with the Semgrep section (default: REPORT.semgrep.html "
+                         "beside the report; an HTML report's own path updates it in place)")
+    cp.add_argument("--delta-md", "--improvements", dest="delta_md", metavar="FILE.md",
+                    help="where to write the delta as Markdown for engine work; with --triage-gaps or "
+                         "--triage-delta, the agent's work list (default: delta.md beside the report)")
+    cp.add_argument("--no-files", action="store_true", help="only print the comparison; write no HTML or Markdown")
     cp.add_argument("--limit", type=int, default=50, metavar="N",
                     help="with text: show at most N rows per list (default 50; 0 for all)")
+    gp = cp.add_argument_group(
+        "AI gap triage (optional; sends the code around each Semgrep-only finding and what the agent reads)",
+        "--triage-gaps: the triage agent checks each Semgrep-only finding against the code. True positives say why "
+        "OpenSAST missed them; a missed sink the engine can identify is proposed as a pack entry and confirmed only "
+        "by an engine re-run with a full trace. The result is a Markdown work list (--delta-md). Uses the "
+        "[triage] settings of .opensast.toml.")
+    gp.add_argument("--triage-gaps", action="store_true", help="review the Semgrep-only findings with the AI agent")
+    gp.add_argument("--triage-delta", action="store_true",
+                    help="triage both sides of the delta: --triage-gaps for the Semgrep-only findings, and AI "
+                         "triage of the OpenSAST-only findings that have no verdict yet, so the confirmed true "
+                         "positives Semgrep missed are known. One --triage-budget-usd covers both")
+    gp.add_argument("--gap-max", type=int, default=50, metavar="N",
+                    help="review at most N Semgrep-only findings, most severe first (default 50)")
+    gp.add_argument("--config", metavar="FILE", help="settings file (default: ./.opensast.toml)")
+    gp.add_argument("--ai-provider", choices=["bedrock", "anthropic"], default=None)
+    gp.add_argument("--ai-region", metavar="REGION")
+    gp.add_argument("--ai-aws-profile", metavar="NAME")
+    gp.add_argument("--ai-dry-run", action="store_true", help="print what would be sent, without calling a model")
+    gp.add_argument("--triage-model-fast", metavar="ID")
+    gp.add_argument("--triage-model-strong", metavar="ID")
+    gp.add_argument("--triage-escalate", metavar="WHEN", help="unsure, high, always, never (default unsure,high)")
+    gp.add_argument("--triage-min-confidence", type=float, metavar="X")
+    gp.add_argument("--triage-max-tool-calls", type=int, metavar="N")
+    gp.add_argument("--triage-budget-usd", type=float, metavar="USD", help="stop at this metered cost (default 10)")
+    gp.add_argument("--triage-cache", metavar="FILE")
+    gp.add_argument("--activity-log", metavar="FILE", help="append an audit log of the agent (JSON Lines)")
     c = sub.add_parser("cwe", help="CWE coverage per language against the Mend SAST CWE list")
     c.add_argument("-f", "--format", choices=["text", "json", "markdown"], default="text")
     c.add_argument("--language", help="show one language's covered and missing CWEs")
@@ -358,6 +393,7 @@ def _parser() -> argparse.ArgumentParser:
 def _compare_semgrep(args) -> int:
     from . import compare as cmp
     from .triage import feedback as fb
+    html_in = cmp.is_html(args.report)
     try:
         report = cmp.load_opensast(args.report)
         root = report.get("target") or ""
@@ -366,8 +402,26 @@ def _compare_semgrep(args) -> int:
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
-    d = cmp.compare(report, semgrep, tolerance=max(0, args.tolerance), any_cwe=args.any_cwe,
-                    feedback=fb.load_feedback(args.root or base or "."), min_semgrep=args.semgrep_min_severity)
+    if report.get("from_markup"):
+        print("note: this HTML report predates the embedded data, so its findings were read from the page: "
+              "matching uses each finding's line alone, without its data flow", file=sys.stderr)
+    feedback = fb.load_feedback(args.root or base or ".")
+
+    def delta() -> dict:
+        return cmp.compare(report, semgrep, tolerance=max(0, args.tolerance), any_cwe=args.any_cwe,
+                           feedback=feedback, min_semgrep=args.semgrep_min_severity)
+
+    d = delta()
+    if args.triage_gaps or args.triage_delta:
+        code, dry, d = _triage_delta(args, report, d, base, delta)
+        if code != EXIT_OK or dry:
+            return code
+    if not args.no_files:
+        try:
+            _compare_files(args, report, d, html_in)
+        except (OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_ERROR
     if args.format == "json":
         text = json.dumps(d, indent=2) + "\n"
     elif args.format == "markdown":
@@ -381,6 +435,106 @@ def _compare_semgrep(args) -> int:
     else:
         sys.stdout.write(text)
     return EXIT_OK
+
+
+def _compare_files(args, report: dict, d: dict, html_in: bool) -> None:
+    """compare: delta.md, and the HTML report with the Semgrep section."""
+    from . import compare as cmp
+    from .reporters import html as html_report
+    from .triage import gaps
+    here = os.path.dirname(os.path.abspath(args.report))
+    md_path = args.delta_md or os.path.join(here, "delta.md")
+    with open(md_path, "w", encoding="utf-8") as fh:
+        fh.write(gaps.render_markdown(d["gap_triage"], d) if d.get("gap_triage") else cmp.render_markdown(d))
+    print(f"wrote {md_path}", file=sys.stderr)
+    html_path = args.html_out or os.path.splitext(os.path.abspath(args.report))[0] + ".semgrep.html"
+    if html_in and not d.get("opensast_triage"):
+        with open(args.report, encoding="utf-8") as fh:
+            page = fh.read()
+    else:
+        # a JSON report, or new verdicts from --triage-delta: render the page from the report's data
+        page = html_report.render(cmp.result_from_report(report))
+    rel_md = os.path.relpath(md_path, os.path.dirname(os.path.abspath(html_path)))
+    page = cmp.add_to_html(page, cmp.render_html_section(d, os.path.basename(args.semgrep), rel_md))
+    with open(html_path, "w", encoding="utf-8") as fh:
+        fh.write(page)
+    print(f"wrote {html_path}", file=sys.stderr)
+
+
+def _triage_delta(args, report: dict, d: dict, base: str, delta):
+    """compare --triage-gaps / --triage-delta: (exit code, dry run?, the delta, recomputed after new verdicts)."""
+    import copy
+    from . import activity
+    from . import triage as triage_mod
+    from .engine import ScanOptions
+    from .triage import bedrock, config as tconfig, gaps
+    from .triage import report as triage_report
+    try:
+        o = tconfig.from_config(tconfig.read_config(args.config))
+        tconfig.apply_cli(o, args)
+        if not os.path.isdir(base):
+            raise ValueError(f"the scanned folder {base} no longer exists; gap triage needs the code")
+        if not o.dry_run and bedrock.transport is None:
+            if o.provider == "bedrock":
+                from importlib import util
+                if util.find_spec("boto3") is None:
+                    raise ValueError("--triage-gaps: Amazon Bedrock needs boto3: pip install boto3")
+            elif not os.environ.get("ANTHROPIC_API_KEY"):
+                raise ValueError("--triage-gaps: --ai-provider anthropic needs ANTHROPIC_API_KEY")
+        scan_opts = ScanOptions()
+        result = triage_report.load(args.report, scan_opts, data=report)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR, False, d
+    if args.activity_log:
+        try:
+            activity.open_log(args.activity_log)
+        except OSError as exc:
+            print(f"error: --activity-log: {exc}", file=sys.stderr)
+            return EXIT_ERROR, False, d
+    spent = 0.0
+    try:
+        if args.triage_delta:
+            # the OpenSAST side: findings only OpenSAST reported that neither the AI nor a human has judged
+            todo = {(r["rule"], r["file"], r["line"]) for r in d["unconfirmed_opensast_only"]
+                    if r["verdict"] == "not_triaged"}
+            side = copy.copy(result)
+            side.findings = [f for f in result.findings if (f.rule.id, f.file, f.line) in todo]
+            o1 = copy.copy(o)
+            o1.findings, o1.code = True, False
+            if side.findings:
+                s1 = triage_mod.run(side, o1, scan_opts)
+                print(s1.line(), file=sys.stderr)
+                for e in s1.errors[:5]:
+                    print(f"triage: {e}", file=sys.stderr)
+                if s1.dry_run is None:
+                    got = {(f.rule.id, f.file, f.line): f.triage for f in side.findings if f.triage}
+                    for f in report["findings"]:
+                        t = got.get((f.get("rule_id"), f.get("file"), f.get("line")))
+                        if t:
+                            f["triage"] = t
+                    spent = float((s1.meter or {}).get("cost_usd") or 0.0)
+                    d = delta()
+                    d["opensast_triage"] = s1.to_dict()
+            else:
+                print("triage: every OpenSAST-only finding already has a verdict", file=sys.stderr)
+        og = copy.copy(o)
+        og.budget_usd = max(0.0, o.budget_usd - spent)
+        rep = gaps.run(result, og, d["semgrep_only"], max(0, args.gap_max), scan_opts)
+    finally:
+        activity.close()
+    if rep.dry_run is not None:
+        for item in rep.dry_run:
+            print(f"\n--- would send for {item['gap_id']} ({item['rule']} at {item['location']}) ---\n{item['request']}",
+                  file=sys.stderr)
+        print(f"\ngap triage (dry run): would review {len(rep.dry_run)} of {rep.candidates} Semgrep-only finding(s); "
+              "nothing was sent or written", file=sys.stderr)
+        return EXIT_OK, True, d
+    d["gap_triage"] = rep.to_dict()
+    print(rep.line(), file=sys.stderr)
+    for e in rep.errors[:5]:
+        print(f"gap triage: {e}", file=sys.stderr)
+    return EXIT_OK, False, d
 
 
 def _print_routes(args) -> int:

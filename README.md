@@ -735,7 +735,7 @@ which upload actions may dismiss automatically.
 
 ## Comparing with Semgrep
 
-`opensast compare` reads an OpenSAST JSON report and Semgrep's output (`--json` or `--sarif`) and
+`opensast compare` reads an OpenSAST report (JSON or HTML) and Semgrep's output (`--json` or `--sarif`) and
 lists the difference: the Semgrep findings OpenSAST did not report, and the OpenSAST findings that
 AI triage, or a human with `opensast triage review`, confirmed as true positives and Semgrep did
 not report. It also counts the findings both tools reported, the both-reported findings triage
@@ -747,7 +747,24 @@ opensast scan app --triage --triage-only report.json -f json -o triaged.json
 semgrep scan --config p/default --json -o semgrep.json app
 opensast compare triaged.json --semgrep semgrep.json              # text; -f markdown or -f json
 opensast compare triaged.json --semgrep semgrep.json -f markdown -o delta.md
+opensast compare triaged.html --semgrep semgrep.json              # an HTML report works as well
 ```
+
+Besides printing the comparison, `compare` writes two files beside the report (`--no-files` writes
+neither):
+
+- `REPORT.semgrep.html`, the HTML report with a section **Semgrep found, OpenSAST did not**
+  before its findings: counts, then each missed finding with its rule, CWE, location and message,
+  and the agent's verdict when gap triage ran (`--html-out FILE`; an HTML report's own path
+  updates it in place, and a later comparison replaces the section). From a JSON report the page
+  is rendered from the report's data.
+- `delta.md`, the delta as Markdown for engine work (`--delta-md FILE`).
+
+HTML reports embed their findings as JSON for this; an older page is read back from its markup,
+which gives each finding's file, line, rule, CWE and AI verdict but not its data flow. Both
+reports may be UTF-8, UTF-8 with a BOM or UTF-16 (what PowerShell's `>` writes), and lines a tool
+printed before the JSON are skipped; an empty file or a text report is refused with the command
+that writes the right one.
 
 Two findings match when they are in the same file, within `--tolerance` lines (2; OpenSAST's trace
 lines count, as Semgrep may report the source), and their CWEs are compatible (equal or in one
@@ -756,6 +773,36 @@ CWEs. Semgrep's paths may be absolute or relative to another folder. `--semgrep-
 WARNING` leaves out Semgrep's INFO findings. A human's decision in
 `.opensast/triage-feedback.jsonl` wins over the AI's verdict. "Semgrep only" is what OpenSAST
 missed or Semgrep's noise: read it before counting it as a miss.
+
+**Gap triage** (`--triage-gaps`) has the AI triage agent check those Semgrep-only findings against
+the code; `delta.md` is then the engine's work list instead of the plain delta, and the HTML
+section shows each verdict. `--triage-delta` triages both sides: gap triage for the Semgrep-only
+findings, and AI triage of the OpenSAST-only findings that have no verdict yet (from the AI or a
+human), so a report scanned without `--triage` still gets its confirmed true positives that
+Semgrep missed. One `--triage-budget-usd` covers both:
+
+```bash
+opensast compare triaged.json --semgrep semgrep.json --triage-gaps --ai-dry-run      # what would be sent
+opensast compare triaged.json --semgrep semgrep.json --triage-gaps --gap-max 50 --triage-budget-usd 5
+opensast compare report.html --semgrep semgrep.json --triage-delta --triage-budget-usd 10   # both sides
+```
+
+- Each finding gets a verdict: true positive (OpenSAST missed it), false positive (Semgrep noise) or
+  needs human, with quoted evidence checked as in `--triage` (a quote not in what the model was
+  shown, or not at its line, makes it needs human). The strong model takes over per
+  `--triage-escalate`.
+- A true positive says why the engine missed it: missing source, missing sink, wrong sanitiser,
+  flow lost, missing rule, unsupported language or framework, or other; with the source and sink.
+- The engine checks the agent where it can: for a missed sink, the files are re-scanned, and if a
+  tainted call matches the sink the agent named, a pack entry is proposed in
+  `.opensast/packs/proposed.toml` and the engine re-runs with it. Only a new finding with a full
+  trace at the Semgrep line marks it **engine-confirmed**. Approving it stays a human step
+  (`opensast packs approve`).
+- The work list groups the true positives by kind of engine work, each with the evidence, the
+  proposed entry and to-do items (probes, a test, the benchmark gate), then the items that need a
+  human and Semgrep's false positives. `-f json` adds every review under `gap_triage`.
+
+It uses the `[triage]` settings and the triage cache, so a re-run on unchanged code costs nothing.
 
 ## CI integration
 

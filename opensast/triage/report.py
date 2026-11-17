@@ -11,11 +11,12 @@ from .. import rules
 from ..models import Confidence, Finding, Severity, TraceStep, source_lines
 
 
-def load(path: str, opts) -> "object":
+def load(path: str, opts, data: dict = None) -> "object":
     from .. import routes as routes_mod
     from ..engine import ScanResult, _assign_identity, discover, language_of, read_text
-    with open(path, encoding="utf-8") as fh:
-        data = json.load(fh)
+    if data is None:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
     if not isinstance(data, dict) or "findings" not in data or "target" not in data:
         raise ValueError(f"{path}: not an OpenSAST JSON report (opensast scan -f json)")
     root = data["target"]

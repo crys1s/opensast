@@ -5,7 +5,7 @@ import os
 import shutil
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 from opensast import compare as cmp
 from opensast.cli import main
@@ -111,11 +111,11 @@ class Compare(unittest.TestCase):
                             ("markdown", "## Semgrep found, OpenSAST did not (2)")):
             buf = io.StringIO()
             with redirect_stdout(buf):
-                self.assertEqual(main(["compare", rep, "--semgrep", sg, "-f", fmt]), 0)
+                self.assertEqual(main(["compare", rep, "--semgrep", sg, "-f", fmt, "--no-files"]), 0)
             self.assertIn(needle, buf.getvalue())
         buf = io.StringIO()
         with redirect_stdout(buf):
-            self.assertEqual(main(["compare", rep, "--semgrep", sg, "-f", "json"]), 0)
+            self.assertEqual(main(["compare", rep, "--semgrep", sg, "-f", "json", "--no-files"]), 0)
         self.assertEqual(json.loads(buf.getvalue())["counts"]["semgrep_only"], 2)
         err = io.StringIO()
         from contextlib import redirect_stderr
@@ -127,6 +127,148 @@ class Compare(unittest.TestCase):
         report = {"target": self.dir, "findings": [_finding("SAST-PY-CMDI", 78, "app/views.py", 40)]}
         text = cmp.render_text(cmp.compare(report, []))
         self.assertIn("no triage verdicts", text)
+
+APP = """import os
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/run")
+def run():
+    cmd = request.args.get("cmd")
+    os.system(cmd)  # </script><b>not markup</b>
+    return "ok"
+"""
+
+
+class HtmlReport(unittest.TestCase):
+    """compare REPORT.html: the page's embedded data, the Semgrep section and delta.md."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.code = os.path.join(self.dir, "code")
+        os.makedirs(self.code)
+        with open(os.path.join(self.code, "app.py"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(APP)
+        self.html = os.path.join(self.dir, "report.html")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            main(["scan", self.code, "-f", "html", "-o", self.html, "--fail-on", "NEVER", "--progress", "off"])
+        self.sem = os.path.join(self.dir, "semgrep.json")
+        with open(self.sem, "w", encoding="utf-8") as fh:
+            json.dump({"results": [
+                {"check_id": "semgrep.os-system", "path": "app.py", "start": {"line": 10}, "end": {"line": 10},
+                 "extra": {"severity": "ERROR", "message": "command injection", "metadata": {"cwe": ["CWE-78"]}}},
+                {"check_id": "semgrep.debug-<b>", "path": "app.py", "start": {"line": 4}, "end": {"line": 4},
+                 "extra": {"severity": "WARNING", "message": "Flask app <debug>", "metadata": {"cwe": ["CWE-489"]}}},
+            ]}, fh)
+
+    def run_compare(self, *extra):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["compare", self.html, "--semgrep", self.sem, *extra])
+        self.assertEqual(code, 0, err.getvalue())
+        return out.getvalue(), err.getvalue()
+
+    def test_embedded_data_reads_back(self):
+        with open(self.html, encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertEqual(page.count("</script>"), 2, "a snippet must not close the data block")
+        data = cmp.load_opensast(self.html)
+        self.assertEqual(data["target"], os.path.abspath(self.code))
+        f = next(x for x in data["findings"] if x["cwe"] == "CWE-78" and x["trace"])
+        self.assertIn("</script>", f["snippet"])
+
+    def test_section_and_delta_md(self):
+        out, err = self.run_compare()
+        self.assertIn("Semgrep only: 1", out)
+        page_path = os.path.join(self.dir, "report.semgrep.html")
+        with open(page_path, encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertEqual(page.count('id="semgrep-delta"'), 1)
+        self.assertLess(page.index('id="semgrep-delta"'), page.index("<h2>Findings ("))
+        self.assertIn("semgrep.debug-&lt;b&gt;", page)
+        self.assertIn("Flask app &lt;debug&gt;", page)
+        self.assertNotIn("semgrep.os-system", page, "matched findings are not listed")
+        self.assertIn("<code>delta.md</code>", page)
+        with open(os.path.join(self.dir, "delta.md"), encoding="utf-8") as fh:
+            md = fh.read()
+        self.assertIn("## Semgrep found, OpenSAST did not (1)", md)
+        with open(self.html, encoding="utf-8") as fh:
+            self.assertNotIn("semgrep-delta", fh.read(), "the original report is left alone")
+        # in place, twice: one section, replaced
+        self.run_compare("--html-out", self.html)
+        self.run_compare("--html-out", self.html)
+        with open(self.html, encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertEqual(page.count('id="semgrep-delta"'), 1)
+        self.assertEqual(cmp.load_opensast(self.html)["target"], os.path.abspath(self.code))
+
+    def test_older_page_is_read_from_the_markup(self):
+        with open(self.html, encoding="utf-8") as fh:
+            page = fh.read()
+        i = page.index('<script type="application/json"')
+        old = page[:i] + page[page.index("</script>", i) + len("</script>"):]
+        with open(self.html, "w", encoding="utf-8") as fh:
+            fh.write(old)
+        data = cmp.load_opensast(self.html)
+        self.assertTrue(data["from_markup"])
+        self.assertTrue(any(f["cwe"] in (78, "CWE-78") and f["line"] == 10 and f["file"] == "app.py" for f in data["findings"]))
+        out, err = self.run_compare()
+        self.assertIn("predates the embedded data", err)
+        self.assertIn("Semgrep only: 1", out)
+
+    def test_json_report_gets_the_page_too(self):
+        rep = os.path.join(self.dir, "r.json")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            main(["scan", self.code, "-f", "json", "-o", rep, "--fail-on", "NEVER", "--progress", "off"])
+            self.assertEqual(main(["compare", rep, "--semgrep", self.sem]), 0)
+        with open(os.path.join(self.dir, "r.semgrep.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertIn('id="semgrep-delta"', page)
+        self.assertIn("semgrep.debug-&lt;b&gt;", page)
+        self.assertIn("<span class=\"title\">command-injection</span>", page, "the findings are rendered from the JSON report")
+        self.assertEqual(cmp.load_opensast(os.path.join(self.dir, "r.semgrep.html"))["target"],
+                         os.path.abspath(self.code))
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "delta.md")))
+        os.remove(os.path.join(self.dir, "delta.md"))
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["compare", rep, "--semgrep", self.sem, "--no-files"]), 0)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "delta.md")))
+
+    def test_inputs_that_are_not_json(self):
+        rep = os.path.join(self.dir, "r.json")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            main(["scan", self.code, "-f", "json", "-o", rep, "--fail-on", "NEVER", "--progress", "off"])
+        with open(self.sem, encoding="utf-8") as fh:
+            sem = fh.read()
+
+        def run(report, semgrep_text, encoding="utf-8"):
+            path = os.path.join(self.dir, "sg-variant.json")
+            with open(path, "w", encoding=encoding) as fh:
+                fh.write(semgrep_text)
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                code = main(["compare", report, "--semgrep", path, "--no-files"])
+            return code, err.getvalue()
+
+        # what PowerShell's > writes (UTF-16, or UTF-8 with a BOM), and a banner before the JSON, all read
+        for text, enc in ((sem, "utf-16"), (sem, "utf-8-sig"), ("Scanning 1 file...\nRan 2 rules\n" + sem, "utf-8")):
+            self.assertEqual(run(rep, text, enc)[0], 0, enc)
+        code, err = run(rep, "")
+        self.assertNotEqual(code, 0)
+        self.assertIn("sg-variant.json is empty", err)
+        self.assertIn("semgrep scan --json -o", err)
+        code, err = run(rep, "no findings\n")
+        self.assertIn("not JSON (it starts with 'no findings')", err)
+        text_rep = os.path.join(self.dir, "text.json")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            main(["scan", self.code, "-o", text_rep, "--fail-on", "NEVER", "--progress", "off"])
+        code, err = run(text_rep, sem)
+        self.assertNotEqual(code, 0)
+        self.assertIn("text.json", err)
+        self.assertIn("-f json -o FILE.json", err)
 
 
 if __name__ == "__main__":

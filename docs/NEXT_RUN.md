@@ -12,7 +12,39 @@ critical checklist questions, `--activity-log`, human feedback and `opensast tri
 `docs/AI_AGENT_PROGRESS.md`). `claude/parallel-jobs` (`--jobs`, uncommitted in `opensast-jobs`) is
 not merged, on the owner's word. Every other branch was already in `autonomous`.
 
-### `--triage-min-severity` (16 November)
+### compare reads HTML reports (17 November)
+
+`opensast compare REPORT.html --semgrep FILE` reads an HTML report: `-f html` now embeds the JSON
+report in a `<script type="application/json" id="opensast-data">` block (`<` escaped, never run;
+the CSP is unchanged), and an older page is read back from its markup (file, line, rule, CWE,
+severity, AI verdict; no trace). It writes `REPORT.semgrep.html`, the page with a "Semgrep found,
+OpenSAST did not" section before the findings (`--html-out`; in place and re-run safe, between
+`<!-- opensast-compare -->` markers), and `delta.md` (`--delta-md`, alias `--improvements`): the gap
+work list with `--triage-gaps`, else the plain delta. A JSON report gets the same files, the page
+rendered from its data (`compare.result_from_report`); `--no-files` writes neither. Reports are
+read as UTF-8, UTF-8 with a BOM, UTF-16 or UTF-32, with lines before the JSON skipped; an empty
+file or a text report is refused with the command that writes the right one (the bare
+"Expecting value: line 1 column 1" the owner hit). `--triage-delta` also triages the OpenSAST-only
+findings without a verdict (`triage.run` on that subset, verdicts written back, delta recomputed),
+then runs gap triage on what is left of the budget. `tests/test_compare.py` HtmlReport, 5 tests;
+`tests/test_gaps.py` 5 tests.
+
+### Gap triage: the agent reviews the Semgrep delta (17 November)
+
+`opensast compare REPORT --semgrep FILE --triage-gaps` (`opensast/triage/gaps.py`,
+`tests/test_gaps.py`, 4 tests): the triage agent checks each Semgrep-only finding against the code
+(verdict, quoted evidence through `verdict.check`, escalation and reconciliation as in `--triage`).
+A true positive names why the engine missed it (missing source or sink, wrong sanitiser, flow lost,
+missing rule, unsupported). For a missed sink the engine re-scans the files with
+`record_unmodelled`, proposes a pack entry from its own record of the call and re-runs with it
+(`CodeTriage.rerun`); only a new trace at the Semgrep line marks it engine-confirmed. Output:
+`delta.md`, a work list grouped by kind of engine work, with to-do items. Missed
+sources cannot be engine-confirmed yet (the engine records only tainted calls). Not yet run
+against a live model.
+
+Correction: `--triage-only` cannot be combined with `--triage-code` (the CLI refuses it: code
+triage needs a scan). The workflow commands given on 16 November did; the overview is fixed.
+
 
 Triage can be limited by severity: `--triage-min-severity HIGH`, or `min_severity` in `[triage]`
 (default INFO, everything). Findings below it are left out before grouping, stay in the report
