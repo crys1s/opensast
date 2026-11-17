@@ -12,6 +12,16 @@ critical checklist questions, `--activity-log`, human feedback and `opensast tri
 `docs/AI_AGENT_PROGRESS.md`). `claude/parallel-jobs` (`--jobs`, uncommitted in `opensast-jobs`) is
 not merged, on the owner's word. Every other branch was already in `autonomous`.
 
+### `opensast compare`: the delta against Semgrep (16 November)
+
+New subcommand (`opensast/compare.py`, `tests/test_compare.py`, 7 tests): an OpenSAST JSON report
+against Semgrep's `--json` or `--sarif` output. It lists the Semgrep findings OpenSAST did not
+report and the OpenSAST findings triage (or a human) confirmed that Semgrep did not report, with
+counts for both, both-but-false-positive, and OpenSAST-only by verdict. Matching: same file, lines
+within 2 (trace lines count), compatible CWE family. Not detection work, so no benchmark change. Not
+yet tried on real Semgrep output (Semgrep is not installed here); tested on hand-written JSON and
+SARIF and a real OpenSAST report.
+
 ### G6.1 and G6.9, the rest (15 November, after 0.13.0)
 
 - **SAST-JWT-006** (new, CWE-347; also 22, 89, 918): `kid`, `jku` or `x5u` read from the token header

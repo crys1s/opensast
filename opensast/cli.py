@@ -326,10 +326,58 @@ def _parser() -> argparse.ArgumentParser:
     rt.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB", help="exclude files matching GLOB")
     rt.add_argument("--openapi", metavar="SPEC", help="compare with an OpenAPI 3 / Swagger 2 file (JSON or YAML): list "
                                                       "routes the spec does not document and operations no route serves")
+    cp = sub.add_parser("compare", help="compare a JSON report with Semgrep's: what OpenSAST missed, and confirmed "
+                                        "true positives Semgrep missed",
+                        description="opensast compare REPORT.json --semgrep SEMGREP.json: lists the Semgrep findings "
+                                    "OpenSAST did not report, and the OpenSAST findings that AI triage (or a human, "
+                                    "with opensast triage review) confirmed as true positives and Semgrep did not "
+                                    "report. Reads semgrep --json or --sarif output. Findings match on file, nearby "
+                                    "line and a compatible CWE.")
+    cp.add_argument("report", help="an OpenSAST JSON report (opensast scan -f json; with --triage for verdicts)")
+    cp.add_argument("--semgrep", required=True, metavar="FILE", help="Semgrep output: semgrep scan --json or --sarif")
+    cp.add_argument("--tolerance", type=int, default=2, metavar="N",
+                    help="lines apart two findings may be and still match (default 2)")
+    cp.add_argument("--any-cwe", action="store_true", help="match on location alone, ignoring CWEs")
+    cp.add_argument("--semgrep-min-severity", choices=["INFO", "WARNING", "ERROR"], default="INFO",
+                    help="leave out Semgrep findings below this severity (default: keep all)")
+    cp.add_argument("--root", metavar="DIR", help="the project folder holding .opensast/triage-feedback.jsonl "
+                                                  "(default: the report's scanned folder)")
+    cp.add_argument("-f", "--format", choices=["text", "json", "markdown"], default="text")
+    cp.add_argument("-o", "--output", help="write to this file instead of stdout")
+    cp.add_argument("--limit", type=int, default=50, metavar="N",
+                    help="with text: show at most N rows per list (default 50; 0 for all)")
     c = sub.add_parser("cwe", help="CWE coverage per language against the Mend SAST CWE list")
     c.add_argument("-f", "--format", choices=["text", "json", "markdown"], default="text")
     c.add_argument("--language", help="show one language's covered and missing CWEs")
     return p
+
+
+def _compare_semgrep(args) -> int:
+    from . import compare as cmp
+    from .triage import feedback as fb
+    try:
+        report = cmp.load_opensast(args.report)
+        root = report.get("target") or ""
+        base = root if os.path.isdir(root) else os.path.dirname(root)
+        semgrep = cmp.load_semgrep(args.semgrep, base)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    d = cmp.compare(report, semgrep, tolerance=max(0, args.tolerance), any_cwe=args.any_cwe,
+                    feedback=fb.load_feedback(args.root or base or "."), min_semgrep=args.semgrep_min_severity)
+    if args.format == "json":
+        text = json.dumps(d, indent=2) + "\n"
+    elif args.format == "markdown":
+        text = cmp.render_markdown(d)
+    else:
+        text = cmp.render_text(d, max(0, args.limit))
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        print(f"wrote {args.output}", file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+    return EXIT_OK
 
 
 def _print_routes(args) -> int:
@@ -770,6 +818,8 @@ def main(argv=None) -> int:
         return _print_routes(args)
     if args.command == "checklist":
         return _print_checklist(args)
+    if args.command == "compare":
+        return _compare_semgrep(args)
     if args.command not in ("scan", "secrets"):
         _parser().print_help()
         return EXIT_ERROR

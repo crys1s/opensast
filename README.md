@@ -730,6 +730,30 @@ then the AI-only leads. JSON has `triage` on each finding plus `triage` and `tri
 top. SARIF puts the annotation in `properties.opensast.triage` and never in `suppressions`,
 which upload actions may dismiss automatically.
 
+## Comparing with Semgrep
+
+`opensast compare` reads an OpenSAST JSON report and Semgrep's output (`--json` or `--sarif`) and
+lists the difference: the Semgrep findings OpenSAST did not report, and the OpenSAST findings that
+AI triage, or a human with `opensast triage review`, confirmed as true positives and Semgrep did
+not report. It also counts the findings both tools reported, the both-reported findings triage
+judged false positive, and the OpenSAST-only findings by verdict.
+
+```bash
+opensast scan app -f json -o report.json --save-facts --fail-on NEVER
+opensast scan app --triage --triage-only report.json -f json -o triaged.json
+semgrep scan --config p/default --json -o semgrep.json app
+opensast compare triaged.json --semgrep semgrep.json              # text; -f markdown or -f json
+opensast compare triaged.json --semgrep semgrep.json -f markdown -o delta.md
+```
+
+Two findings match when they are in the same file, within `--tolerance` lines (2; OpenSAST's trace
+lines count, as Semgrep may report the source), and their CWEs are compatible (equal or in one
+family, such as 89 and 564). A finding with no CWE matches on location alone; `--any-cwe` ignores
+CWEs. Semgrep's paths may be absolute or relative to another folder. `--semgrep-min-severity
+WARNING` leaves out Semgrep's INFO findings. A human's decision in
+`.opensast/triage-feedback.jsonl` wins over the AI's verdict. "Semgrep only" is what OpenSAST
+missed or Semgrep's noise: read it before counting it as a miss.
+
 ## CI integration
 
 `.github/workflows/sast.yml` runs the tests and the scan, fails the build on high-severity
@@ -1189,6 +1213,7 @@ opensast/
   rules.py                rule catalogue: CWEs, severity, OWASP category, remediation
   coverage.py             the Mend SAST CWE list and per-language coverage
   checklists.py           OWASP WSTG test ids and API Top 10 2023 risks per rule (--checklist, opensast checklist)
+  compare.py              opensast compare: the delta between a report and Semgrep's JSON or SARIF output
   routes/                 route inventory and access-control checks (SAST-ACL-*, SAST-RATE-001, opensast routes)
     model.py              Route, Inventory, the guard/owner/lookup patterns, bracket and string helpers
     extract_py.py         Flask, Flask-RESTful, FastAPI, Django, DRF, aiohttp (on the AST)
