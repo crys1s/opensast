@@ -12,6 +12,13 @@ critical checklist questions, `--activity-log`, human feedback and `opensast tri
 `docs/AI_AGENT_PROGRESS.md`). `claude/parallel-jobs` (`--jobs`, uncommitted in `opensast-jobs`) is
 not merged, on the owner's word. Every other branch was already in `autonomous`.
 
+### `--triage-min-severity` (16 November)
+
+Triage can be limited by severity: `--triage-min-severity HIGH`, or `min_severity` in `[triage]`
+(default INFO, everything). Findings below it are left out before grouping, stay in the report
+without a verdict, and are counted in the summary (`below_severity`; the dry run says how many it
+would leave out). Code triage (`--triage-code`) is unaffected. Two tests in `tests/test_triage.py`.
+
 ### `opensast compare`: the delta against Semgrep (16 November)
 
 New subcommand (`opensast/compare.py`, `tests/test_compare.py`, 7 tests): an OpenSAST JSON report

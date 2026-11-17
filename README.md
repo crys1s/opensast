@@ -701,7 +701,9 @@ is optional). `--ai-provider anthropic` uses `ANTHROPIC_API_KEY` instead.
 **Cost.** Prompt caching covers the system prompt, the checklists and the repository summary.
 Verdicts are cached in `.opensast/triage-cache.sqlite`, so a re-run on unchanged code makes no
 model calls. `--triage-budget-usd` (10) stops calling models at that metered cost, and
-`--triage-max-findings` (200) caps the finding groups. Findings with the same rule, file and
+`--triage-max-findings` (200) caps the finding groups, and `--triage-min-severity HIGH` (or
+`min_severity` in `[triage]`) sends only findings at or above a severity; the rest stay in the
+report without a verdict and the summary counts them. Findings with the same rule, file and
 code are triaged once. `--ai-dry-run` prints an estimate. The summary line reports calls, tokens,
 cache-read tokens and the metered cost.
 
@@ -715,6 +717,7 @@ escalate = ["unsure", "high"]       # or "always", "never"
 min_confidence = 0.7
 max_tool_calls = 5
 max_findings = 200
+min_severity = "INFO"         # e.g. "HIGH": only high and critical go to the model
 budget_usd = 10
 send_paths_exclude = ["**/secrets/**", "**/*.pem", ".env*"]
 

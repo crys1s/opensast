@@ -241,6 +241,9 @@ def _parser() -> argparse.ArgumentParser:
     tr.add_argument("--triage-max-tool-calls", type=int, metavar="N", help="tool calls per finding (default 5)")
     tr.add_argument("--triage-max-findings", type=int, metavar="N",
                     help="finding groups triaged, most severe first (default 200)")
+    tr.add_argument("--triage-min-severity", choices=["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"],
+                    help="only send findings at or above this severity to the model (default INFO: all); the "
+                         "rest stay in the report without a verdict")
     tr.add_argument("--triage-budget-usd", type=float, metavar="USD",
                     help="stop calling models at this metered cost (default 10)")
     tr.add_argument("--triage-cache", metavar="FILE",

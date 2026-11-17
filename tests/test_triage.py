@@ -448,6 +448,13 @@ class Config(unittest.TestCase):
             with self.assertRaises(ValueError):
                 config.read_config(self.write(body))
 
+    def test_min_severity(self):
+        o = config.from_config(config.read_config(self.write('[triage]\nmin_severity = "high"\n')))
+        self.assertEqual(o.min_severity, "HIGH")
+        self.assertEqual(TriageOptions().min_severity, "INFO")
+        with self.assertRaises(ValueError):
+            config.from_config({"min_severity": "urgent"})
+
     def test_escalate_values(self):
         with self.assertRaises(ValueError):
             config.from_config({"escalate": ["never", "high"]})
@@ -537,6 +544,26 @@ class CLI(Base):
         self.assertIn("cost estimate", err)
         self.assertIn("model check: model fast us.anthropic.claude-haiku-5-5: available", err)
         self.assertFalse(os.path.exists(os.path.join(SAMPLES, "vulnerable", ".opensast")))
+
+    def test_min_severity_leaves_lower_findings_out(self):
+        from opensast.models import Severity
+        from opensast.triage.prefilter import below_severity, eligible, prefilter
+        result = scan(os.path.join(SAMPLES, "vulnerable"), ScanOptions())
+        all_groups, _, _ = prefilter(result.findings, 10_000)
+        high, _, _ = prefilter(result.findings, 10_000, min_severity="HIGH")
+        self.assertTrue(high and len(high) < len(all_groups))
+        self.assertTrue(all(f.severity >= Severity.HIGH for g in high for f in g.findings))
+        lower = [f for f in result.findings if eligible(f) and f.severity < Severity.HIGH]
+        self.assertEqual(below_severity(result.findings, "HIGH"), len(lower))
+        self.assertTrue(lower)
+        fake = self.fake(lambda r, n: self.fail("a dry run must not call the model"))
+        code, out, err = self.run_cli("scan", os.path.join(SAMPLES, "vulnerable"), "--triage", "--ai-dry-run",
+                                      "--triage-min-severity", "HIGH", "--fail-on", "NEVER", "-f", "json")
+        self.assertEqual((code, fake.requests), (0, []))
+        t = json.loads(out)["triage"]
+        self.assertEqual((t["min_severity"], t["below_severity"]), ("HIGH", len(lower)))
+        self.assertIn(f"leave out {len(lower)} finding(s) below HIGH", err)
+        self.assertEqual(err.count("--- would send for f-"), len(high))
 
     def test_dry_run_never_contains_secrets(self):
         for sample in ("vulnerable", "safe"):

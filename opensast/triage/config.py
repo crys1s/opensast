@@ -29,7 +29,8 @@ CACHE_WRITE_FACTOR = 1.25
 
 _TRIAGE_KEYS = {"enabled", "region", "model_fast", "model_strong", "escalate", "min_confidence", "max_tool_calls",
                 "max_findings", "budget_usd", "concurrency", "send_paths_exclude", "provider", "aws_profile", "cache",
-                "code", "prices"}
+                "code", "prices", "min_severity"}
+SEVERITIES = ("INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL")
 _CODE_KEYS = {"enabled", "max_candidates", "auto_rerun", "noise_cap"}
 _FORBIDDEN = ("key", "secret", "token", "password", "credential")
 
@@ -47,6 +48,7 @@ class TriageOptions:
     min_confidence: float = 0.7
     max_tool_calls: int = 5
     max_findings: int = 200
+    min_severity: str = "INFO"              # findings below it are not sent (--triage-min-severity)
     budget_usd: float = 10.0
     concurrency: int = 4
     send_paths_exclude: Tuple[str, ...] = DEFAULT_EXCLUDES
@@ -156,6 +158,11 @@ def from_config(section: dict) -> TriageOptions:
         o.max_tool_calls = _num(s, "max_tool_calls", section["max_tool_calls"], int, 0, 50)
     if "max_findings" in section:
         o.max_findings = _num(s, "max_findings", section["max_findings"], int, 0)
+    if "min_severity" in section:
+        v = str(section["min_severity"]).upper()
+        if v not in SEVERITIES:
+            raise ValueError(f"{s}: min_severity must be one of {', '.join(SEVERITIES)}")
+        o.min_severity = v
     if "budget_usd" in section:
         o.budget_usd = _num(s, "budget_usd", section["budget_usd"], float, 0.0)
     if "concurrency" in section:
@@ -215,6 +222,8 @@ def apply_cli(o: TriageOptions, args) -> TriageOptions:
         o.max_tool_calls = _num("cli", "--triage-max-tool-calls", g("triage_max_tool_calls"), int, 0, 50)
     if g("triage_max_findings") is not None:
         o.max_findings = _num("cli", "--triage-max-findings", g("triage_max_findings"), int, 0)
+    if g("triage_min_severity"):
+        o.min_severity = str(g("triage_min_severity")).upper()
     if g("triage_budget_usd") is not None:
         o.budget_usd = _num("cli", "--triage-budget-usd", g("triage_budget_usd"), float, 0.0)
     if g("triage_cache") is not None:

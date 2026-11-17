@@ -8,6 +8,8 @@
 * Highest severity first; ``--triage-max-findings`` caps the groups after de-duplication. When
   there are more groups than the cap, a quarter of it (``COVERAGE_SHARE``) is kept for
   coverage-tier findings, which are all low confidence and would otherwise never be reached.
+* ``--triage-min-severity`` leaves out findings below a severity before grouping; they stay in
+  the report without a verdict and are counted apart (``below_severity``).
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Iterable, List, Optional, Set, Tuple
 
-from ..models import Finding
+from ..models import Finding, Severity
 
 SKIP_CATEGORIES = {"secrets", "dependencies", "review"}
 COVERAGE_SHARE = 0.25
@@ -49,14 +51,26 @@ def order(f: Finding):
     return (-int(f.severity), -int(f.confidence), f.file, f.line, f.rule.id)
 
 
+def below_severity(findings: Iterable[Finding], min_severity: str = "INFO",
+                   baseline: Optional[Set[str]] = None) -> int:
+    """Findings that would be triaged but are below ``min_severity``."""
+    floor = Severity[min_severity.upper()]
+    return sum(1 for f in findings if eligible(f, baseline) and f.severity < floor)
+
+
 def prefilter(findings: Iterable[Finding], max_groups: int,
-              baseline: Optional[Set[str]] = None) -> Tuple[List[Group], List[Group], int]:
-    """(groups to triage, groups over the limit, findings never sent)."""
+              baseline: Optional[Set[str]] = None,
+              min_severity: str = "INFO") -> Tuple[List[Group], List[Group], int]:
+    """(groups to triage, groups over the limit, findings never sent). Findings below
+    ``min_severity`` are left out and not counted here (see ``below_severity``)."""
     groups: dict = {}
     dropped = 0
+    floor = Severity[min_severity.upper()]
     for f in sorted(findings, key=order):
         if not eligible(f, baseline):
             dropped += 1
+            continue
+        if f.severity < floor:
             continue
         k = group_key(f)
         groups.setdefault(k, Group(k)).findings.append(f)

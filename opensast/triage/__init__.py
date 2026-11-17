@@ -24,7 +24,7 @@ from ..models import Finding, Severity
 from . import agent, cache as cache_mod, code_triage, context, prompts, repo_summary, verdict
 from .bedrock import BudgetStop, Client, TriageError, check_models
 from .config import TriageOptions
-from .prefilter import Group, prefilter
+from .prefilter import Group, below_severity, prefilter
 from .tools import Tools, TriageWorkspace
 
 __all__ = ["TriageOptions", "TriageSummary", "TriageError", "run", "counts_for_fail_on"]
@@ -54,6 +54,8 @@ class TriageSummary:
     not_investigated: int = 0       # budget or provider stops: never reviewed, whatever the verdict says
     over_limit: int = 0
     not_sent: int = 0
+    min_severity: str = "INFO"
+    below_severity: int = 0          # findings left out by --triage-min-severity
     meter: dict = field(default_factory=dict)
     code: Optional[dict] = None
     errors: List[str] = field(default_factory=list)
@@ -71,6 +73,8 @@ class TriageSummary:
             d = self.dry_run
             est = d.get("estimate", {})
             parts = [f"AI triage (dry run, {models}): would triage {d.get('groups', 0)} group(s)"]
+            if self.below_severity:
+                parts.append(f"leave out {self.below_severity} finding(s) below {self.min_severity}")
             if d.get("code") is not None:
                 parts.append(f"review {d['code'].get('candidates', 0)} code candidate(s)")
             parts.append(f"estimated cost about ${est.get('total_usd', 0):.2f}; nothing was sent")
@@ -86,6 +90,8 @@ class TriageSummary:
                 parts.append(f"{self.escalated} escalated")
             if self.over_limit:
                 parts.append(f"{self.over_limit} group(s) over --triage-max-findings not triaged")
+            if self.below_severity:
+                parts.append(f"{self.below_severity} finding(s) below {self.min_severity} not sent")
         else:
             parts.append(f"AI triage ({models})")
         if self.code:
@@ -197,8 +203,10 @@ def run(result, opts: TriageOptions, scan_opts=None, baseline: Optional[Set[str]
 
 
 def _triage_findings(result, opts, summary, client, cache, ws, tools, routes, summary_text, baseline):
-    groups, over, dropped = prefilter(result.findings, opts.max_findings, baseline)
+    groups, over, dropped = prefilter(result.findings, opts.max_findings, baseline, opts.min_severity)
     summary.over_limit, summary.not_sent = len(over), dropped
+    summary.min_severity = opts.min_severity
+    summary.below_severity = below_severity(result.findings, opts.min_severity, baseline)
     system = prompts.triage_system(summary_text)
     specs = (Tools.specs() if opts.max_tool_calls > 0 else []) + [prompts.SUBMIT_VERDICT]
     lock = threading.Lock()
@@ -312,8 +320,10 @@ def _dry_run(result, opts, summary, ws, tools, routes, summary_text, scan_opts, 
     seeds = []
     high = 0
     if opts.findings:
-        groups, over, dropped = prefilter(result.findings, opts.max_findings, baseline)
+        groups, over, dropped = prefilter(result.findings, opts.max_findings, baseline, opts.min_severity)
         summary.over_limit, summary.not_sent = len(over), dropped
+        summary.min_severity = opts.min_severity
+        summary.below_severity = below_severity(result.findings, opts.min_severity, baseline)
         for g in groups:
             bundle = context.seed_bundle(g.rep, ws, routes, len(g.findings))
             text = context.seed_message(bundle, opts.max_tool_calls)
