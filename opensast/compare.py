@@ -214,11 +214,13 @@ def load_semgrep(path: str, root: str = "") -> List[dict]:
             continue
         meta = extra.get("metadata") or {}
         line = int((res.get("start") or {}).get("line") or 1)
+        code = str(extra.get("lines") or "").rstrip()
         out.append({"rule": res.get("check_id", "?"), "file": rel_to(res.get("path", ""), root),
                     "line": line, "end_line": int((res.get("end") or {}).get("line") or line),
                     "cwes": sorted(_cwes(meta.get("cwe"))),
                     "severity": str(extra.get("severity") or "WARNING").upper(),
-                    "message": " ".join(str(extra.get("message") or "").split())})
+                    "message": " ".join(str(extra.get("message") or "").split()),
+                    **({"code": code} if code and code != "requires login" else {})})
     return out
 
 
@@ -294,6 +296,11 @@ def compare(report: dict, semgrep: List[dict], tolerance: int = 2, any_cwe: bool
             shared_fp.append(dict(s, opensast=[_os_row(osf[i]["finding"], osf[i]["file"], *verdict_of(osf[i]["finding"], feedback)) for i in hits]))
 
     key = lambda r: (-SEMGREP_LEVEL.get(r.get("severity", ""), _OS_LEVEL.get(r.get("severity", ""), 0)), r["file"], r["line"])
+    matched = []
+    for s, hits in both:
+        matched.append(dict(s, opensast=[{"rule": osf[i]["finding"].get("rule_id"), "line": osf[i]["finding"].get("line"),
+                                          "verdict": verdict_of(osf[i]["finding"], feedback)[0]} for i in hits]))
+    _add_code(sg_only + matched, root)
     triaged = any((f.get("triage") or {}).get("verdict") for f in report.get("findings") or [])
     return {
         "target": report.get("target"),
@@ -306,10 +313,31 @@ def compare(report: dict, semgrep: List[dict], tolerance: int = 2, any_cwe: bool
                    "opensast_only_by_verdict": dict(verdicts), "both_false_positive": len(shared_fp)},
         "semgrep_only_by_cwe": _by_cwe(sg_only),
         "semgrep_only": sorted(sg_only, key=key),
+        "semgrep_matched": sorted(matched, key=key),
         "confirmed_opensast_only": sorted(confirmed, key=key),
         "unconfirmed_opensast_only": sorted(unconfirmed, key=key),
         "both_false_positive": sorted(shared_fp, key=key),
     }
+
+
+def _add_code(rows: List[dict], root: str, most: int = 6) -> None:
+    """The code at each Semgrep finding, from the scanned files when Semgrep's output has none."""
+    cache: Dict[str, Optional[List[str]]] = {}
+    for r in rows:
+        if r.get("code") or not root:
+            continue
+        if r["file"] not in cache:
+            try:
+                with open(os.path.join(root, r["file"]), encoding="utf-8", errors="replace") as fh:
+                    cache[r["file"]] = fh.read().splitlines()
+            except OSError:
+                cache[r["file"]] = None
+        lines = cache[r["file"]]
+        if lines:
+            start, end = r["line"], min(max(r["end_line"], r["line"]), r["line"] + most - 1)
+            code = "\n".join(lines[start - 1:end]).rstrip()
+            if code:
+                r["code"] = code
 
 
 _OS_LEVEL = {"INFO": 1, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
@@ -520,4 +548,20 @@ def result_from_report(data: dict):
                         float(summ.get("duration_seconds") or 0.0))
     result.ai_summary = data.get("ai_summary")
     result.triage_leads = list(data.get("triage_leads") or [])
+    result.triage = _summary("opensast.triage", "TriageSummary", data.get("triage"))
+    result.review = _summary("opensast.review", "ReviewSummary", data.get("review"))
     return result
+
+
+def _summary(module: str, name: str, d):
+    """A dataclass summary back from its to_dict(), for its line() in the page; None if it does not fit."""
+    if not isinstance(d, dict):
+        return None
+    import dataclasses
+    import importlib
+    try:
+        cls = getattr(importlib.import_module(module), name)
+        names = {f.name for f in dataclasses.fields(cls)}
+        return cls(**{k: v for k, v in d.items() if k in names})
+    except Exception:                                  # noqa: BLE001
+        return None

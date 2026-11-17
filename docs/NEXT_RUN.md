@@ -12,6 +12,26 @@ critical checklist questions, `--activity-log`, human feedback and `opensast tri
 `docs/AI_AGENT_PROGRESS.md`). `claude/parallel-jobs` (`--jobs`, uncommitted in `opensast-jobs`) is
 not merged, on the owner's word. Every other branch was already in `autonomous`.
 
+### HTML report tabs (17 November)
+
+`reporters/html.py`: the page has CSS-only tabs (radio buttons, so it works without its script):
+OpenSAST findings, then with `opensast compare` Semgrep findings, Semgrep found and OpenSAST did
+not, and OpenSAST found and Semgrep did not (confirmed); then coverage tier, AI-only leads, and
+OWASP / CWEs / errors. Each findings tab has its own filter and two views, By file and By finding
+(grouped by rule; the findings are rendered in both, so a page is about twice as large). compare
+now re-renders the page from the report's data (`compare.result_from_report`, with the triage and
+review summaries) instead of inserting a section; an older page without data still gets the
+section. The delta keeps `semgrep_matched` (each with the OpenSAST findings it matched) and the
+code at each Semgrep line (Semgrep's `extra.lines`, else read from the scanned file).
+
+### Several reports from one scan (17 November)
+
+`-f` and `-o` of `scan` and `secrets` are repeatable (`_resolve_outputs` in `cli.py`): they pair
+in order into `args.outputs`, and an `-o` without its own `-f` takes the format from its extension
+(.json, .html, .md, .sarif; otherwise text). Before, a second pair silently replaced the first, and
+`-o report.json` alone wrote a text report. Several `-f` without `-o`, more `-f` than `-o`, or two
+reports to one file are refused. `tests/test_cli_reports.py`, 4 tests.
+
 ### compare reads HTML reports (17 November)
 
 `opensast compare REPORT.html --semgrep FILE` reads an HTML report: `-f html` now embeds the JSON

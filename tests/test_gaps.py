@@ -218,7 +218,9 @@ class GapTriage(unittest.TestCase):
         self.assertEqual(d["gap_triage"]["verdicts"], {"false_positive": 1})
         with open(os.path.join(self.root, "report.semgrep.html"), encoding="utf-8") as fh:
             page = fh.read()
-        self.assertIn("Confirmed true positives Semgrep did not report (1)", page)
+        self.assertIn('<label for="tab-confirmed">OpenSAST found, Semgrep did not (1)</label>', page)
+        self.assertIn("Gap triage: false positive", page)
+        self.assertIn("Gap triage reviewed 1 of 1", page)
         self.assertIn("AI: true positive", page, "the new verdicts are on the findings too")
         with open(os.path.join(self.root, "delta.md"), encoding="utf-8") as fh:
             self.assertIn("semgrep.noise", fh.read())

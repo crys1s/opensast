@@ -1,6 +1,7 @@
 """HTML report: one self-contained page (no external files, scripts or fonts), so it opens
 offline, can be attached to a ticket and is safe to archive. Every value from the scanned code
-is HTML-escaped; the small inline script only filters the list and the page works without it.
+is HTML-escaped. Tabs and the By file / By finding views are CSS only; the small inline script only
+filters the lists, and the page works without it.
 """
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ import json
 from .. import __version__, rules
 from . import json_report
 from .common import (COVERAGE_NOTE, COVERAGE_TITLE, LEADS_NOTE, LEADS_TITLE, SEVERITY_ORDER, TRIAGE_LABEL,
-                     VERDICT_LABEL, by_file, found_via_note, generated_at, owasp_label, split_tier, triage_head)
+                     VERDICT_LABEL, by_file, found_via_note, generated_at, ordered, owasp_label, split_tier, triage_head)
 
 CSS = """
 :root{--bg:#fbfbfa;--fg:#1d1d1f;--muted:#6b6b70;--line:#e3e3e0;--card:#fff;--code:#f4f4f2;
@@ -53,14 +54,33 @@ a{color:var(--low)}
 # The JSON report, embedded so the page can be read back (opensast compare REPORT.html); a data block, never run.
 DATA_ID = "opensast-data"
 
+
+TABS_CSS = """
+.tabs{margin-top:28px}.tabs>input,.views>input{position:absolute;opacity:0;pointer-events:none}
+.tabs>label{display:inline-block;padding:8px 14px;margin:0 4px 0 0;border:1px solid var(--line);border-bottom:none;
+border-radius:8px 8px 0 0;background:var(--code);color:var(--muted);cursor:pointer;font-size:14px}
+.tabs>input:checked+label{background:var(--card);color:var(--fg);font-weight:600;box-shadow:inset 0 3px 0 var(--low)}
+.tabs>input:focus-visible+label,.views>input:focus-visible+label{outline:2px solid var(--low)}
+.panel{display:none;border:1px solid var(--line);border-radius:0 8px 8px 8px;background:var(--card);padding:4px 18px 18px}
+.panel>h2:first-child{margin-top:18px}
+.views{margin-top:10px}.views>label{display:inline-block;padding:4px 12px;border:1px solid var(--line);font-size:13px;
+cursor:pointer;color:var(--muted);background:var(--bg)}.views>label.v1{border-radius:999px 0 0 999px}
+.views>label.v2{border-radius:0 999px 999px 0;margin-left:-1px}.views>input:checked+label{color:var(--fg);
+background:var(--code);font-weight:600}.view{display:none}.vf:checked~.by-file,.vg:checked~.by-group{display:block}
+section.group>h3,section.file-sg>h3{font-family:inherit;word-break:normal}section.group>h3 .note{font-weight:400}
+.sev-ERROR{--c:var(--high)}.sev-WARNING{--c:var(--med)}.sev-INFO{--c:var(--info)}
+.match{color:var(--ok)}.miss{color:var(--crit)}
+"""
+
 JS = """
-(function(){var q=document.getElementById('q'),s=document.getElementById('sev'),n=document.getElementById('shown');
-function run(){var t=q.value.toLowerCase(),v=s.value,k=0;document.querySelectorAll('details.f').forEach(function(d){
-var ok=(!v||d.dataset.sev===v)&&(!t||d.dataset.text.indexOf(t)>=0);d.style.display=ok?'':'none';if(ok)k++;});
-document.querySelectorAll('section.file').forEach(function(sec){var any=sec.querySelector('details.f:not([style*="none"])');
-sec.style.display=any?'':'none';});n.textContent=k;}q.addEventListener('input',run);s.addEventListener('change',run);
-document.getElementById('expand').addEventListener('click',function(){document.querySelectorAll('details.f').forEach(
-function(d){if(d.style.display!=='none')d.open=true;});});})();
+(function(){document.querySelectorAll('.panel').forEach(function(p){var q=p.querySelector('.q'),
+s=p.querySelector('.sev'),n=p.querySelector('.shown'),x=p.querySelector('.expand');if(!q)return;
+function run(){var t=q.value.toLowerCase(),v=s.value,k=0;p.querySelectorAll('.view details.f').forEach(function(d){
+var ok=(!v||d.dataset.sev===v)&&(!t||d.dataset.text.indexOf(t)>=0);d.style.display=ok?'':'none';
+if(ok&&d.closest('.by-file'))k++;});p.querySelectorAll('.view section').forEach(function(sec){
+sec.style.display=sec.querySelector('details.f:not([style*="none"])')?'':'none';});if(n)n.textContent=k;}
+q.addEventListener('input',run);s.addEventListener('change',run);x.addEventListener('click',function(){
+p.querySelectorAll('.view details.f').forEach(function(d){if(d.style.display!=='none')d.open=true;});});});})();
 """
 
 
@@ -104,20 +124,21 @@ def _leads(leads) -> str:
             + "".join(items))
 
 
-def _finding(f) -> str:
+def _finding(f, show_file: bool = False, note: str = "") -> str:
     t = getattr(f, "triage", None) or {}
     owasp = rules.owasp_code(f.rule)
     text = " ".join([f.file, f.rule.id, f.rule.name, f.rule.cwe_id, f.message]).lower()
+    where = f"{f.file}:{f.line}" if show_file else f"line {f.line}"
     parts = [f'<details class="f sev-{f.severity.name}{" supp" if f.suppressed else ""}" data-sev="{f.severity.name}" '
              f'data-text="{e(text)}">',
              f'<summary><span class="badge">{f.severity.name}</span><span class="title">{e(f.rule.name)}</span>'
-             f'<span class="where">line {f.line}</span>'
+             f'<span class="where">{e(where)}</span>'
              + ('<span class="note">suppressed</span>' if f.suppressed else "")
              + (f'<span class="note">review: {e(VERDICT_LABEL.get(f.review["verdict"], f.review["verdict"]))}</span>'
                 if f.review else "")
              + (f'<span class="note">AI: {e(TRIAGE_LABEL.get(t["verdict"], t["verdict"]))}</span>'
                 if t.get("verdict") else "")
-             + ('<span class="note">via proposed rule</span>' if t.get("found_via") else "") + "</summary>",
+             + ('<span class="note">via proposed rule</span>' if t.get("found_via") else "") + note + "</summary>",
              '<div class="body">',
              f'<div class="tags">{e(f.rule.id)} · <a href="https://cwe.mitre.org/data/definitions/{f.rule.cwe}.html" '
              f'rel="noopener noreferrer">{e(f.rule.cwe_id)}</a>' + (f" · OWASP {e(owasp)}" if owasp else "")
@@ -159,13 +180,234 @@ def _finding(f) -> str:
     return "".join(parts)
 
 
-def render(result, **_) -> str:
+# ---------------------------------------------------------------- tabs, views and controls
+
+def _tabs(tabs) -> str:
+    """CSS-only tabs (radio buttons): the page works without its script. tabs: [(id, label, html)]."""
+    if not tabs:
+        return ""
+    heads = "".join(f'<input type="radio" name="tabs" id="tab-{tid}"{" checked" if i == 0 else ""}>'
+                    f'<label for="tab-{tid}">{label}</label>' for i, (tid, label, _) in enumerate(tabs))
+    css = ",".join(f"#tab-{tid}:checked~#panel-{tid}" for tid, _, _ in tabs) + "{display:block}"
+    panels = "".join(f'<div class="panel" id="panel-{tid}">{body}</div>' for tid, _, body in tabs)
+    return f'<style>{css}</style><div class="tabs">{heads}{panels}</div>'
+
+
+def _views(pid: str, by_file: str, by_group: str) -> str:
+    return (f'<div class="views"><input type="radio" class="vf" name="view-{pid}" id="view-{pid}-f" checked>'
+            f'<label class="v1" for="view-{pid}-f">By file</label>'
+            f'<input type="radio" class="vg" name="view-{pid}" id="view-{pid}-g">'
+            f'<label class="v2" for="view-{pid}-g">By finding</label>'
+            f'<div class="view by-file">{by_file}</div><div class="view by-group">{by_group}</div></div>')
+
+
+def _controls(levels, shown: int, what: str = "file, rule, CWE or text") -> str:
+    opts = "".join(f'<option value="{e(v)}">{e(v.title())}</option>' for v in levels)
+    return ('<div class="controls"><input class="q" type="search" placeholder="Filter by ' + e(what) + '">'
+            f'<select class="sev"><option value="">All severities</option>{opts}</select>'
+            '<button class="expand" type="button" style="font:inherit;padding:6px 12px;border-radius:8px;'
+            'border:1px solid var(--line);background:var(--card);color:var(--fg)">Expand all</button>'
+            f'<span class="note" style="align-self:center"><span class="shown">{shown}</span> shown</span></div>')
+
+
+def _group_head(title: str, count: int, extra: str = "") -> str:
+    return f"<h3>{title} <span class='note'>{count} finding{'s' if count != 1 else ''}{extra}</span></h3>"
+
+
+def _opensast_views(pid: str, findings, notes=None) -> str:
+    """The findings by file (as before) and by finding: one group per rule, most severe first."""
+    notes = notes or {}
+    by_f = "".join(f'<section class="file"><h3>{e(path)}</h3>'
+                   + "".join(_finding(f, note=notes.get(id(f), "")) for f in fs) + "</section>"
+                   for path, fs in by_file(findings).items())
+    groups = {}
+    for f in ordered(findings):
+        groups.setdefault(f.rule.id, []).append(f)
+    order = sorted(groups.values(), key=lambda fs: (-max(int(f.severity) for f in fs), -len(fs), fs[0].rule.id))
+    by_g = "".join(f'<section class="group">'
+                   + _group_head(f"{e(fs[0].rule.name)} <span class='note'>{e(fs[0].rule.id)} · {e(fs[0].rule.cwe_id)}</span>",
+                                 len(fs))
+                   + "".join(_finding(f, show_file=True, note=notes.get(id(f), "")) for f in fs) + "</section>"
+                   for fs in order)
+    return _views(pid, by_f, by_g)
+
+
+def _findings_panel(pid: str, findings, title: str, intro: str = "", notes=None) -> str:
+    if not findings:
+        return f"<h2>{e(title)}</h2>{intro}<p>No findings.</p>"
+    return (f"<h2>{e(title)} ({len(findings)})</h2>{intro}"
+            + _controls([s.name for s in SEVERITY_ORDER], len(findings)) + _opensast_views(pid, findings, notes))
+
+
+# ---------------------------------------------------------------- Semgrep (opensast compare)
+
+SEMGREP_LEVELS = ("ERROR", "WARNING", "INFO")
+WHY_LABEL = {"missing_source": "missing source", "missing_sink": "missing sink", "wrong_sanitiser": "wrong sanitiser",
+             "flow_lost": "flow lost", "missing_rule": "missing rule", "unsupported": "unsupported", "other": "other"}
+
+
+def _short_rule(rule: str) -> str:
+    parts = [p for p in str(rule).split(".") if p]
+    return parts[-1] if parts else str(rule)
+
+
+def _cwe_links(cwes) -> str:
+    return ", ".join(f'<a href="https://cwe.mitre.org/data/definitions/{int(c)}.html" rel="noopener noreferrer">'
+                     f"CWE-{int(c)}</a>" for c in (cwes or [])[:3]) or "no CWE"
+
+
+def _gap_box(g: dict) -> str:
+    bits = [g["verdict"].replace("_", " ")]
+    if g.get("why_missed"):
+        bits.append(WHY_LABEL.get(g["why_missed"], g["why_missed"]))
+    if g.get("engine_confirmed"):
+        bits.append("engine-confirmed")
+    out = [f'<div class="box v-{e(g["verdict"])}"><span class="k">Gap triage: {e(", ".join(bits))}</span>'
+           + (f" <span class='note'>confidence {float(g['confidence']):.2f}</span>" if g.get("confidence") is not None else "")]
+    if g.get("downgrade"):
+        out.append(f"<div class='note'>downgraded: {e(g['downgrade'])}</div>")
+    if g.get("reason"):
+        out.append(f"<div>{e(g['reason'])}</div>")
+    ev = g.get("evidence") or []
+    if ev:
+        out.append("<ul>" + "".join(f"<li><code>{e(x.get('file', ''))}:{e(x.get('line', ''))}</code> "
+                                    f"<code>{e(x.get('quote', ''))}</code></li>" for x in ev[:4]) + "</ul>")
+    for k in ("source", "sink"):
+        p = g.get(k) or {}
+        if p.get("line"):
+            out.append(f"<div><span class='k'>{k.title()}:</span> <code>{e(p.get('file', ''))}:{e(p['line'])}</code> "
+                       f"<code>{e(p.get('callee') or p.get('quote', ''))}</code>"
+                       + (" <em>unverified</em>" if p.get("unverified") else "") + "</div>")
+    if g.get("engine_change"):
+        out.append(f"<div><span class='k'>Engine change:</span> {e(g['engine_change'])}</div>")
+    if g.get("engine_check"):
+        out.append(f"<div class='note'>engine check: {e(g['engine_check'])}</div>")
+    if g.get("proposal"):
+        out.append(f"<div class='note'>proposed pack entry {e(g['proposal'])}: opensast packs approve {e(g['proposal'])}</div>")
+    return "".join(out) + "</div>"
+
+
+def _sg_card(s: dict, show_file: bool, gap=None) -> str:
+    sev = s.get("severity") or "WARNING"
+    sev = sev if sev in SEMGREP_LEVELS else "WARNING"
+    matched = s.get("opensast") or []
+    text = " ".join([s["file"], s["rule"], s.get("message", ""), " ".join(f"cwe-{c}" for c in s.get("cwes") or [])])
+    if gap and gap.get("verdict"):
+        text += " " + gap["verdict"] + " " + (gap.get("why_missed") or "")
+    where = f"{s['file']}:{s['line']}" if show_file else f"line {s['line']}"
+    if matched:
+        state = '<span class="note match">also OpenSAST: ' + e(", ".join(f"{m['rule']} (line {m['line']})"
+                                                                         for m in matched[:3])) + "</span>"
+    else:
+        state = '<span class="note miss">OpenSAST missed</span>'
+    if gap and gap.get("verdict"):
+        state += f'<span class="note">AI: {e(gap["verdict"].replace("_", " "))}</span>'
+    parts = [f'<details class="f sev-{sev}" data-sev="{sev}" data-text="{e(text.lower())}">'
+             f'<summary><span class="badge">{e(sev)}</span><span class="title">{e(_short_rule(s["rule"]))}</span>'
+             f'<span class="where">{e(where)}</span>{state}</summary><div class="body">'
+             f'<div class="tags">Semgrep · <code>{e(s["rule"])}</code> · {_cwe_links(s.get("cwes"))}</div>']
+    if s.get("message"):
+        parts.append(f"<div>{e(s['message'])}</div>")
+    if s.get("code"):
+        parts.append(f"<pre><code>{e(s['code'])}</code></pre>")
+    if matched:
+        parts.append("<div class='k'>Matched OpenSAST findings</div><ul>" + "".join(
+            f"<li><code>{e(m['rule'])}</code> line {e(m['line'])}"
+            + (f" · {e(m['verdict'].replace('_', ' '))}" if m.get("verdict") and m["verdict"] != "not_triaged" else "")
+            + "</li>" for m in matched) + "</ul>")
+    if gap:
+        parts.append(_gap_box(gap))
+    parts.append("</div></details>")
+    return "".join(parts)
+
+
+def _sg_views(pid: str, rows, gaps) -> str:
+    def gap(s):
+        return gaps.get((s["rule"], s["file"], s["line"]))
+    files = {}
+    for s in rows:
+        files.setdefault(s["file"], []).append(s)
+    by_f = "".join(f'<section class="file-sg"><h3 style="font-family:ui-monospace,Menlo,Consolas,monospace">{e(path)}</h3>'
+                   + "".join(_sg_card(s, False, gap(s)) for s in sorted(rs, key=lambda r: r["line"])) + "</section>"
+                   for path, rs in sorted(files.items()))
+    groups = {}
+    for s in rows:
+        groups.setdefault(s["rule"], []).append(s)
+    rank = {v: i for i, v in enumerate(SEMGREP_LEVELS)}
+    order = sorted(groups.values(), key=lambda rs: (min(rank.get(r.get("severity"), 1) for r in rs), -len(rs), rs[0]["rule"]))
+    by_g = "".join('<section class="group">'
+                   + _group_head(f"{e(_short_rule(rs[0]['rule']))} <span class='note'>{e(rs[0]['rule'])} · "
+                                 f"{_cwe_links(rs[0].get('cwes'))}</span>", len(rs),
+                                 f" · {sum(1 for r in rs if not r.get('opensast'))} missed by OpenSAST"
+                                 if any(r.get("opensast") for r in rs) else "")
+                   + "".join(_sg_card(s, True, gap(s)) for s in sorted(rs, key=lambda r: (r["file"], r["line"])))
+                   + "</section>" for rs in order)
+    return _views(pid, by_f, by_g)
+
+
+def _sg_panel(pid: str, title: str, rows, gaps, intro: str = "") -> str:
+    if not rows:
+        return f"<h2>{e(title)}</h2>{intro}<p>None.</p>"
+    return (f"<h2>{e(title)} ({len(rows)})</h2>{intro}"
+            + _controls(SEMGREP_LEVELS, len(rows), "file, Semgrep rule, CWE, message or verdict") + _sg_views(pid, rows, gaps))
+
+
+def _compare_tabs(result, cmp: dict, semgrep_name: str, delta_md: str):
+    """The Semgrep tabs: every Semgrep finding, what OpenSAST missed, and the confirmed true positives Semgrep missed."""
+    c = cmp["counts"]
+    gt = cmp.get("gap_triage") or {}
+    gaps = {(r["semgrep"]["rule"], r["semgrep"]["file"], r["semgrep"]["line"]): r
+            for r in gt.get("reviews") or [] if r.get("semgrep")}
+    key = lambda r: (r["file"], r["line"], r["rule"])
+    everything = sorted(list(cmp.get("semgrep_matched") or []) + list(cmp["semgrep_only"]), key=key)
+    src = f" from <code>{e(semgrep_name)}</code>" if semgrep_name else ""
+    match_note = (f"A Semgrep finding matches an OpenSAST one in the same file, within {cmp['settings']['tolerance']} "
+                  "lines (OpenSAST's data-flow lines count) and with a compatible CWE.")
+    sg_intro = (f'<div class="note">Every Semgrep finding{src}: {c["both"]} also reported by OpenSAST, '
+                f'{c["semgrep_only"]} not. {match_note}</div>')
+    tiles = "".join(f'<div class="tile"><b>{n}</b><span>{e(k)}</span></div>' for k, n in (
+        ("Semgrep findings", c["semgrep"]), ("Both tools", c["both"]), ("Semgrep only", c["semgrep_only"]),
+        ("OpenSAST only", c["opensast_only"]),
+        ("OpenSAST only, confirmed", c["opensast_only_by_verdict"].get("true_positive", 0))))
+    if gaps:
+        v = gt.get("verdicts") or {}
+        gap_note = (f"Gap triage reviewed {gt.get('reviewed', len(gaps))} of {gt.get('candidates', c['semgrep_only'])}: "
+                    f"{v.get('true_positive', 0)} true positive (OpenSAST missed it), {v.get('false_positive', 0)} false "
+                    f"positive (Semgrep noise), {v.get('needs_human', 0)} needs human; "
+                    f"{gt.get('engine_confirmed', 0)} confirmed by an engine re-run. AI verdicts: read the code before acting.")
+    else:
+        gap_note = "Run compare with --triage-gaps (or --triage-delta) for the agent's verdict on each."
+    only_intro = (f'<div class="note">What Semgrep reported and OpenSAST did not: misses for engine work, or Semgrep '
+                  f'noise. {match_note} {gap_note}'
+                  + (f" The engine work list is <code>{e(delta_md)}</code>." if delta_md else "") + "</div>"
+                  f'<div class="tiles" style="margin-bottom:12px">{tiles}</div>')
+    tabs = [("semgrep", f"Semgrep findings ({len(everything)})", _sg_panel("sg", "Semgrep findings", everything, gaps, sg_intro)),
+            ("semgrep-only", f"Semgrep found, OpenSAST did not ({len(cmp['semgrep_only'])})",
+             _sg_panel("sgo", "Semgrep found, OpenSAST did not", cmp["semgrep_only"], gaps, only_intro))]
+    conf = cmp.get("confirmed_opensast_only") or []
+    if conf:
+        want = {(r["rule"], r["file"], r["line"]) for r in conf}
+        fs = [f for f in result.findings if (f.rule.id, f.file, f.line) in want]
+        intro = ('<div class="note">OpenSAST findings Semgrep did not report that AI triage, or a human with '
+                 'opensast triage review, confirmed as true positives.</div>')
+        tabs.append(("confirmed", f"OpenSAST found, Semgrep did not ({len(fs)})",
+                     _findings_panel("conf", fs, "OpenSAST found, Semgrep did not", intro)))
+    return tabs
+
+
+# ---------------------------------------------------------------- the page
+
+def render(result, compare=None, semgrep_name: str = "", delta_md: str = "", **_) -> str:
+    """The report page; with ``compare`` (opensast compare's delta) it adds the Semgrep tabs."""
     s = result.summary()
     tiles = "".join(f'<div class="tile sev sev-{sev.name}"><b>{s["by_severity"].get(sev.name, 0)}</b>'
                     f'<span>{sev.name.title()}</span></div>' for sev in SEVERITY_ORDER)
     tiles = f'<div class="tile"><b>{s["findings"]}</b><span>Findings</span></div>' + tiles + \
         f'<div class="tile"><b>{s["files_scanned"]}</b><span>Files scanned</span></div>'
-    body = [f'<main><h1>OpenSAST report</h1><div class="meta">Target <code>{e(result.root)}</code> · '
+    if compare:
+        tiles += f'<div class="tile"><b>{compare["counts"]["semgrep"]}</b><span>Semgrep findings</span></div>'
+    title = "OpenSAST report" + (" with Semgrep comparison" if compare else "")
+    body = [f'<main><h1>{title}</h1><div class="meta">Target <code>{e(result.root)}</code> · '
             f'{e(generated_at())} · {s["duration_seconds"]} s · OpenSAST {e(__version__)}</div>',
             f'<div class="tiles">{tiles}</div>']
     ai = getattr(result, "ai_summary", None)
@@ -180,6 +422,25 @@ def render(result, **_) -> str:
     if triage is not None:
         body.append(f'<h2>AI triage</h2><div class="box">{e(triage.line())}</div><div class="note">Annotations only: '
                     "the engine's findings, severities and exit code are unchanged.</div>")
+
+    main, coverage = split_tier(result.findings)
+    notes = {}
+    if compare:
+        missed = {(r["rule"], r["file"], r["line"]) for r in compare.get("confirmed_opensast_only") or []}
+        missed |= {(r["rule"], r["file"], r["line"]) for r in compare.get("unconfirmed_opensast_only") or []}
+        for f in result.findings:
+            if not f.suppressed:
+                notes[id(f)] = ('<span class="note">not in Semgrep</span>' if (f.rule.id, f.file, f.line) in missed
+                                else '<span class="note match">also Semgrep</span>')
+    tabs = [("opensast", f"OpenSAST findings ({len(main)})", _findings_panel("os", main, "OpenSAST findings", notes=notes))]
+    if compare:
+        tabs += _compare_tabs(result, compare, semgrep_name, delta_md)
+    if coverage:
+        tabs.append(("coverage", f"{e(COVERAGE_TITLE)} ({len(coverage)})",
+                     _findings_panel("cov", coverage, COVERAGE_TITLE, f'<div class="note">{e(COVERAGE_NOTE)}</div>', notes)))
+    if getattr(result, "triage_leads", None):
+        tabs.append(("leads", f"{e(LEADS_TITLE)} ({len(result.triage_leads)})", _leads(result.triage_leads)))
+
     tables = []
     if s.get("by_owasp"):
         rows = "".join(f"<tr><td>{e(owasp_label(k))}</td><td class='n'>{v}</td></tr>" for k, v in s["by_owasp"].items())
@@ -192,31 +453,17 @@ def render(result, **_) -> str:
         top = sorted(s["by_cwe"].items(), key=lambda kv: -kv[1])[:12]
         rows = "".join(f"<tr><td>{e(k)}</td><td class='n'>{v}</td></tr>" for k, v in top)
         tables.append(f"<div><h2>Top CWEs</h2><table>{rows}</table></div>")
+    summary_tab = ""
     if tables:
-        body.append('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px">'
-                    + "".join(tables) + "</div>")
-    body.append(f'<h2>Findings (<span id="shown">{len(result.findings)}</span>)</h2>')
-    if result.findings:
-        opts = "".join(f'<option value="{sev.name}">{sev.name.title()}</option>' for sev in SEVERITY_ORDER)
-        body.append('<div class="controls"><input id="q" type="search" placeholder="Filter by file, rule, CWE or text">'
-                    f'<select id="sev"><option value="">All severities</option>{opts}</select>'
-                    '<button id="expand" type="button" style="font:inherit;padding:6px 12px;border-radius:8px;'
-                    'border:1px solid var(--line);background:var(--card);color:var(--fg)">Expand all</button></div>')
-        main, coverage = split_tier(result.findings)
-        for path, fs in by_file(main).items():
-            body.append(f'<section class="file"><h3>{e(path)}</h3>' + "".join(_finding(f) for f in fs) + "</section>")
-        if coverage:
-            body.append(f'<h2>{e(COVERAGE_TITLE)} ({len(coverage)})</h2><div class="note">{e(COVERAGE_NOTE)}</div>')
-            for path, fs in by_file(coverage).items():
-                body.append(f'<section class="file"><h3>{e(path)}</h3>' + "".join(_finding(f) for f in fs)
-                            + "</section>")
-    else:
-        body.append("<p>No findings.</p>")
-    if getattr(result, "triage_leads", None):
-        body.append(_leads(result.triage_leads))
+        summary_tab = ('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px">'
+                       + "".join(tables) + "</div>")
     if result.errors:
         rows = "".join(f"<tr><td><code>{e(x['file'])}</code></td><td>{e(x['error'])}</td></tr>" for x in result.errors)
-        body.append(f"<h2>Files not fully analysed</h2><table>{rows}</table>")
+        summary_tab += f"<h2>Files not fully analysed ({len(result.errors)})</h2><table>{rows}</table>"
+    if summary_tab:
+        tabs.append(("summary", "OWASP, CWEs and errors" if result.errors else "OWASP and CWEs", summary_tab))
+    body.append(_tabs(tabs))
+
     body.append(f"<footer>Generated by OpenSAST {e(__version__)}. Findings are leads to review, not a verdict on the "
                 f"code's security.</footer></main>")
     data = json.dumps(json.loads(json_report.render(result)), separators=(",", ":")).replace("<", "\\u003c")
@@ -224,5 +471,5 @@ def render(result, **_) -> str:
     return ("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' "
             "content='width=device-width,initial-scale=1'><meta http-equiv='Content-Security-Policy' "
             "content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:\">"
-            f"<title>OpenSAST report: {e(result.root)}</title><style>{CSS}</style></head><body>"
+            f"<title>OpenSAST report: {e(result.root)}</title><style>{CSS}{TABS_CSS}</style></head><body>"
             + "".join(body) + f"<script>{JS}</script></body></html>\n")

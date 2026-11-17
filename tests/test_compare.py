@@ -142,6 +142,10 @@ def run():
 """
 
 
+def panel(page: str, tab: str) -> str:
+    return page.split(f'<div class="panel" id="panel-{tab}">', 1)[1].split('<div class="panel"', 1)[0]
+
+
 class HtmlReport(unittest.TestCase):
     """compare REPORT.html: the page's embedded data, the Semgrep section and delta.md."""
 
@@ -186,23 +190,38 @@ class HtmlReport(unittest.TestCase):
         page_path = os.path.join(self.dir, "report.semgrep.html")
         with open(page_path, encoding="utf-8") as fh:
             page = fh.read()
-        self.assertEqual(page.count('id="semgrep-delta"'), 1)
-        self.assertLess(page.index('id="semgrep-delta"'), page.index("<h2>Findings ("))
-        self.assertIn("semgrep.debug-&lt;b&gt;", page)
-        self.assertIn("Flask app &lt;debug&gt;", page)
-        self.assertNotIn("semgrep.os-system", page, "matched findings are not listed")
-        self.assertIn("<code>delta.md</code>", page)
+        # tabs, in order: OpenSAST findings, Semgrep findings, Semgrep found and OpenSAST did not
+        labels = [page.index(f'<label for="tab-{t}">') for t in ("opensast", "semgrep", "semgrep-only", "summary")]
+        self.assertEqual(labels, sorted(labels))
+        self.assertIn('<label for="tab-semgrep">Semgrep findings (2)</label>', page)
+        self.assertIn('<label for="tab-semgrep-only">Semgrep found, OpenSAST did not (1)</label>', page)
+        self.assertEqual(page.count('id="tab-opensast" checked'), 1)
+        everything, only = panel(page, "semgrep"), panel(page, "semgrep-only")
+        self.assertIn("semgrep.os-system", everything)
+        self.assertIn("also OpenSAST: SAST-CMDI-001 (line 10)", everything)
+        self.assertNotIn("semgrep.os-system", only, "matched findings are not in the missed tab")
+        self.assertIn("semgrep.debug-&lt;b&gt;", only)
+        self.assertIn("Flask app &lt;debug&gt;", only)
+        self.assertIn("app = Flask(__name__)", only, "the code at the Semgrep line, from the scanned file")
+        self.assertIn("<code>delta.md</code>", only)
+        self.assertIn("also Semgrep", panel(page, "opensast"))
+        # both views of each findings tab
+        for p, n in (("opensast", 1), ("semgrep", 2), ("semgrep-only", 1)):
+            body = panel(page, p)
+            self.assertIn("By file</label>", body)
+            self.assertIn("By finding</label>", body)
+            self.assertEqual(body.count("<details class=\"f "), 2 * n, p)
         with open(os.path.join(self.dir, "delta.md"), encoding="utf-8") as fh:
             md = fh.read()
         self.assertIn("## Semgrep found, OpenSAST did not (1)", md)
         with open(self.html, encoding="utf-8") as fh:
-            self.assertNotIn("semgrep-delta", fh.read(), "the original report is left alone")
+            self.assertNotIn("tab-semgrep", fh.read(), "the original report is left alone")
         # in place, twice: one section, replaced
         self.run_compare("--html-out", self.html)
         self.run_compare("--html-out", self.html)
         with open(self.html, encoding="utf-8") as fh:
             page = fh.read()
-        self.assertEqual(page.count('id="semgrep-delta"'), 1)
+        self.assertEqual(page.count('id="panel-semgrep-only"'), 1)
         self.assertEqual(cmp.load_opensast(self.html)["target"], os.path.abspath(self.code))
 
     def test_older_page_is_read_from_the_markup(self):
@@ -218,6 +237,8 @@ class HtmlReport(unittest.TestCase):
         out, err = self.run_compare()
         self.assertIn("predates the embedded data", err)
         self.assertIn("Semgrep only: 1", out)
+        with open(os.path.join(self.dir, "report.semgrep.html"), encoding="utf-8") as fh:
+            self.assertIn('id="semgrep-delta"', fh.read(), "an older page keeps its markup and gets a section")
 
     def test_json_report_gets_the_page_too(self):
         rep = os.path.join(self.dir, "r.json")
@@ -226,8 +247,7 @@ class HtmlReport(unittest.TestCase):
             self.assertEqual(main(["compare", rep, "--semgrep", self.sem]), 0)
         with open(os.path.join(self.dir, "r.semgrep.html"), encoding="utf-8") as fh:
             page = fh.read()
-        self.assertIn('id="semgrep-delta"', page)
-        self.assertIn("semgrep.debug-&lt;b&gt;", page)
+        self.assertIn("semgrep.debug-&lt;b&gt;", panel(page, "semgrep-only"))
         self.assertIn("<span class=\"title\">command-injection</span>", page, "the findings are rendered from the JSON report")
         self.assertEqual(cmp.load_opensast(os.path.join(self.dir, "r.semgrep.html"))["target"],
                          os.path.abspath(self.code))
@@ -264,7 +284,7 @@ class HtmlReport(unittest.TestCase):
         self.assertIn("not JSON (it starts with 'no findings')", err)
         text_rep = os.path.join(self.dir, "text.json")
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            main(["scan", self.code, "-o", text_rep, "--fail-on", "NEVER", "--progress", "off"])
+            main(["scan", self.code, "-f", "text", "-o", text_rep, "--fail-on", "NEVER", "--progress", "off"])
         code, err = run(text_rep, sem)
         self.assertNotEqual(code, 0)
         self.assertIn("text.json", err)

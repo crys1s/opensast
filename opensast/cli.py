@@ -28,9 +28,14 @@ EXIT_OK, EXIT_FINDINGS, EXIT_ERROR = 0, 1, 2
 
 def _common(s: argparse.ArgumentParser, fail_default: str = "high", confidence_default: str = "low"):
     out = s.add_argument_group("report")
-    out.add_argument("-f", "--format", choices=sorted(RENDERERS), default="text",
-                     help="text (terminal, the default), html (a page to open or share), markdown (pull requests, wikis), json, or sarif (GitHub code scanning, IDEs)")
-    out.add_argument("-o", "--output", help="write the report to this file instead of stdout")
+    out.add_argument("-f", "--format", choices=sorted(RENDERERS), action="append",
+                     help="text (terminal, the default), html (a page to open or share), markdown (pull requests, "
+                          "wikis), json, or sarif (GitHub code scanning, IDEs). Repeat with -o for several reports "
+                          "from one scan: -f json -o r.json -f html -o r.html")
+    out.add_argument("-o", "--output", action="append",
+                     help="write the report to this file instead of stdout; repeatable, the n-th -o takes the n-th "
+                          "-f, and an -o without its own -f takes the format from its extension (.json, .html, "
+                          ".md, .sarif; otherwise text)")
     out.add_argument("--color", choices=["auto", "always", "never"], default="auto")
     out.add_argument("--show-suppressed", action="store_true", help="include findings suppressed inline")
     flt = s.add_argument_group("which findings to report")
@@ -94,6 +99,7 @@ examples:
   opensast scan .                                  scan the current directory, text report
   opensast scan src -f sarif -o opensast.sarif     SARIF for GitHub code scanning or an IDE
   opensast scan . -f html -o report.html           a report to open in a browser or attach to a ticket
+  opensast scan . -f json -o r.json -f html -o r.html   both reports from one scan
   opensast scan . -f markdown -o report.md         a report for a pull-request comment or a wiki
   opensast scan . --min-severity high --fail-on critical
   opensast scan . --owasp A03 --cwe 89,79          only injection, SQLi and XSS findings
@@ -448,14 +454,15 @@ def _compare_files(args, report: dict, d: dict, html_in: bool) -> None:
         fh.write(gaps.render_markdown(d["gap_triage"], d) if d.get("gap_triage") else cmp.render_markdown(d))
     print(f"wrote {md_path}", file=sys.stderr)
     html_path = args.html_out or os.path.splitext(os.path.abspath(args.report))[0] + ".semgrep.html"
-    if html_in and not d.get("opensast_triage"):
-        with open(args.report, encoding="utf-8") as fh:
-            page = fh.read()
-    else:
-        # a JSON report, or new verdicts from --triage-delta: render the page from the report's data
-        page = html_report.render(cmp.result_from_report(report))
     rel_md = os.path.relpath(md_path, os.path.dirname(os.path.abspath(html_path)))
-    page = cmp.add_to_html(page, cmp.render_html_section(d, os.path.basename(args.semgrep), rel_md))
+    if report.get("from_markup"):
+        # an older page without its data: keep it and add the comparison as a section
+        with open(args.report, encoding="utf-8") as fh:
+            page = cmp.add_to_html(fh.read(), cmp.render_html_section(d, os.path.basename(args.semgrep), rel_md))
+    else:
+        # the page from the report's data, with the Semgrep tabs; re-running it replaces them
+        page = html_report.render(cmp.result_from_report(report), compare=d,
+                                  semgrep_name=os.path.basename(args.semgrep), delta_md=rel_md)
     with open(html_path, "w", encoding="utf-8") as fh:
         fh.write(page)
     print(f"wrote {html_path}", file=sys.stderr)
@@ -856,6 +863,36 @@ def _print_engines() -> int:
     return EXIT_OK
 
 
+EXT_FORMAT = {".json": "json", ".html": "html", ".htm": "html", ".md": "markdown", ".markdown": "markdown",
+              ".sarif": "sarif", ".txt": "text"}
+
+
+def _resolve_outputs(args) -> None:
+    """-f and -o are repeatable: pair them in order into ``args.outputs`` [(format, path)], an -o
+    without its own -f taking the format from its extension. ``args.format`` and ``args.output``
+    stay the first pair, for the code that reads them."""
+    fmts, paths = list(args.format or []), list(args.output or [])
+    for f in fmts:
+        if f not in RENDERERS:
+            raise ValueError(f"unknown format {f!r}; one of {', '.join(sorted(RENDERERS))}")
+    if not paths:
+        if len(fmts) > 1:
+            raise ValueError("several -f need an -o each: -f json -o report.json -f html -o report.html")
+        args.format, args.output, args.outputs = (fmts[0] if fmts else "text"), None, []
+        return
+    if len(fmts) > len(paths):
+        raise ValueError(f"{len(fmts)} -f but {len(paths)} -o: give each format its own -o")
+    outputs = []
+    for i, path in enumerate(paths):
+        fmt = fmts[i] if i < len(fmts) else EXT_FORMAT.get(os.path.splitext(path)[1].lower(), "text")
+        outputs.append((fmt, path))
+    seen = [os.path.abspath(p) for _, p in outputs]
+    if len(set(seen)) != len(seen):
+        raise ValueError("two reports would be written to the same file")
+    args.outputs = outputs
+    args.format, args.output = outputs[0]
+
+
 def _apply_config(parser, args, argv) -> None:
     """Defaults from a settings file (``--config`` or ./.opensast.toml) for the options the
     command line did not set. Keys are long option names, per command: ``[scan]``, ``[secrets]``."""
@@ -923,6 +960,7 @@ def main(argv=None) -> int:
     if args.command in ("scan", "secrets"):
         try:
             _apply_config(parser, args, argv)
+            _resolve_outputs(args)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return EXIT_ERROR
@@ -1097,18 +1135,23 @@ def main(argv=None) -> int:
         print(f"baseline with {len(result.findings)} finding(s) written to {args.write_baseline}", file=sys.stderr)
         return EXIT_OK
 
-    use_color = args.color == "always" or (args.color == "auto" and not args.output and sys.stdout.isatty())
     shown = _triage_view(result, getattr(args, "triage_show", None))
-    report = RENDERERS[args.format](shown, color=use_color, show_trace=not getattr(args, "no_trace", False))
-    if args.output:
-        with open(args.output, "w", encoding="utf-8") as fh:
-            fh.write(report)
-        print(f"{len(result.findings)} finding(s); report written to {args.output}", file=sys.stderr)
-        if getattr(args, "format", "") == "json" and getattr(result, "facts", None) and not getattr(args, "triage_only", None):
-            from . import facts as facts_mod
-            facts_mod.save(result.facts, result.root, args.output + facts_mod.SUFFIX)
+    show_trace = not getattr(args, "no_trace", False)
+    if getattr(args, "outputs", None) is None:
+        _resolve_outputs(args)
+    outputs = args.outputs
+    if outputs:
+        for fmt, path in outputs:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(RENDERERS[fmt](shown, color=args.color == "always", show_trace=show_trace))
+            print(f"{len(result.findings)} finding(s); {fmt} report written to {path}", file=sys.stderr)
+            if fmt == "json" and getattr(result, "facts", None) and not getattr(args, "triage_only", None):
+                from . import facts as facts_mod
+                facts_mod.save(result.facts, result.root, path + facts_mod.SUFFIX)
     else:
-        sys.stdout.write(report)
+        fmt = args.format
+        use_color = args.color == "always" or (args.color == "auto" and sys.stdout.isatty())
+        sys.stdout.write(RENDERERS[fmt](shown, color=use_color, show_trace=show_trace))
 
     if args.fail_on != "NEVER":
         threshold = Severity[args.fail_on]

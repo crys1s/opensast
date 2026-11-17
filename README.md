@@ -116,10 +116,17 @@ opensast scan . -f html -o opensast-report.html      # open in a browser; one se
 opensast scan . -f markdown -o opensast-report.md    # for a pull request, an issue or a wiki
 opensast scan . -f sarif -o opensast.sarif           # GitHub code scanning, VS Code SARIF viewer
 opensast scan . -f json -o opensast.json             # for scripts and dashboards
+opensast scan . -f json -o r.json -f html -o r.html  # several reports from one scan
 ```
 
-The HTML report has a summary by severity, OWASP category and CWE, a search box and a
-severity filter, and every finding with its code, data flow and fix. It needs no internet
+`-f` and `-o` repeat: the n-th `-o` takes the n-th `-f`, and an `-o` without its own `-f` takes
+the format from its extension (`.json`, `.html`, `.md`, `.sarif`; anything else is text), so
+`-o r.json -o r.html` works too.
+
+The HTML report has a summary by severity, and tabs: the findings, then (when present) the
+coverage tier and AI-only leads, then OWASP categories, CWEs and files not analysed. Each list of
+findings has a search box, a severity filter and two views: **By file** and **By finding** (one
+group per rule, most severe first). Every finding shows its code, data flow and fix. It needs no internet
 connection and escapes all scanned code, so it is safe to open whatever the code contains.
 
 ### 6. Everyday use
@@ -753,11 +760,13 @@ opensast compare triaged.html --semgrep semgrep.json              # an HTML repo
 Besides printing the comparison, `compare` writes two files beside the report (`--no-files` writes
 neither):
 
-- `REPORT.semgrep.html`, the HTML report with a section **Semgrep found, OpenSAST did not**
-  before its findings: counts, then each missed finding with its rule, CWE, location and message,
-  and the agent's verdict when gap triage ran (`--html-out FILE`; an HTML report's own path
-  updates it in place, and a later comparison replaces the section). From a JSON report the page
-  is rendered from the report's data.
+- `REPORT.semgrep.html`, the HTML report with Semgrep tabs: **OpenSAST findings** (each marked
+  "also Semgrep" or "not in Semgrep"), **Semgrep findings** (all of them, with the OpenSAST
+  findings each matched), **Semgrep found, OpenSAST did not** (counts, the missed findings with the
+  code at each line and the agent's verdict when gap triage ran) and, when triage confirmed any,
+  **OpenSAST found, Semgrep did not**. Each has the By file and By finding views. The page is
+  rendered from the report's data, so a later comparison replaces the tabs (`--html-out FILE`; an
+  HTML report's own path updates it in place).
 - `delta.md`, the delta as Markdown for engine work (`--delta-md FILE`).
 
 HTML reports embed their findings as JSON for this; an older page is read back from its markup,
