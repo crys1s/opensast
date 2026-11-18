@@ -324,6 +324,8 @@ def main():
         extra = a.opensast_args.split() + t.get("args", [])
         if a.triage and a.tool == "opensast" and "--triage" not in extra:
             extra.append("--triage")
+        if a.triage and a.tool == "opensast" and "--triage-min-severity" not in extra:
+            extra += ["--triage-min-severity", "INFO"]     # the triage gate scores every labelled finding
         if t.get("models") and not a.no_project_packs:
             extra += ["--models", str(HERE / t["models"])]   # the target's own helpers, see bench/packs/
         scanned = prepare(t, src)

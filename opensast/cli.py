@@ -248,8 +248,8 @@ def _parser() -> argparse.ArgumentParser:
     tr.add_argument("--triage-max-findings", type=int, metavar="N",
                     help="finding groups triaged, most severe first (default 200)")
     tr.add_argument("--triage-min-severity", choices=["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"],
-                    help="only send findings at or above this severity to the model (default INFO: all); the "
-                         "rest stay in the report without a verdict")
+                    help="only send findings at or above this severity to the model (default MEDIUM: "
+                         "critical, high and medium; INFO sends all); the rest stay in the report without a verdict")
     tr.add_argument("--triage-budget-usd", type=float, metavar="USD",
                     help="stop calling models at this metered cost (default 10)")
     tr.add_argument("--triage-cache", metavar="FILE",
@@ -375,6 +375,12 @@ def _parser() -> argparse.ArgumentParser:
                     help="triage both sides of the delta: --triage-gaps for the Semgrep-only findings, and AI "
                          "triage of the OpenSAST-only findings that have no verdict yet, so the confirmed true "
                          "positives Semgrep missed are known. One --triage-budget-usd covers both")
+    gp.add_argument("--gap-min-severity", choices=["INFO", "WARNING", "ERROR"],
+                    help="only review Semgrep-only findings at or above this Semgrep severity (default ERROR; "
+                         "INFO reviews all)")
+    gp.add_argument("--triage-min-severity", choices=["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"],
+                    help="with --triage-delta: only triage OpenSAST-only findings at or above this severity "
+                         "(default MEDIUM)")
     gp.add_argument("--gap-max", type=int, default=50, metavar="N",
                     help="review at most N Semgrep-only findings, most severe first (default 50)")
     gp.add_argument("--config", metavar="FILE", help="settings file (default: ./.opensast.toml)")
@@ -534,8 +540,9 @@ def _triage_delta(args, report: dict, d: dict, base: str, delta):
         for item in rep.dry_run:
             print(f"\n--- would send for {item['gap_id']} ({item['rule']} at {item['location']}) ---\n{item['request']}",
                   file=sys.stderr)
-        print(f"\ngap triage (dry run): would review {len(rep.dry_run)} of {rep.candidates} Semgrep-only finding(s); "
-              "nothing was sent or written", file=sys.stderr)
+        below = f"; {rep.below_severity} below {rep.min_severity} left out" if rep.below_severity else ""
+        print(f"\ngap triage (dry run): would review {len(rep.dry_run)} of {rep.candidates} Semgrep-only finding(s)"
+              f"{below}; nothing was sent or written", file=sys.stderr)
         return EXIT_OK, True, d
     d["gap_triage"] = rep.to_dict()
     print(rep.line(), file=sys.stderr)

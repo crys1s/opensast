@@ -374,7 +374,9 @@ def _compare_tabs(result, cmp: dict, semgrep_name: str, delta_md: str):
         gap_note = (f"Gap triage reviewed {gt.get('reviewed', len(gaps))} of {gt.get('candidates', c['semgrep_only'])}: "
                     f"{v.get('true_positive', 0)} true positive (OpenSAST missed it), {v.get('false_positive', 0)} false "
                     f"positive (Semgrep noise), {v.get('needs_human', 0)} needs human; "
-                    f"{gt.get('engine_confirmed', 0)} confirmed by an engine re-run. AI verdicts: read the code before acting.")
+                    f"{gt.get('engine_confirmed', 0)} confirmed by an engine re-run"
+                    + (f"; {gt['below_severity']} below {gt.get('min_severity', 'ERROR')} not sent (--gap-min-severity)"
+                       if gt.get("below_severity") else "") + ". AI verdicts: read the code before acting.")
     else:
         gap_note = "Run compare with --triage-gaps (or --triage-delta) for the agent's verdict on each."
     only_intro = (f'<div class="note">What Semgrep reported and OpenSAST did not: misses for engine work, or Semgrep '

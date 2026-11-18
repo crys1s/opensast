@@ -67,9 +67,21 @@ triage needs a scan). The workflow commands given on 16 November did; the overvi
 
 
 Triage can be limited by severity: `--triage-min-severity HIGH`, or `min_severity` in `[triage]`
-(default INFO, everything). Findings below it are left out before grouping, stay in the report
+(default MEDIUM since 17 November, on the owner's word: critical, high and medium; INFO for
+everything). Gap triage has its own floor on Semgrep's severities, `--gap-min-severity` /
+`gap_min_severity` (default ERROR: WARNING and INFO are counted as not sent). Findings below it are left out before grouping, stay in the report
 without a verdict, and are counted in the summary (`below_severity`; the dry run says how many it
 would leave out). Code triage (`--triage-code`) is unaffected. Two tests in `tests/test_triage.py`.
+
+### Fixes from a real-project Semgrep delta (17 November)
+
+- PHP/Laravel: `DB::connection('name')->select(...)` (and `statement`, `insert`, ...) is now an SQL
+  sink. A `[[returns]]` entry in `packs/php/laravel.toml` types `DB::connection()` as
+  `Illuminate\Database\Connection`; the probe twins in `tests/probes/modern/*/lara.php` cover it.
+- compare: CWE-295/297 and CWE-311/319 are one family, so OpenSAST's SAST-CRYPTO-004 on
+  `CURLOPT_SSL_VERIFYPEER, false` pairs with Semgrep's `curl-ssl-verifypeer-off` (CWE-319).
+- Default gate unchanged. The rest of that delta was project wrappers (a project pack), WARNING
+  `unlink-use` and `http://` links in vendored samples (not shipped: too noisy).
 
 ### `opensast compare`: the delta against Semgrep (16 November)
 

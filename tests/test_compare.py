@@ -291,5 +291,14 @@ class HtmlReport(unittest.TestCase):
         self.assertIn("-f json -o FILE.json", err)
 
 
+class Families(unittest.TestCase):
+    def test_tls_verification_and_cleartext_pair(self):
+        """Semgrep files curl VERIFYPEER=false under CWE-319; OpenSAST under CWE-295."""
+        from opensast.compare import family
+        self.assertIn(319, family([295]))
+        self.assertIn(295, family([319]))
+        self.assertNotIn(89, family([295]))
+
+
 if __name__ == "__main__":
     unittest.main()

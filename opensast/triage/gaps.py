@@ -165,6 +165,8 @@ class GapReport:
     reviews: List[dict] = field(default_factory=list)
     candidates: int = 0
     not_reviewed: int = 0
+    min_severity: str = "ERROR"
+    below_severity: int = 0          # Semgrep-only findings below --gap-min-severity, never sent
     cached: int = 0
     escalated: int = 0
     proposals: int = 0
@@ -181,6 +183,7 @@ class GapReport:
 
     def to_dict(self) -> dict:
         return {"candidates": self.candidates, "reviewed": len(self.reviews), "not_reviewed": self.not_reviewed,
+                "min_severity": self.min_severity, "below_severity": self.below_severity,
                 "verdicts": self.counts(), "cached": self.cached, "escalated": self.escalated,
                 "proposals": self.proposals, "engine_confirmed": self.engine_confirmed,
                 "cost_usd": round(self.cost_usd, 4), "errors": self.errors, "reviews": self.reviews,
@@ -191,7 +194,8 @@ class GapReport:
         return (f"gap triage: {len(self.reviews)} of {self.candidates} Semgrep-only finding(s) reviewed: "
                 f"{c.get('true_positive', 0)} true positive (OpenSAST missed them), {c.get('false_positive', 0)} false "
                 f"positive (Semgrep noise), {c.get('needs_human', 0)} needs human; {self.engine_confirmed} confirmed by an "
-                f"engine re-run; {self.cached} from cache; about ${self.cost_usd:.2f}")
+                f"engine re-run; {self.cached} from cache; about ${self.cost_usd:.2f}"
+                + (f"; {self.below_severity} below {self.min_severity} not sent" if self.below_severity else ""))
 
 
 class GapTriage:
@@ -399,6 +403,9 @@ class GapTriage:
         return self.rep
 
 
+SEMGREP_RANK = {"INFO": 1, "WARNING": 2, "ERROR": 3}
+
+
 def _default_scan_opts():
     from ..engine import ScanOptions
     return ScanOptions()
@@ -412,9 +419,16 @@ def run(result, opts, semgrep_only: List[dict], max_gaps: int = 50, scan_opts=No
     ws = TriageWorkspace(result.root, secret_lines, opts.send_paths_exclude)
     tools = Tools(ws, getattr(result, "routes", None), getattr(result, "facts", None))
     summary_text = repo_summary.build(result, getattr(scan_opts, "models", ()) or ())
+    floor_name = str(getattr(opts, "gap_min_severity", "INFO") or "INFO").upper()
+    floor = SEMGREP_RANK.get(floor_name, 1)
+    keep = [s for s in semgrep_only if SEMGREP_RANK.get(str(s.get("severity", "")).upper(), 2) >= floor]
+    below = len(semgrep_only) - len(keep)
+    semgrep_only = keep
     if opts.dry_run:
-        return GapTriage(result, opts, None, cache_mod.Cache(None), ws, tools, summary_text, scan_opts) \
+        rep = GapTriage(result, opts, None, cache_mod.Cache(None), ws, tools, summary_text, scan_opts) \
             .dry_run(semgrep_only, max_gaps)
+        rep.min_severity, rep.below_severity = floor_name, below
+        return rep
     client = client or Client(opts)
     cache = cache_mod.Cache(opts.cache_path(result.root))
     try:
@@ -423,6 +437,7 @@ def run(result, opts, semgrep_only: List[dict], max_gaps: int = 50, scan_opts=No
         rep = GapReport(errors=[str(exc)])
     finally:
         cache.close()
+    rep.min_severity, rep.below_severity = floor_name, below
     if client.stopped is not None and str(client.stopped) not in rep.errors:
         rep.errors.insert(0, str(client.stopped))
     return rep
@@ -468,6 +483,7 @@ def render_markdown(gaps: dict, delta: dict) -> str:
            f"| False positive: Semgrep noise, no engine work | {len(fp)} |",
            f"| Needs human | {len(nh)} |",
            f"| Not reviewed (cap, budget or unreadable file) | {gaps.get('not_reviewed', 0)} |",
+           f"| Below {gaps.get('min_severity', 'ERROR')}, not sent (--gap-min-severity) | {gaps.get('below_severity', 0)} |",
            f"| Confirmed true positives Semgrep missed (OpenSAST's side) | {len(delta.get('confirmed_opensast_only') or [])} |",
            "", f"Cost: about ${gaps.get('cost_usd', 0):.2f}.", ""]
     if tp:

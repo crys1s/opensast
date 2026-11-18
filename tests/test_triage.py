@@ -451,7 +451,8 @@ class Config(unittest.TestCase):
     def test_min_severity(self):
         o = config.from_config(config.read_config(self.write('[triage]\nmin_severity = "high"\n')))
         self.assertEqual(o.min_severity, "HIGH")
-        self.assertEqual(TriageOptions().min_severity, "INFO")
+        self.assertEqual(TriageOptions().min_severity, "MEDIUM")
+        self.assertEqual(TriageOptions().gap_min_severity, "ERROR")
         with self.assertRaises(ValueError):
             config.from_config({"min_severity": "urgent"})
 

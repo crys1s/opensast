@@ -124,7 +124,7 @@ class GapTriage(unittest.TestCase):
         return result, d
 
     def opts(self, **kw):
-        o = TriageOptions(findings=False, cache=None, concurrency=1, escalate=("never",))
+        o = TriageOptions(findings=False, cache=None, concurrency=1, escalate=("never",), gap_min_severity="INFO")
         for k, v in kw.items():
             setattr(o, k, v)
         return o
@@ -178,14 +178,15 @@ class GapTriage(unittest.TestCase):
         bedrock.transport = fake
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
-            self.assertEqual(main(["compare", rep_path, "--semgrep", sem, "--triage-gaps", "--ai-dry-run"]), 0)
+            self.assertEqual(main(["compare", rep_path, "--semgrep", sem, "--triage-gaps", "--ai-dry-run",
+                                   "--gap-min-severity", "INFO"]), 0)
         self.assertIn("--- would send for g-", err.getvalue())
         self.assertFalse(os.path.exists(os.path.join(self.root, "delta.md")))
         bedrock.transport = Fake(answer)
         md = os.path.join(self.root, "work.md")
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            self.assertEqual(main(["compare", rep_path, "--semgrep", sem, "--triage-gaps", "--triage-cache", "",
+            self.assertEqual(main(["compare", rep_path, "--semgrep", sem, "--triage-gaps", "--triage-cache", "", "--gap-min-severity", "INFO",
                                    "--improvements", md, "-f", "json"]), 0)
         self.assertEqual(json.loads(out.getvalue())["gap_triage"]["verdicts"], {"false_positive": 1})
         with open(md, encoding="utf-8") as fh:
@@ -209,7 +210,7 @@ class GapTriage(unittest.TestCase):
         bedrock.transport = Fake(handler)
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            self.assertEqual(main(["compare", rep_path, "--semgrep", sem, "--triage-delta", "--triage-cache", "",
+            self.assertEqual(main(["compare", rep_path, "--semgrep", sem, "--triage-delta", "--triage-cache", "", "--gap-min-severity", "INFO",
                                    "-f", "json"]), 0, err.getvalue())
         d = json.loads(out.getvalue())
         self.assertEqual(d["counts"]["opensast_only_by_verdict"], {"true_positive": 1}, err.getvalue())
@@ -224,6 +225,19 @@ class GapTriage(unittest.TestCase):
         self.assertIn("AI: true positive", page, "the new verdicts are on the findings too")
         with open(os.path.join(self.root, "delta.md"), encoding="utf-8") as fh:
             self.assertIn("semgrep.noise", fh.read())
+
+    def test_default_floors(self):
+        """By default gap triage reviews Semgrep ERROR only."""
+        result, d = self.delta()
+        fake = Fake(answer)
+        bedrock.transport = fake
+        rep = gaps.run(result, self.opts(gap_min_severity=TriageOptions().gap_min_severity), d["semgrep_only"], 50,
+                       self.scan_opts)
+        self.assertEqual((rep.candidates, rep.below_severity, rep.min_severity), (1, 1, "ERROR"))
+        self.assertEqual(rep.counts(), {"true_positive": 1}, "the WARNING finding is not sent")
+        self.assertIn("1 below ERROR not sent", rep.line())
+        self.assertIn("| Below ERROR, not sent (--gap-min-severity) | 1 |", gaps.render_markdown(rep.to_dict(), d))
+        self.assertEqual(len(fake.requests), 1)
 
 
 if __name__ == "__main__":

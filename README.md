@@ -708,9 +708,10 @@ is optional). `--ai-provider anthropic` uses `ANTHROPIC_API_KEY` instead.
 **Cost.** Prompt caching covers the system prompt, the checklists and the repository summary.
 Verdicts are cached in `.opensast/triage-cache.sqlite`, so a re-run on unchanged code makes no
 model calls. `--triage-budget-usd` (10) stops calling models at that metered cost, and
-`--triage-max-findings` (200) caps the finding groups, and `--triage-min-severity HIGH` (or
-`min_severity` in `[triage]`) sends only findings at or above a severity; the rest stay in the
-report without a verdict and the summary counts them. Findings with the same rule, file and
+`--triage-max-findings` (200) caps the finding groups, and `--triage-min-severity` (or
+`min_severity` in `[triage]`; default MEDIUM, so critical, high and medium) sends only findings at
+or above a severity; the rest stay in the report without a verdict and the summary counts them.
+`--triage-min-severity INFO` sends everything. Findings with the same rule, file and
 code are triaged once. `--ai-dry-run` prints an estimate. The summary line reports calls, tokens,
 cache-read tokens and the metered cost.
 
@@ -724,7 +725,8 @@ escalate = ["unsure", "high"]       # or "always", "never"
 min_confidence = 0.7
 max_tool_calls = 5
 max_findings = 200
-min_severity = "INFO"         # e.g. "HIGH": only high and critical go to the model
+min_severity = "MEDIUM"       # the default; "HIGH": only high and critical; "INFO": everything
+gap_min_severity = "ERROR"    # compare --triage-gaps: Semgrep severities sent (INFO, WARNING, ERROR)
 budget_usd = 10
 send_paths_exclude = ["**/secrets/**", "**/*.pem", ".env*"]
 
@@ -796,6 +798,9 @@ opensast compare triaged.json --semgrep semgrep.json --triage-gaps --gap-max 50 
 opensast compare report.html --semgrep semgrep.json --triage-delta --triage-budget-usd 10   # both sides
 ```
 
+- Only Semgrep **ERROR** findings are sent by default (`--gap-min-severity WARNING` or `INFO` for
+  more; `gap_min_severity` in `[triage]`), and with `--triage-delta` only OpenSAST-only findings of
+  MEDIUM and above (`--triage-min-severity`). The rest are counted as not sent.
 - Each finding gets a verdict: true positive (OpenSAST missed it), false positive (Semgrep noise) or
   needs human, with quoted evidence checked as in `--triage` (a quote not in what the model was
   shown, or not at its line, makes it needs human). The strong model takes over per
