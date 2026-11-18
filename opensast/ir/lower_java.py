@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from .il import (Assign, BinOp, Branch, Build, Call, Compare, Const, FunctionIL, LoadAttr, LoadSub,
                  Operand, Raise, Return, StoreAttr, StoreSub, UnaryOp, Var)
@@ -609,6 +609,7 @@ class JavaClass:
     interfaces: List[str]
     fields: Dict[str, str] = field(default_factory=dict)         # name -> declared type
     constants: Dict[str, object] = field(default_factory=dict)   # static final literal fields
+    statics: Set[str] = field(default_factory=set)               # static fields (shared by every instance)
     methods: List[JavaMethod] = field(default_factory=list)
     outer: Optional["JavaClass"] = None
     namespace: str = ""                    # C#: the enclosing namespace (Java: the unit's package)
@@ -688,6 +689,8 @@ def _collect_classes(n, package: str, outer: Optional[JavaClass], out: List[Java
             for d in m.children_by_field_name("declarator"):
                 fname = text(d.child_by_field_name("name"))
                 cls.fields[fname] = ty
+                if "static" in mods.split():
+                    cls.statics.add(fname)
                 value = d.child_by_field_name("value")
                 if value is not None and value.type in _LITERALS and "static" in mods and "final" in mods:
                     cls.constants[fname] = literal(value)

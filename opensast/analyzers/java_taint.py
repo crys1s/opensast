@@ -28,6 +28,7 @@ import copy
 import os
 import math
 import re
+from collections import deque
 from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -39,7 +40,15 @@ from ..packs import java_model
 from .python_analyzer import SinkHit, Taint, merge
 from .python_taint_v2 import _NO, PASS_THROUGH_SINKS, FunctionAnalysisV2
 
-MAX_SUMMARY_ROUNDS = 6
+MAX_SUMMARY_ROUNDS = 6                 # safety stop: at most this many summarise() calls per method on average
+# library calls that write their argument into the receiver, on these stream and writer types
+WRITE_METHODS = frozenset({"writeObject", "writeUTF", "writeBytes", "writeChars", "write", "append", "print",
+                           "println", "writeUnshared"})
+WRITE_TYPES = frozenset({"java.io.ObjectOutput", "java.io.ObjectOutputStream", "java.io.DataOutput",
+                         "java.io.DataOutputStream", "java.io.OutputStream", "java.io.ByteArrayOutputStream",
+                         "java.io.Writer", "java.io.StringWriter", "java.io.CharArrayWriter",
+                         "java.io.BufferedWriter", "java.io.OutputStreamWriter", "java.io.PrintStream"})
+STATIC_PASSES = 3                      # rounds of collecting static-field writes and re-running
 THIS = -1                              # summary index of the receiver object
 # where a value inside quotes it cannot close is inert: SQL and XPath string literals, and
 # string literals in evaluated code. Not URLs, LDAP filters or shell commands (a backslash
@@ -127,12 +136,18 @@ class JSummary:
     sinks: Dict[int, List[SinkHit]] = field(default_factory=dict)
     source_return: Optional[Taint] = None
     source_object: Optional[Taint] = None          # untrusted data a constructor stores in the object
+    static_stores: Dict[int, frozenset] = field(default_factory=dict)   # parameter -> static fields it is stored in
+    # static field read (here or by a callee) -> (sanitised-for set if it reaches the return value, sink hits)
+    static_reads: Dict[Tuple[str, str], Tuple[Optional[frozenset], List[SinkHit]]] = field(default_factory=dict)
 
     def signature(self):
         return (tuple(sorted((k, tuple(sorted(v))) for k, v in self.returns.items())),
                 tuple(sorted((k, len(v)) for k, v in self.sinks.items())),
                 None if self.source_return is None else (self.source_return.sanitized, int(self.source_return.confidence)),
-                self.source_object is not None)
+                self.source_object is not None,
+                tuple(sorted((k, tuple(sorted(v))) for k, v in self.static_stores.items())),
+                tuple(sorted((k, None if r is None else tuple(sorted(r)), len(h))
+                             for k, (r, h) in self.static_reads.items())))
 
 
 class _Module:
@@ -188,6 +203,12 @@ class JavaProject:
         self.classes: Dict[str, JavaClass] = {}
         self.by_simple: Dict[str, List[JavaClass]] = {}
         self.unit_of: Dict[int, JavaUnit] = {}                       # id(class) -> unit
+        self.static_store: Dict[Tuple[str, str], Taint] = {}       # (class, field) -> untrusted data stored
+        self._static_writers: Dict[int, bool] = {}
+        self._static_reads_of: Dict[int, Set[Tuple[str, str]]] = {}
+        self._any_statics: Optional[bool] = None
+        self.global_statics = False                                  # the coverage pass: the project-wide store
+        self.summary_runs = 0                                        # summarise() calls, for tests and timing
         self.summaries: Dict[int, JSummary] = {}                    # id(method) -> summary
         self.main_runs: Dict[int, object] = {}
         self.errors: List[Tuple[str, str]] = []
@@ -709,32 +730,187 @@ class JavaProject:
                 self._too_deep(m, "types")
             except Exception as exc:
                 self._crash(m, "types", exc)
-        targets = [m for m in all_methods if id(m) in self.called]
-        for rnd in range(MAX_SUMMARY_ROUNDS):
-            changed = False
-            if targets:
-                tick = prog.ticker(f"{self.LANG}: call summaries, round {rnd + 1} (at most {MAX_SUMMARY_ROUNDS})",
-                                   len(targets), "methods")
-            for m in targets:
-                if prog.active:
-                    tick(self._where(m))
-                try:
-                    new = self.summarise(m)
-                except RecursionError:
-                    self._too_deep(m, "summary")
-                    new = JSummary()
-                except Exception as exc:
-                    self._crash(m, "summary", exc)
-                    new = JSummary()
-                old = self.summaries.get(id(m))
-                if old is None or old.signature() != new.signature():
-                    changed = True
-                self.summaries[id(m)] = new
-            if not changed:
-                break
-        else:
-            # stopped by the round limit: the cached runs may predate the last summaries
+        self.summarise_all(all_methods)
+        if not self.global_statics or not any(self.static_writes(m) for m in all_methods):
+            return
+        # The coverage pass: untrusted data written to a static field in any method is read back
+        # wherever no caller supplies the field (flow-insensitive, keyed by class and field).
+        # Writes often happen in entry points, which are not summarised, so every method is run
+        # once to collect them; when that found new ones, the summaries and runs are redone.
+        seen = None
+        for _ in range(STATIC_PASSES):
+            for m in all_methods:
+                if id(m) not in self.main_runs:
+                    try:
+                        self.main_runs[id(m)] = self.analysis(m, self.entry_env(m), False).run()
+                    except Exception:                    # RecursionError and crashes: analyze() reports them
+                        continue
+            keys = set(self.static_store)
+            if not keys or keys == seen:
+                return
+            seen = keys
             self.main_runs.clear()
+            self.summarise_all(all_methods)
+        self.main_runs.clear()                           # still growing: analyze() runs with the final store
+
+    def static_field(self, m: JavaMethod, obj, attr: str, types) -> Optional[Tuple[str, str]]:
+        """(class, field) when ``obj.attr`` names a static field of a project class."""
+        owner = None
+        if isinstance(obj, il.Var) and obj.name == "this":
+            owner = m.cls
+        else:
+            sc = self.static_class(m, obj, types)
+            owner = self.class_for(sc) if sc else None
+        while owner is not None:
+            if attr in getattr(owner, "statics", ()):
+                return owner.fqn, attr
+            if attr in owner.fields:
+                return None
+            owner = self.class_for(self.resolve(self.unit_of[id(owner)], owner, owner.superclass)) \
+                if owner.superclass and id(owner) in self.unit_of else None
+        return None
+
+    def static_name(self, m: JavaMethod, name: str) -> Optional[Tuple[str, str]]:
+        """(class, field) when a bare name in the method is a static field, not a local or parameter."""
+        if name in m.fn.decl_types or any(p == name for p, _ in m.params):
+            return None
+        c = m.cls
+        while c is not None:
+            if name in getattr(c, "statics", ()):
+                return c.fqn, name
+            if name in c.fields:
+                return None
+            c = c.outer
+        return None
+
+    def any_statics(self) -> bool:
+        if self._any_statics is None:
+            self._any_statics = any(getattr(c, "statics", None) for c in self.classes.values())
+        return self._any_statics
+
+    def static_reads_of(self, m: JavaMethod) -> Set[Tuple[str, str]]:
+        """Static fields the method reads itself (by ``C.f`` or a bare name), cached."""
+        key = id(m)
+        if key not in self._static_reads_of:
+            out: Set[Tuple[str, str]] = set()
+            if self.any_statics():
+                types = self._types.get(key, {})
+                try:
+                    for ins in m.fn.instructions():
+                        if isinstance(ins, il.LoadAttr):
+                            k = self.static_field(m, ins.obj, ins.attr, types)
+                            if k:
+                                out.add(k)
+                        for o in ins.uses():
+                            if isinstance(o, il.Var) and not o.is_temp:
+                                k = self.static_name(m, o.name)
+                                if k:
+                                    out.add(k)
+                except RecursionError:
+                    pass
+            self._static_reads_of[key] = out
+        return self._static_reads_of[key]
+
+    def static_inputs(self, m: JavaMethod) -> Set[Tuple[str, str]]:
+        """Static fields the method reads or passes on to a callee that reads them."""
+        out = set(self.static_reads_of(m))
+        if self.any_statics():
+            for ins in m.fn.instructions():
+                for c in self._calls.get(id(ins), ()):
+                    s = self.summaries.get(id(c))
+                    if s is not None:
+                        out.update(s.static_reads)
+        return out
+
+    def static_writes(self, m: JavaMethod) -> bool:
+        """Whether the method assigns a static field of a project class (cached)."""
+        key = id(m)
+        if key not in self._static_writers:
+            types = self._types.get(key, {})
+            try:
+                self._static_writers[key] = any(
+                    (isinstance(ins, il.StoreAttr) and self.static_field(m, ins.obj, ins.attr, types)) or
+                    (isinstance(ins, il.Assign) and not ins.dst.startswith("%") and self.static_name(m, ins.dst))
+                    for ins in m.fn.instructions())
+            except RecursionError:                       # nesting too deep: the types pass reported it
+                self._static_writers[key] = False
+        return self._static_writers[key]
+
+    def summarise_all(self, all_methods):
+        targets = [m for m in all_methods if id(m) in self.called]
+        if not targets:
+            return
+        prog = progress.current()
+        # A worklist over the call graph instead of fixed rounds: callees are summarised before
+        # their callers, and a method is summarised again only when a callee's summary changed.
+        # Recursive groups iterate until nothing changes. Summaries are read only through the
+        # call edges in _calls, so those edges are exactly the dependencies.
+        by_id = {id(m): m for m in targets}
+        callees_of: Dict[int, List[int]] = {}
+        callers_of: Dict[int, Set[int]] = {}
+        for m in targets:
+            outs = []
+            for ins in m.fn.instructions():
+                for c in self._calls.get(id(ins), ()):
+                    if id(c) in by_id and id(c) not in outs:
+                        outs.append(id(c))
+                        callers_of.setdefault(id(c), set()).add(id(m))
+            callees_of[id(m)] = outs
+        order = self._callee_first(targets, callees_of)
+        queue = deque(order)
+        queued = set(queue)
+        budget = MAX_SUMMARY_ROUNDS * len(targets)        # the old worst case, as a safety stop
+        runs, first = 0, len(order)
+        tick = prog.ticker(f"{self.LANG}: call summaries", len(targets), "methods")
+        while queue:
+            if runs == first:
+                tick = prog.ticker(f"{self.LANG}: call summaries, updating callers", None, "methods")
+            if runs >= budget:
+                self.main_runs.clear()                   # cached runs may predate the last summaries
+                break
+            mid = queue.popleft()
+            queued.discard(mid)
+            m = by_id[mid]
+            runs += 1
+            if prog.active:
+                tick(self._where(m))
+            try:
+                new = self.summarise(m)
+            except RecursionError:
+                self._too_deep(m, "summary")
+                new = JSummary()
+            except Exception as exc:
+                self._crash(m, "summary", exc)
+                new = JSummary()
+            old = self.summaries.get(mid)
+            self.summaries[mid] = new
+            if old is not None and old.signature() == new.signature():
+                continue
+            for caller in callers_of.get(mid, ()):
+                if caller not in queued and (caller in self.summaries or caller == mid):
+                    queue.append(caller)
+                    queued.add(caller)
+        self.summary_runs = runs
+
+    @staticmethod
+    def _callee_first(targets, callees_of: Dict[int, List[int]]) -> List[int]:
+        """Post-order over the call graph (iterative, so deep chains cannot overflow the stack)."""
+        out, seen = [], set()
+        for m in targets:
+            if id(m) in seen:
+                continue
+            seen.add(id(m))
+            stack = [(id(m), iter(callees_of.get(id(m), ())))]
+            while stack:
+                node, it = stack[-1]
+                nxt = next(it, None)
+                if nxt is None:
+                    stack.pop()
+                    out.append(node)
+                elif nxt not in seen:
+                    seen.add(nxt)
+                    stack.append((nxt, iter(callees_of.get(nxt, ()))))
+        return out
 
     def summarise(self, m: JavaMethod) -> JSummary:
         s = JSummary()
@@ -753,6 +929,23 @@ class JavaProject:
                     hits.append(replace(hit, steps=t.steps, confidence=t.confidence))
             if hits:
                 s.sinks[i] = hits
+            stored = getattr(fa, "param_static", {}).get(origin)
+            if stored:
+                s.static_stores[i] = frozenset(stored)
+        for key in sorted(self.static_inputs(m)):
+            origin = f"static:{key[0]}.{key[1]}"
+            a = self.analysis(m, {}, True)
+            a.static_input = key
+            fa = a.run()
+            ret = fa.return_taint.sanitized if fa.return_taint is not None and fa.return_taint.origin == origin \
+                else None
+            hits, seen = [], set()
+            for t, hit in fa.hits:
+                if t.origin == origin and (hit.category, hit.file, hit.line) not in seen:
+                    seen.add((hit.category, hit.file, hit.line))
+                    hits.append(replace(hit, steps=t.steps, confidence=t.confidence))
+            if ret is not None or hits:
+                s.static_reads[key] = (ret, hits)
         if not m.is_static and not m.is_ctor:
             # the object itself as an input: a getter returning a field passes on what the
             # object holds (`new Box(x).get()`), and a method may send a field to a sink
@@ -956,6 +1149,64 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
     def is_outbound(self, d) -> bool:
         return False
 
+    # -- static fields -------------------------------------------------------------------------
+    # A static field is an extra input of every method that reads it, directly or through its
+    # callees: the summary has an entry per field (as for a parameter), and a call site supplies
+    # the field's value at that point in the caller (the caller wrote it, or it is the caller's
+    # own input). So `data = source; new B().sink()` is found and `data = "foo"; ...` is not.
+    # A read whose value no caller supplies uses the project-wide store, only in the coverage
+    # pass (it cannot tell which write happens first).
+
+    static_input: Optional[Tuple[str, str]] = None      # the field this summary run treats as its input
+
+    @staticmethod
+    def static_key(key) -> str:
+        return f"@static:{key[0]}.{key[1]}"
+
+    def static_write(self, key, src, node):
+        if key is not None:
+            self.static_put(key, self.val(src), node)
+
+    def static_put(self, key, t: Optional[Taint], node):
+        if key is None:
+            return
+        stored = None if t is None else \
+            t.step(self.ts(node, f"stored in static field {key[0].rsplit('.', 1)[-1]}.{key[1]}"))
+        self.env[self.static_key(key)] = stored          # flow-sensitive within the method (None: clean)
+        if t is None:
+            return
+        if t.origin.startswith("param:"):                # in a summary: "parameter i ends up in the field"
+            self.__dict__.setdefault("param_static", {}).setdefault(t.origin, set()).add(key)
+        elif not t.origin.startswith("static:") and self.p.global_statics:
+            store = self.p.static_store
+            store[key] = stored if key not in store else merge(store[key], stored)
+
+    def static_value(self, key) -> Optional[Taint]:
+        """The field's value here: written earlier in this method, this summary run's input, or
+        (coverage pass only) whatever any method stored in it."""
+        sk = self.static_key(key)
+        if sk in self.env:
+            return self.env[sk]
+        if self.summary_mode:
+            if self.static_input == key:
+                return Taint(f"static:{key[0]}.{key[1]}", (), confidence=Confidence.HIGH)
+            return None
+        return self.p.static_store.get(key) if self.p.global_statics else None
+
+    def static_read(self, ins: il.LoadAttr) -> Optional[Taint]:
+        key = self.p.static_field(self.method, ins.obj, ins.attr, self.types)
+        t = self.static_value(key) if key else None
+        return t.step(self.ts(ins.node, f"read from static field {ins.path or ins.attr}")) if t is not None else None
+
+    def val(self, op) -> Optional[Taint]:
+        t = super().val(op)
+        if t is None and isinstance(op, il.Var) and not op.is_temp and op.name not in self.env \
+                and self.p.any_statics():
+            key = self.p.static_name(self.method, op.name)   # a bare static field the method has not reassigned
+            if key is not None:
+                return self.static_value(key)
+        return t
+
     def note_store(self, obj, src):
         """Untrusted data a method (a constructor) stores in its own object."""
         if self.summary_mode or not isinstance(obj, il.Var):
@@ -1111,6 +1362,8 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
                 return
             if ins.env_path and ins.env_path in self.env:
                 self.bind(ins.dst, self.env[ins.env_path])
+            elif self.p.any_statics() and self.static_read(ins) is not None:
+                self.bind(ins.dst, self.static_read(ins))    # Store.v, written by the caller or elsewhere
             else:
                 t = self.val(ins.obj)
                 if t is not None and self.types.get(ins.dst) in self.p.NUMERIC_TYPES and not self.scoped(t):
@@ -1130,12 +1383,15 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
         elif isinstance(ins, il.Assign) and not ins.dst.startswith(("$", "@")) and "@" not in ins.dst:
             super().transfer(ins)
             self.name_sinks(ins.dst, self.env.get(ins.dst), ins.node, ins.src)
+            if not ins.dst.startswith("%"):
+                self.static_write(self.p.static_name(self.method, ins.dst), ins.src, ins.node)
         elif isinstance(ins, il.StoreSub):
             super().transfer(ins)
             self.note_store(ins.obj, ins.src)
         elif isinstance(ins, il.StoreAttr):
             super().transfer(ins)
             self.note_store(ins.obj, ins.src)
+            self.static_write(self.p.static_field(self.method, ins.obj, ins.attr, self.types), ins.src, ins.node)
             ancestors = self.typed(ins.obj) if isinstance(ins.obj, il.Var) else []
             if ancestors:                                    # cmd.CommandText = query
                 self.check_values_store(ins, ancestors)
@@ -1254,6 +1510,39 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             return False, None
         return False, None
 
+    def write_through(self, ins: il.Call, arg_t):
+        """``out.writeObject(data)``: what is written into a stream or writer is in it, and in the
+        stream it wraps (``new ObjectOutputStream(bytes)``), so ``bytes.toByteArray()`` and a later
+        ``readObject()`` carry it (the serialise, pass, deserialise round trip)."""
+        if ins.method not in WRITE_METHODS or not isinstance(ins.receiver, il.Var) or ins.receiver.is_temp:
+            return
+        t = merge(*arg_t)
+        if t is None or not any(ty in WRITE_TYPES or "java.io." + ty in WRITE_TYPES   # import java.io.* leaves
+                                for ty in self.typed(ins.receiver)):         # the simple name
+            return
+        t = t.step(self.ts(ins.node, f"written into {ins.receiver.name}"))
+        seen, todo = set(), [ins.receiver.name]
+        while todo:
+            name = todo.pop()
+            if name in seen or len(seen) > 4:
+                continue
+            seen.add(name)
+            self.bind(name, merge(self.env.get(name), t))
+            todo += self.wrapped(name)
+
+    def wrapped(self, name: str) -> List[str]:
+        """Variables a wrapper stored in ``name`` was built around: ``name = new X(inner, ...)``."""
+        cache = self.__dict__.setdefault("_wraps", {})
+        if not cache and "_wraps_done" not in self.__dict__:
+            self._wraps_done = True
+            for ins in self.fn.instructions():
+                if isinstance(ins, il.Assign) and isinstance(ins.src, il.Var) and ins.src.is_temp:
+                    d = self.fn.defs.get(ins.src.name)
+                    if isinstance(d, il.Call) and d.new:
+                        cache.setdefault(ins.dst, []).extend(a.name for a in d.args[:1]
+                                                             if isinstance(a, il.Var) and not a.is_temp)
+        return cache.get(name, [])
+
     def java_call(self, ins: il.Call):
         receiver_t = self.val(ins.receiver) if ins.receiver is not None else None
         arg_t = [self.deep(a) for a in ins.args]
@@ -1271,6 +1560,7 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             return
         result = self.library_call(ins, receiver_t, arg_t)
         self.bind(ins.dst, result)
+        self.write_through(ins, arg_t)
         v = self.fold_call(ins, ins.name or "")
         if v is _NO:
             v = self.property_value(ins)
@@ -1627,6 +1917,21 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             if s is None:
                 continue
             fname = callee.cls.name if callee.is_ctor else callee.name
+            for key, (ret, hits) in s.static_reads.items():   # the static fields the callee reads
+                t = self.static_value(key)
+                if t is None:
+                    continue
+                entered = t.step(self.ts(ins.node, f"static field {key[0].rsplit('.', 1)[-1]}.{key[1]} "
+                                                   f"as {fname}() reads it"))
+                for hit in hits:
+                    if hit.category not in t.sanitized:
+                        self.report(replace(entered, steps=entered.steps + hit.steps,
+                                            confidence=min(t.confidence, hit.confidence)), hit)
+                    else:
+                        self.sink_stopped(t, hit.category, hit.sink, hit=hit)
+                if ret is not None:
+                    result = merge(result, entered.sanitize(ret, (f"{fname}()", self.m.path, ins.line)).step(
+                        self.ts(ins.node, f"returned from {fname}()")))
             for i, t in enumerate(arg_t):
                 if t is None:
                     continue
@@ -1640,6 +1945,8 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
                                             confidence=min(t.confidence, hit.confidence)), hit)
                     else:
                         self.sink_stopped(t, hit.category, hit.sink, hit=hit)
+                for key in s.static_stores.get(idx, ()):    # Cfg.set(x) stores x in a static field
+                    self.static_put(key, entered, ins.node)
                 if idx in s.returns:
                     result = merge(result, entered.sanitize(s.returns[idx], by).step(
                         self.ts(ins.node, f"returned from {fname}()")))

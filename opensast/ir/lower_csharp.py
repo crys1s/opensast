@@ -962,6 +962,8 @@ def _collect(n, ns: str, outer: Optional[JavaClass], out: List[JavaClass]):
                     continue
                 fname = text(d.child_by_field_name("name"))
                 cls.fields[fname] = ty
+                if "static" in mods.split():
+                    cls.statics.add(fname)
                 v = _value_of(d)
                 if v is not None and v.type in _LITERALS and ("const" in mods or ("static" in mods and
                                                                                   "readonly" in mods)):
@@ -969,6 +971,8 @@ def _collect(n, ns: str, outer: Optional[JavaClass], out: List[JavaClass]):
         elif t == "property_declaration":
             cls.fields[text(m.child_by_field_name("name"))] = type_name(m.child_by_field_name("type")) or \
                 "System.Object"
+            if "static" in _modifiers(m).split():
+                cls.statics.add(text(m.child_by_field_name("name")))
             value = m.child_by_field_name("value")       # string Q => expr;  a getter: get_Q()
             getter = None
             acc = m.child_by_field_name("accessors")

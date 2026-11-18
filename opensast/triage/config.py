@@ -59,9 +59,9 @@ class TriageOptions:
     dry_run: bool = False
     show: str = "all"
     diff: Optional[str] = None              # --triage-diff BASE_REF
-    code_max_candidates: int = 150
+    code_max_candidates: int = 500
     code_auto_rerun: bool = True
-    code_noise_cap: int = 20
+    code_noise_cap: int = 100
     prices: Dict[str, Tuple[float, float]] = field(default_factory=dict)
 
     @property

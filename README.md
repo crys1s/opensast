@@ -734,9 +734,9 @@ send_paths_exclude = ["**/secrets/**", "**/*.pem", ".env*"]
 
 [triage.code]
 enabled = false
-max_candidates = 150
+max_candidates = 500
 auto_rerun = true
-noise_cap = 20                      # a proposed sink with more new findings is held as noisy
+noise_cap = 100                     # a proposed sink with more new findings is held as noisy
 ```
 
 Reports: text, Markdown and HTML show the verdict, reason, evidence and fix under each finding,

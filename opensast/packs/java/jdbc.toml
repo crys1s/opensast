@@ -53,7 +53,35 @@ types = ["java.sql.Connection"]
 method = "prepareCall"
 returns = "java.sql.CallableStatement"
 
+# factories, so a chain without a declared variable keeps its type:
+# DriverManager.getConnection(url).createStatement().executeQuery(q)
+[[returns]]
+types = ["java.sql.DriverManager", "javax.sql.DataSource", "java.sql.Statement"]
+method = "getConnection"
+returns = "java.sql.Connection"
+
+[[returns]]
+types = ["org.hibernate.SessionFactory"]
+methods = ["openSession", "getCurrentSession"]
+returns = "org.hibernate.Session"
+
+[[returns]]
+types = ["org.hibernate.SessionFactory"]
+method = "openStatelessSession"
+returns = "org.hibernate.StatelessSession"
+
+[[returns]]
+types = ["javax.persistence.EntityManagerFactory"]
+method = "createEntityManager"
+returns = "javax.persistence.EntityManager"
+
+[[returns]]
+types = ["jakarta.persistence.EntityManagerFactory"]
+method = "createEntityManager"
+returns = "jakarta.persistence.EntityManager"
+
 [subtypes]
 "java.sql.PreparedStatement" = ["java.sql.Statement"]
 "java.sql.CallableStatement" = ["java.sql.PreparedStatement", "java.sql.Statement"]
 "org.springframework.jdbc.core.JdbcTemplate" = ["org.springframework.jdbc.core.JdbcOperations"]
+"org.hibernate.StatelessSession" = ["org.hibernate.SharedSessionContract"]

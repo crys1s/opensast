@@ -14,6 +14,88 @@ pairing in compare, `.env.example`, which lists the environment variables and ev
 the HTML report Expand all / Collapse all and a filter by AI verdict (triaged, true positive, false
 positive, needs human, not triaged; the `--review` verdict counts when triage did not run).
 
+Code triage defaults raised on the owner's word (18 November): `max_candidates` 150 to 500 and
+`noise_cap` 20 to 100 (`[triage.code]`). More candidates cost more, so the budget is now the
+usual limit; the 13 November dry-run table in the overview used 150.
+
+### Worklist summaries (18 November; plan 1.6, first phase of the cross-function plan)
+
+`JavaProject.compute_summaries` (so Java, C#, PHP, JavaScript, Go and C) no longer runs fixed
+rounds. It builds caller and callee maps from the resolved call edges (`_calls`, the only way a
+summary is read), summarises callees before callers (iterative post-order), and re-queues only
+the callers of a method whose summary changed; recursive groups iterate to a fixed point.
+`MAX_SUMMARY_ROUNDS` is now a safety stop (6 runs per method on average; hitting it clears the
+cached runs as before). On Benchmark Java: 4,461 `summarise()` calls instead of 17,844, the
+summary phase 47 s instead of 119 s, the whole target 137 s (169 s on the previous gate). The
+default gate is unchanged. A 10-class chain written caller-first (`tests/probes/interproc`) was
+missed by six rounds and is now found; `tests/test_interproc.py`. The Python engine
+(`python_analyzer.SUMMARY_ROUNDS`) still uses rounds.
+
+### Chained calls, static fields and the serialisation round trip (18 November; phases 2 and 3)
+
+- **Chained calls (phase 2).** A probe of factory chains in Java, C#, Go and PHP found only Java
+  losing types, where no variable declares one: `[[returns]]` in `packs/java/jdbc.toml` for
+  `DriverManager`/`DataSource`/`Statement.getConnection`, Hibernate `SessionFactory.openSession`,
+  `getCurrentSession` and `openStatelessSession`, and JPA `EntityManagerFactory.createEntityManager`
+  (javax and jakarta). C#, Go and PHP chains were already found.
+- **Static fields (phase 3, Part 3.2).** The Java and C# lowerings record static fields
+  (`JavaClass.statics`; C# fields and properties). A static field is an extra input of every
+  method that reads it, directly or through a callee: the summary has an entry per field
+  (`JSummary.static_reads`, run like a parameter with a `static:` placeholder), and a call site
+  supplies the field's value at that point in the caller (written earlier in the method, kept in
+  the environment so branches merge, or the caller's own input). A setter's summary records
+  "parameter i is stored in field K" (`JSummary.static_stores`). So `data = source; new B().sink()`
+  and `Cfg.set(x); new R().go()` are found, and `data = "foo"; new B().sink()` is not.
+  A first version kept one project-wide, order-blind store per field: Juliet C# precision fell
+  1.0 to 0.973 and Java 0.970 to 0.945, all from variant 68, whose good and bad paths share one
+  static field. That store now runs only in the coverage pass (`global_statics`, set from
+  `coverage_rules`), for a field written by one entry point and read by another it never calls
+  (stored in one request, used in the next); those findings are tier `coverage`. On Juliet CWE-78
+  variants 68 and 75: 24 of 24 Java and 10 of 10 C# cases found, no false positives.
+- **Serialise, pass, deserialise (Juliet variant 75).** A library call that writes its argument
+  into a Java stream or writer (`writeObject`, `write`, `print`, ...; `WRITE_TYPES`) taints the
+  receiver and the stream it wraps (`new ObjectOutputStream(bytes)`), so `bytes.toByteArray()`,
+  a call into another class and `readObject()` carry the data to the sink. Deserialising
+  request-controlled bytes is now also reported there (SAST-DESER-001).
+- Probes: `tests/probes/interproc/{vulnerable,safe}/` `Chains.java`, `Statics.java`,
+  `Holder.java`, `Runner.java`, `RoundTrip.java`, `Unpack.java`, `Statics.cs`; the coverage-only
+  case in `tests/test_interproc.py`. Default gate unchanged.
+- **Juliet, phases 1-3 together** (git mirrors, 18 November):
+
+  | Target | 14 November (recall / precision) | Now |
+  |---|---|---|
+  | Juliet-CSharp | 0.947 / 1.0 | **0.973 / 1.0** |
+  | Juliet-Java | 0.798 / 0.970 | **0.836 / 0.972** |
+
+  The remaining Java false positives are the CWE-319 `URLConnection_driverManager` cases, the same
+  before these changes. One Juliet Java run took 16,470 s against 1,482 s earlier the same day;
+  timed folder by folder the new code is not slower (CWE-78 19 s against 21 s, CWE-89 303 s
+  against 439 s), so that run was the machine, not the change.
+
+### To-Do: the rest of the cross-function plan
+
+- [ ] **Callbacks, lambdas and closures** (phase 4, Part 3.1). Probes of 18 November miss all of:
+  `os.system` passed to a project function (Python), a lambda passed to a helper that calls
+  `f.accept(v)` (Java), `wrap(fn)` that calls `fn(req.query.cmd)` (JavaScript). Add a function
+  value to the IL (`FuncRef`), a summary fact "calls parameter i with parameter j", and run the
+  passed function at the call site (as a sink when it is one, else through its summary).
+  JavaScript first, then Java and C# lambdas and delegates, Python callbacks and decorators, PHP
+  closures. Done when the three probes are found and JuiceShop / NodeGoat recall rise with no
+  precision drop.
+- [ ] **Ruby and Kotlin on tree-sitter** (phase 5). Both run on the regex engine, which reports
+  `system("ls " + c)` as a pattern with no trace and follows nothing across files. A lowering of
+  a few hundred lines each, like `lower_go.py`; Ruby first (RailsGoat). After phase 4.
+- [ ] **Python engine worklist.** `python_analyzer.SUMMARY_ROUNDS` still runs fixed rounds; apply
+  the same worklist as `JavaProject.summarise_all`.
+- [ ] **Benchmark Java under 70 s.** The summary phase fell from 119 s to 47 s; most of what is
+  left is the final per-method analysis (trace sharing and caps in `apply_summaries`, plan 1.6).
+- [ ] **Static fields elsewhere.** Go package variables, JavaScript module-level variables shared
+  through exports and PHP static properties (`self::$x`, `Store::$x`) are not in the static store.
+- [ ] **Write-through beyond Java streams.** C# `BinaryFormatter.Serialize(stream, obj)` and
+  `StreamWriter`, and other languages' buffers, do not taint the stream they write into.
+- [ ] **Instance fields across objects.** A field set on one object and read on another instance of
+  the same class (singletons, injected services) is not followed; only static fields are.
+
 ## Status at 15 November 2026: version 0.13.0 (`autonomous` branch)
 
 0.13.0 is `autonomous` with `claude/acl-labels` (below) and `claude/next-run` merged in: the triage
@@ -740,7 +822,8 @@ plain pass/fail with the fix, so users can test their setup without a scan.
 
 ### 1.6 Performance regressions to measure (medium)
 
-- `MAX_SUMMARY_ROUNDS` went from 4 to 6 and `main_runs` is now cleared when the round limit
+- (Done 18 November for the tree-sitter engines: worklist summaries, see the status section.)
+  `MAX_SUMMARY_ROUNDS` went from 4 to 6 and `main_runs` is now cleared when the round limit
   is hit. OWASP Benchmark Java rose from about 67 s to about 95 s, Juliet C# from 385 s to
   463 s. Replace the fixed-round loop with a worklist over the call graph: re-summarise a
   method only when a callee's summary changed, in reverse topological order with SCCs

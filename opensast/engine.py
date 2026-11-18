@@ -216,6 +216,7 @@ class _TreeSitterProjects:
             parser()                                     # TreeSitterMissing: a broken install
             self.projects[lang] = P(self.models.get(lang), local_sources=self.opts.local_sources)
             self.projects[lang].param_sources = self.opts.param_sources
+            self.projects[lang].global_statics = self.opts.coverage_rules
             if self.opts.record_unmodelled:
                 self.projects[lang].unmodelled = []
             if self.opts.record_facts:
