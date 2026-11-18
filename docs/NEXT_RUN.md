@@ -4,6 +4,16 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## Version 0.14.0 (18 November 2026, `autonomous` branch)
+
+0.14.0 is 0.13.0 plus the work dated 16 to 18 November below: `opensast compare` against Semgrep
+(JSON or HTML reports in, `delta.md` and a tabbed HTML report out), gap triage and
+`--triage-delta`, several reports from one scan, the tabbed HTML report, triage severity floors
+(MEDIUM for OpenSAST, ERROR for Semgrep), Laravel `DB::connection(...)` SQL sinks, CWE-295/319
+pairing in compare, `.env.example`, which lists the environment variables and every default, and in
+the HTML report Expand all / Collapse all and a filter by AI verdict (triaged, true positive, false
+positive, needs human, not triaged; the `--review` verdict counts when triage did not run).
+
 ## Status at 15 November 2026: version 0.13.0 (`autonomous` branch)
 
 0.13.0 is `autonomous` with `claude/acl-labels` (below) and `claude/next-run` merged in: the triage
@@ -1118,7 +1128,7 @@ Ordered by expected gain per unit of work.
 
 ## Part 5. Product and reporting
 
-- HTML report: group by rule as well as by file, show review verdict filters, a diff view
+- HTML report: (done 18 November: group by rule, Expand/Collapse all, a filter by AI verdict) a diff view
   against a baseline ("new since last scan"), and print styles. Add `-f junit` and
   `-f gitlab` (GitLab SAST JSON), `-f github` (workflow annotations), `-f csv`.
 - `opensast diff old.json new.json`; `opensast explain RULE-ID` with a vulnerable and a

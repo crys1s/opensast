@@ -10,6 +10,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from opensast.cli import main
 
 APP = 'import os\nfrom flask import request\n\n\ndef run():\n    os.system(request.args.get("cmd"))\n'
+MORE = '\n\ndef run2():\n    os.system(request.form.get("c"))\n\n\ndef run3():\n    os.popen(request.args["d"])\n'
 
 
 class Reports(unittest.TestCase):
@@ -75,6 +76,45 @@ class Reports(unittest.TestCase):
             code, _, err = self.scan(*argv)
             self.assertEqual(code, 2, argv)
             self.assertIn("error:", err)
+
+
+class Verdicts(Reports):
+    """A normal scan's HTML report: expand and collapse all, and a filter by AI verdict."""
+
+    def page(self, verdicts):
+        from opensast.compare import result_from_report
+        from opensast.reporters import html
+        with open(os.path.join(self.code, "app.py"), "a", encoding="utf-8") as fh:
+            fh.write(MORE)
+        self.scan("-f", "json", "-o", self.path("r.json"))
+        data = json.loads(self.read("r.json"))
+        self.assertEqual(len(data["findings"]), 3)
+        for f, v in zip(data["findings"], verdicts):
+            if v:
+                f["triage"] = {"verdict": v, "confidence": 0.9, "reason": "r"}
+        return html.render(result_from_report(data))
+
+    def test_filter_and_buttons(self):
+        page = self.page(["true_positive", "false_positive", None])
+        self.assertIn('<button class="expand btn" type="button">Expand all</button>', page)
+        self.assertIn('<button class="collapse btn" type="button">Collapse all</button>', page)
+        self.assertIn('<select class="ai" aria-label="AI verdict"><option value="">All verdicts</option>'
+                      '<option value="triaged">AI triaged (2)</option>'
+                      '<option value="true_positive">AI: true positive (1)</option>'
+                      '<option value="false_positive">AI: false positive (1)</option>'
+                      '<option value="none">Not triaged (1)</option></select>', page)
+        for v, n in (("true_positive", 2), ("false_positive", 2), ("none", 2)):
+            self.assertEqual(page.count(f'data-ai="{v}"'), n, v + ": once in each view")
+
+    def test_no_verdict_filter_without_triage(self):
+        page = self.page([None, None, None])
+        self.assertNotIn('class="ai"', page)
+        self.assertIn("Collapse all", page)
+
+    def test_needs_human_bucket(self):
+        page = self.page(["needs_human", "true_positive", "true_positive"])
+        self.assertIn('<option value="needs_human">AI: needs human (1)</option>', page)
+        self.assertNotIn('value="none"', page, "every finding was triaged")
 
 
 if __name__ == "__main__":

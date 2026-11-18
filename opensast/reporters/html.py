@@ -70,18 +70,43 @@ background:var(--code);font-weight:600}.view{display:none}.vf:checked~.by-file,.
 section.group>h3,section.file-sg>h3{font-family:inherit;word-break:normal}section.group>h3 .note{font-weight:400}
 .sev-ERROR{--c:var(--high)}.sev-WARNING{--c:var(--med)}.sev-INFO{--c:var(--info)}
 .match{color:var(--ok)}.miss{color:var(--crit)}
+.controls .btn{font:inherit;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);
+color:var(--fg);cursor:pointer}
 """
 
 JS = """
 (function(){document.querySelectorAll('.panel').forEach(function(p){var q=p.querySelector('.q'),
-s=p.querySelector('.sev'),n=p.querySelector('.shown'),x=p.querySelector('.expand');if(!q)return;
-function run(){var t=q.value.toLowerCase(),v=s.value,k=0;p.querySelectorAll('.view details.f').forEach(function(d){
-var ok=(!v||d.dataset.sev===v)&&(!t||d.dataset.text.indexOf(t)>=0);d.style.display=ok?'':'none';
-if(ok&&d.closest('.by-file'))k++;});p.querySelectorAll('.view section').forEach(function(sec){
+s=p.querySelector('.sev'),a=p.querySelector('.ai'),n=p.querySelector('.shown'),x=p.querySelector('.expand'),
+c=p.querySelector('.collapse');if(!q)return;
+function run(){var t=q.value.toLowerCase(),v=s.value,w=a?a.value:'',k=0;
+p.querySelectorAll('.view details.f').forEach(function(d){var ai=d.dataset.ai||'none';
+var ok=(!v||d.dataset.sev===v)&&(!t||d.dataset.text.indexOf(t)>=0)&&(!w||(w==='triaged'?ai!=='none':ai===w));
+d.style.display=ok?'':'none';if(ok&&d.closest('.by-file'))k++;});p.querySelectorAll('.view section').forEach(function(sec){
 sec.style.display=sec.querySelector('details.f:not([style*="none"])')?'':'none';});if(n)n.textContent=k;}
-q.addEventListener('input',run);s.addEventListener('change',run);x.addEventListener('click',function(){
-p.querySelectorAll('.view details.f').forEach(function(d){if(d.style.display!=='none')d.open=true;});});});})();
+q.addEventListener('input',run);s.addEventListener('change',run);if(a)a.addEventListener('change',run);
+x.addEventListener('click',function(){p.querySelectorAll('.view details.f').forEach(function(d){
+if(d.style.display!=='none')d.open=true;});});
+c.addEventListener('click',function(){p.querySelectorAll('.view details.f').forEach(function(d){d.open=false;});});});})();
 """
+
+AI_FILTERS = (("triaged", "AI triaged"), ("true_positive", "AI: true positive"), ("false_positive", "AI: false positive"),
+              ("needs_human", "AI: needs human"), ("none", "Not triaged"))
+
+
+def _ai_bucket(verdict) -> str:
+    """The AI-verdict filter value of a card: true_positive, false_positive, needs_human, or none (not triaged)."""
+    if not verdict or verdict == "not_triaged":
+        return "none"
+    return verdict if verdict in ("true_positive", "false_positive") else "needs_human"
+
+
+def finding_ai(f) -> str:
+    """Triage's verdict, else the older --review verdict."""
+    t = getattr(f, "triage", None) or {}
+    if t.get("verdict"):
+        return _ai_bucket(t["verdict"])
+    r = getattr(f, "review", None) or {}
+    return _ai_bucket(r.get("verdict") if r.get("verdict") in ("true_positive", "false_positive", "uncertain") else None)
 
 
 def e(x) -> str:
@@ -130,7 +155,7 @@ def _finding(f, show_file: bool = False, note: str = "") -> str:
     text = " ".join([f.file, f.rule.id, f.rule.name, f.rule.cwe_id, f.message]).lower()
     where = f"{f.file}:{f.line}" if show_file else f"line {f.line}"
     parts = [f'<details class="f sev-{f.severity.name}{" supp" if f.suppressed else ""}" data-sev="{f.severity.name}" '
-             f'data-text="{e(text)}">',
+             f'data-ai="{finding_ai(f)}" data-text="{e(text)}">',
              f'<summary><span class="badge">{f.severity.name}</span><span class="title">{e(f.rule.name)}</span>'
              f'<span class="where">{e(where)}</span>'
              + ('<span class="note">suppressed</span>' if f.suppressed else "")
@@ -201,12 +226,26 @@ def _views(pid: str, by_file: str, by_group: str) -> str:
             f'<div class="view by-file">{by_file}</div><div class="view by-group">{by_group}</div></div>')
 
 
-def _controls(levels, shown: int, what: str = "file, rule, CWE or text") -> str:
+def _ai_select(buckets) -> str:
+    """The AI-verdict filter, with counts; empty when nothing in the panel was triaged."""
+    counts = {}
+    for b in buckets:
+        counts[b] = counts.get(b, 0) + 1
+    triaged = sum(v for k, v in counts.items() if k != "none")
+    if not triaged:
+        return ""
+    counts["triaged"] = triaged
+    opts = "".join(f'<option value="{v}">{e(label)} ({counts[v]})</option>' for v, label in AI_FILTERS if counts.get(v))
+    return f'<select class="ai" aria-label="AI verdict"><option value="">All verdicts</option>{opts}</select>'
+
+
+def _controls(levels, shown: int, what: str = "file, rule, CWE or text", ai_buckets=()) -> str:
     opts = "".join(f'<option value="{e(v)}">{e(v.title())}</option>' for v in levels)
     return ('<div class="controls"><input class="q" type="search" placeholder="Filter by ' + e(what) + '">'
-            f'<select class="sev"><option value="">All severities</option>{opts}</select>'
-            '<button class="expand" type="button" style="font:inherit;padding:6px 12px;border-radius:8px;'
-            'border:1px solid var(--line);background:var(--card);color:var(--fg)">Expand all</button>'
+            f'<select class="sev" aria-label="Severity"><option value="">All severities</option>{opts}</select>'
+            + _ai_select(ai_buckets)
+            + '<button class="expand btn" type="button">Expand all</button>'
+            '<button class="collapse btn" type="button">Collapse all</button>'
             f'<span class="note" style="align-self:center"><span class="shown">{shown}</span> shown</span></div>')
 
 
@@ -236,7 +275,8 @@ def _findings_panel(pid: str, findings, title: str, intro: str = "", notes=None)
     if not findings:
         return f"<h2>{e(title)}</h2>{intro}<p>No findings.</p>"
     return (f"<h2>{e(title)} ({len(findings)})</h2>{intro}"
-            + _controls([s.name for s in SEVERITY_ORDER], len(findings)) + _opensast_views(pid, findings, notes))
+            + _controls([s.name for s in SEVERITY_ORDER], len(findings), ai_buckets=[finding_ai(f) for f in findings])
+            + _opensast_views(pid, findings, notes))
 
 
 # ---------------------------------------------------------------- Semgrep (opensast compare)
@@ -302,7 +342,8 @@ def _sg_card(s: dict, show_file: bool, gap=None) -> str:
         state = '<span class="note miss">OpenSAST missed</span>'
     if gap and gap.get("verdict"):
         state += f'<span class="note">AI: {e(gap["verdict"].replace("_", " "))}</span>'
-    parts = [f'<details class="f sev-{sev}" data-sev="{sev}" data-text="{e(text.lower())}">'
+    parts = [f'<details class="f sev-{sev}" data-sev="{sev}" data-ai="{_ai_bucket((gap or {}).get("verdict"))}" '
+             f'data-text="{e(text.lower())}">'
              f'<summary><span class="badge">{e(sev)}</span><span class="title">{e(_short_rule(s["rule"]))}</span>'
              f'<span class="where">{e(where)}</span>{state}</summary><div class="body">'
              f'<div class="tags">Semgrep · <code>{e(s["rule"])}</code> · {_cwe_links(s.get("cwes"))}</div>']
@@ -348,8 +389,10 @@ def _sg_views(pid: str, rows, gaps) -> str:
 def _sg_panel(pid: str, title: str, rows, gaps, intro: str = "") -> str:
     if not rows:
         return f"<h2>{e(title)}</h2>{intro}<p>None.</p>"
+    buckets = [_ai_bucket((gaps.get((s["rule"], s["file"], s["line"])) or {}).get("verdict")) for s in rows]
     return (f"<h2>{e(title)} ({len(rows)})</h2>{intro}"
-            + _controls(SEMGREP_LEVELS, len(rows), "file, Semgrep rule, CWE, message or verdict") + _sg_views(pid, rows, gaps))
+            + _controls(SEMGREP_LEVELS, len(rows), "file, Semgrep rule, CWE, message or verdict", buckets)
+            + _sg_views(pid, rows, gaps))
 
 
 def _compare_tabs(result, cmp: dict, semgrep_name: str, delta_md: str):

@@ -9,7 +9,7 @@ the real folder, git, and the full NIST downloads, none of which the earlier ses
 ## What this is
 
 OpenSAST is Lionel's static application security testing (SAST) scanner, written in Python
-(repository `crys1s/opensast`, branch `main`, version 0.13.0). It does taint tracking and pattern
+(repository `crys1s/opensast`, branch `main`, version 0.14.0). It does taint tracking and pattern
 rules for 12 languages, secret scanning, dependency and config checks, a route inventory with
 access-control checks, and HTML/Markdown/JSON/SARIF reports. An optional AI layer (Amazon Bedrock
 or the Anthropic API) explains and reviews findings, and AI triage (`--triage`, `--triage-code`)
