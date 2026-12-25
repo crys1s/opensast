@@ -181,7 +181,7 @@ class CLI(unittest.TestCase):
 
     def test_dry_run_sends_nothing(self):
         model = Model(submit())
-        with with_model(model):
+        with with_model(model), mock.patch.object(bedrock, "model_lookup", lambda m, r, p: "ok"):   # else it asks AWS
             code, _, err = self.run_cli("scan", project(), "--review-hunt", "--ai-dry-run", "--fail-on", "NEVER")
         self.assertEqual((code, model.requests), (0, []))
         self.assertIn("would hunt in app.js", err)

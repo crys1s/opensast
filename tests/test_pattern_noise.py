@@ -4,6 +4,7 @@
 ``tests/probes/patterns/safe``: nothing is reported at MEDIUM or higher."""
 import os
 import re
+import shutil
 import tempfile
 import unittest
 
@@ -54,6 +55,24 @@ class PatternNoise(unittest.TestCase):
         noisy = [f"{f.file}:{f.line} {f.rule.id} {f.severity.name} {f.message}" for f in self.safe
                  if f.severity >= Severity.MEDIUM]
         self.assertFalse(noisy, "\n".join(noisy))
+
+    def test_line_endings_do_not_matter(self):
+        """Git checks text out with CRLF on Windows, so a file must give the same findings either way."""
+        found = []
+        for end in (b"\n", b"\r\n"):
+            with tempfile.TemporaryDirectory() as d:
+                copy = os.path.join(d, "patterns")
+                shutil.copytree(HERE, copy)
+                for folder, _, names in os.walk(copy):
+                    for name in names:
+                        path = os.path.join(folder, name)
+                        with open(path, "rb") as fh:
+                            data = fh.read()
+                        with open(path, "wb") as fh:
+                            fh.write(data.replace(b"\r\n", b"\n").replace(b"\n", end))
+                found.append(sorted((f.file, f.line, f.rule.id, f.severity.name) for f in scan(copy, ScanOptions()).findings))
+        self.assertTrue(found[0])
+        self.assertEqual(found[0], found[1])
 
     def test_c_copies(self):
         """Program input stays HIGH, an unknown source is MEDIUM, constants and numbers are quiet."""

@@ -267,7 +267,7 @@ def _strip_comments(text: str, kind: str) -> str:
     return re.sub(r"(?m)(^|\s)#(?![!{]).*$", lambda m: m.group(1) + " " * (len(m.group(0)) - len(m.group(1))), text)
 
 
-_HEREDOC = re.compile(r"(?m)^[^\n#>|]*\bcat[ \t]+<<-?[ \t]*(['\"]?)(\w+)\1[ \t]*\n([\s\S]*?)^[ \t]*\2[ \t]*$")
+_HEREDOC = re.compile(r"(?m)^[^\n#>|]*\bcat[ \t]+<<-?[ \t]*(['\"]?)(\w+)\1[ \t\r]*\n([\s\S]*?)^[ \t]*\2[ \t\r]*$")
 _PRINTED = re.compile(r"""\b(?:echo|printf|die|fail|fatal|error|err|warn|warning|info|log|usage|abort|msg|note)[ \t]+(?:-\w+[ \t]+)*
                           ("(?:[^"\\\n]|\\.)*"|'[^'\n]*')(?=[^\n>|]*$)""", re.M | re.X)
 _MAKE_PRINTED = re.compile(r"\$\((?:warning|info|error)[ \t][^\n]*")

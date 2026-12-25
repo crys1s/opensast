@@ -31,7 +31,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["jsonschema>=4"]
-bedrock = ["boto3>=1.34"]          # --review-provider bedrock (the default for --review)
+bedrock = ["boto3>=1.34"]          # --triage and --ai-* on Amazon Bedrock (the default provider)
 go = []                            # the Go and C/C++ grammars are installed by default now
 c = []
 
