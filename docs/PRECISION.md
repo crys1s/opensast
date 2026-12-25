@@ -1,6 +1,6 @@
 # Precision on code we never tuned on
 
-Measured twice, on 24 December 2026. The benchmark scores in the README come from apps the rules were developed
+Measured twice, on 24 December 2026. The benchmark scores in documentation.md come from apps the rules were developed
 against. This page is the other number: what a team sees when it scans its own code for the first time.
 
 **Better than it was, not good enough to block a build. Use OpenSAST in report-only mode.** In the second set, 13 of

@@ -17,7 +17,7 @@ annotates findings with cited verdicts using read-only tools backed by the engin
 It has 141 rules, each mapped to a CWE, OWASP Top 10 2021 and 2025, and OWASP WSTG / API Top 10
 2023 ids.
 
-- `README.md`: how to use it, all features.
+- `README.md`: short introduction. `documentation.md`: how to use it, all features.
 - `docs/NEXT_RUN.md`: audit, status and the plan; **the source of truth for what to do next.**
 - `docs/LOCAL_RUN.md`: Windows setup and the full benchmark suites.
 - `docs/CHECKLIST_COVERAGE.md`: every PT-Web / PT-API pentest checklist case mapped to rules.
@@ -141,6 +141,6 @@ The current order is at the top of `docs/NEXT_RUN.md` ("Status at 14 November 20
 ## Definition of done for any change
 
 Unit tests pass; the default benchmark gate shows no precision drop and no unexplained score
-change; new rules have probes and a test; README, `docs/NEXT_RUN.md` (status section) and, for
+change; new rules have probes and a test; `documentation.md`, `docs/NEXT_RUN.md` (status section) and, for
 checklist-relevant rules, `docs/CHECKLIST_COVERAGE.md` and `opensast/checklists.py` are updated;
 `docs/CWE_COVERAGE.md` is regenerated if rules changed.

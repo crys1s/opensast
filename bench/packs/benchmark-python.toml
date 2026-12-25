@@ -1,6 +1,6 @@
 # Project pack for OWASP Benchmark Python: its own helpers, declared the way a reviewer would
 # declare a project's helpers (docs/MODELS.md). bench/corpus.json loads it for that target
-# only; README.md gives the scores with and without it.
+# only; documentation.md gives the scores with and without it.
 
 [pack]
 name = "benchmark-python"
