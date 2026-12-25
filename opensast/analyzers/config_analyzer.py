@@ -34,7 +34,8 @@ SHELL = [
        "pip installs packages over an unverified channel."),
     _c(r"\b(?:npm|yarn|pnpm)\s+(?:config\s+set\s+)?(?:strict-ssl\s+false|--strict-ssl=false)", "SAST-CRYPTO-004",
        "Package manager TLS verification disabled."),
-    _c(r"\bcurl\b[^\n]*\s(?:-k|--insecure)\b|\bwget\b[^\n]*--no-check-certificate\b|\bgit\s+config\b[^\n]*http\.sslVerify\s+false",
+    _c(r"\bcurl\b(?![^\n]*//(?:localhost|127\.))[^\n]*\s(?:-k|--insecure)\b|"
+       r"\bwget\b(?![^\n]*//(?:localhost|127\.))[^\n]*--no-check-certificate\b|\bgit\s+config\b[^\n]*http\.sslVerify\s+false",
        "SAST-CRYPTO-004", "TLS certificate verification disabled."),
     _c(r"\bchmod\s+(?:-R\s+)?(?:0?777|0?666|a\+w|o\+w)\b", "SAST-AUTHZ-002", "World-writable permissions."),
     _c(r"(?<![\w$])eval\s+[\"']?\$", "SAST-CODE-002", "eval of a variable.", C.MEDIUM),
@@ -46,7 +47,7 @@ SHELL = [
 ]
 
 DOCKERFILE = [
-    _c(r"^\s*ADD\s+(?:--\w+=\S+\s+)*https?://", "SAST-INTEG-001", "ADD fetches a remote file without a checksum; use "
+    _c(r"^\s*ADD\s+(?![^\n]*--checksum=)(?:--\w+=\S+\s+)*https?://", "SAST-INTEG-001", "ADD fetches a remote file without a checksum; use "
        "curl + sha256sum or ADD --checksum.", C.MEDIUM),
     _c(r"^\s*FROM\s+(?!scratch\b)(?:--platform=\S+\s+)?[\w./-]+(?::latest)?(?:\s+AS\s+\w+)?\s*$", "SAST-DEP-002",
        "Base image is not pinned to a version or digest.", C.MEDIUM),
@@ -266,11 +267,32 @@ def _strip_comments(text: str, kind: str) -> str:
     return re.sub(r"(?m)(^|\s)#(?![!{]).*$", lambda m: m.group(1) + " " * (len(m.group(0)) - len(m.group(1))), text)
 
 
+_HEREDOC = re.compile(r"(?m)^[^\n#>|]*\bcat[ \t]+<<-?[ \t]*(['\"]?)(\w+)\1[ \t]*\n([\s\S]*?)^[ \t]*\2[ \t]*$")
+_PRINTED = re.compile(r"""\b(?:echo|printf|die|fail|fatal|error|err|warn|warning|info|log|usage|abort|msg|note)[ \t]+(?:-\w+[ \t]+)*
+                          ("(?:[^"\\\n]|\\.)*"|'[^'\n]*')(?=[^\n>|]*$)""", re.M | re.X)
+_MAKE_PRINTED = re.compile(r"\$\((?:warning|info|error)[ \t][^\n]*")
+
+
+def _strip_printed(view: str) -> str:
+    """Blank text a script only prints (help, messages): ``cat <<EOF`` without a redirect, ``die "curl ... | bash"``."""
+    def blank(m, g):
+        a, b = m.start(g) - m.start(), m.end(g) - m.start()
+        s = m.group(0)
+        if g == 1 and re.search(r"\$\(|`", s[a:b]):
+            return s                                         # echo "$(curl ... | sh)" does run it
+        return s[:a] + re.sub(r"[^\n]", " ", s[a:b]) + s[b:]
+    view = _HEREDOC.sub(lambda m: blank(m, 3), view)
+    view = _PRINTED.sub(lambda m: blank(m, 1), view)
+    return _MAKE_PRINTED.sub(lambda m: blank(m, 0), view)
+
+
 def analyze(path: str, text: str) -> List[Finding]:
     kind = kind_of(path)
     if kind is None:
         return []
     view = _strip_comments(text, kind)
+    if kind == "shell":
+        view = _strip_printed(view)
     idx = LineIndex(text)
     out: List[Finding] = []
 
@@ -280,12 +302,19 @@ def analyze(path: str, text: str) -> List[Finding]:
         out.append(Finding(rule, path, line, idx.col_of(offset), message, idx.line_text(line).strip()[:200],
                            sev or rule.severity, conf))
 
+    stages = {s.lower() for s in re.findall(r"(?im)^[ \t]*FROM[^\n]*\sAS\s+([\w.-]+)", view)} if kind == "dockerfile" else ()
     for rx_, rule_id, message, conf, sev in CHECKS[kind]:
         for m in rx_.finditer(view):
             if kind == "workflow" and rule_id == "SAST-CMDI-001" and "${{" in m.group(0) and \
                     not expands_into_code(view, m.start()):
                 continue
-            add(rule_id, m.start(), message, conf, sev)
+            if rule_id == "SAST-MOBILE-001" and m.group(0).startswith("<activity") and not m.group(0).endswith("/>") and \
+                    "android.intent.category.LAUNCHER" in view[m.end():].split("</activity>")[0]:
+                continue                                     # the app's start screen has to be exported
+            if kind == "dockerfile" and rule_id == "SAST-DEP-002" and m.group(0).split()[1].lower() in stages:
+                continue                                     # FROM build: an earlier stage of this file
+            # "^\s*ADD" also takes the blank (or comment) lines above it
+            add(rule_id, m.start() + len(m.group(0)) - len(m.group(0).lstrip()), message, conf, sev)
 
     if kind == "dockerfile" and re.search(r"(?im)^\s*FROM\b", view) and not re.search(r"(?im)^\s*USER\s+\S+", view):
         m = re.search(r"(?im)^\s*FROM\b", view)

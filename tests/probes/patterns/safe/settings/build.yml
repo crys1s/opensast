@@ -1,0 +1,5 @@
+env:
+  POSTGRESQL_PASSWORD: '%SECRET:postgres_testdb_password%'
+  POSTGRESQL_DBNAME: '%SECRET:postgres_testdb_name%_%BUILD_ID%'
+healthcheck:
+  test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysqladmin ping"]

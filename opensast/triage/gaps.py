@@ -224,8 +224,8 @@ class GapTriage:
             "Code (line-numbered):\n" + code,
             f"You may make at most {self.opts.max_tool_calls} tool call(s). Then call submit_gap."])
 
-    def _key(self, text: str, model: str) -> str:
-        return cache_mod.key(GAP_VERSION, text, model, self.opts.model_strong, ",".join(self.opts.escalate),
+    def _key(self, text: str) -> str:
+        return cache_mod.key(GAP_VERSION, text, self.opts.models(), ",".join(self.opts.escalate),
                              f"{self.opts.min_confidence:.3f}", str(self.opts.max_tool_calls))
 
     # -- one gap ---------------------------------------------------------------------------------
@@ -262,7 +262,7 @@ class GapTriage:
     def review(self, s: dict) -> dict:
         gid = gap_id(s)
         text = self.seed(s)
-        k = self._key(text, self.opts.model_fast)
+        k = self._key(text)
         hit = self.cache.get_answer(k)
         if hit is not None:
             self.rep.cached += 1

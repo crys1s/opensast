@@ -166,7 +166,9 @@ FILTERS = {
     "filter_validate_int": ALL_SAFE, "filter_validate_float": ALL_SAFE, "filter_validate_boolean": ALL_SAFE,
     "filter_validate_bool": ALL_SAFE, "filter_validate_ip": ALL_SAFE - {"redirect"},
     "filter_sanitize_number_int": ALL_SAFE, "filter_sanitize_number_float": ALL_SAFE,
-    "filter_validate_email": {"xss", "header"}, "filter_sanitize_email": {"xss", "header"},
+    # a valid address ends in "@domain", so as part of a path it can name no existing file outside the folder; an address
+    # that was only sanitised can be "../../x"
+    "filter_validate_email": {"xss", "header", "path"}, "filter_sanitize_email": {"xss", "header"},
     "filter_validate_url": {"header"}, "filter_sanitize_url": {"header"},
     "filter_sanitize_special_chars": {"xss", "header", "q:'", 'q:"'},
     "filter_sanitize_full_special_chars": {"xss", "header", "q:'", 'q:"'},

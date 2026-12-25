@@ -3,8 +3,13 @@
 The design is in the task file (AI_TRIAGE_TASK.md). This file records what was reused from the
 existing AI features, the decisions the task file left open, how each phase gate is checked, and
 what is still open. Status at 14 November 2026: Phases 1-4 are built and tested with a mocked model
-(commit `c4a7d94`), and the tools answer from the engine's facts (commit `1359d34`). Nothing has run
-against a live model yet.
+(commit `c4a7d94`), and the tools answer from the engine's facts (commit `1359d34`).
+
+**Changed on 24 December 2026.** There is one agent loop (`triage/agent.py`) and one model client
+(`triage/bedrock.py`). `review/agent.py` and `review/providers.py` are gone, `--review` is another
+name for `--triage`, and the hunt and `--ai-explain` run on the triage client. One pass with Sonnet
+is the default; `--triage-escalate` turns the two passes back on. The conversation is cached, not
+only the system prompt. The table below describes the state before that.
 
 ## Step 0: what existed and what happened to it
 
@@ -18,6 +23,34 @@ against a live model yet.
 | Route inventory (`opensast/routes`) and SAST-ACL-* / SAST-RATE-001 | Routes, handlers, guards, public markers | **Reused** by the `route_guards` tool, the repository summary, the seed bundle's route field and code-triage candidate types 3 and 4. |
 | Model packs (`opensast/packs`) | Sources, sinks and sanitisers per language | **Reused**: `find_sanitiser` reads them, code triage uses them to skip modelled calls, and proposals are written as real pack files the engines load. |
 | Call resolution and summaries of the taint engines (`JavaProject._calls` and `summaries` for Java, C#, PHP, JS, Go and C; `CallGraph.calls` and `summaries` for Python v2) | Which project function each call runs, what each function does with its inputs | **Exported** as engine facts (`opensast/facts.py`, `ScanOptions.record_facts`, on with `--triage`/`--triage-code`). `callers`, `callees`, `inspect_symbol` and `find_definition` answer from them; without facts for a language they fall back to a name search labelled "name match only". Recording adds no measurable time (BenchmarkJava 209 s either way; 7.5k symbols, 8.2k edges). JavaScript functions inlined by the lowerer are recorded through `FunctionIL.inlined_calls`. Sanitisers are recorded on the taint (`Taint.cleared`, excluded from equality so the fixpoints are unaffected); sink checks that skip already-safe data add a stopped flow (`project.stopped`, at most 20 per file and sink kind, 5,000 per project), and reported flows keep the sanitisers on their path (`project.applied`). `find_sanitiser` and the verdict validator (`contradicts_engine`) use both. |
+
+## One pass or two: what it costs (24 December 2026)
+
+Calculated, not run live: real prompts built from 113 finding groups of 28 real projects, December 2026 list
+prices, and 863 output tokens per call as in the DVWA run of 13 November. A round of tool calls is taken to return
+2,000 tokens; that number was fitted to the same run (1,496 uncached input tokens per call), so it is not a check.
+With 1,500 or 2,700 the order of the rows stays the same.
+
+| USD per finding group | Half need 1 tool round | All need 2 | All need 4 |
+|---|---|---|---|
+| two passes, 24% escalated (the rate of 13 November) | 0.006 | 0.020 | 0.051 |
+| two passes, all HIGH and CRITICAL escalated too (`unsure,high`) | 0.010 | 0.032 | 0.082 |
+| one pass with Sonnet, conversation not cached | 0.018 | 0.048 | 0.109 |
+| **one pass with Sonnet, conversation cached (default now)** | **0.019** | **0.044** | **0.079** |
+| the same, evidence up front, no round saved | 0.020 | 0.046 | 0.080 |
+| the same, evidence up front, half the rounds saved | 0.016 | 0.029 | 0.046 |
+
+The run of 13 November made at most 1.44 calls per conversation, so the first column is the closest to it.
+
+- **One Sonnet pass costs more**, about three times what that run's two passes did: Haiku's price is a twentieth
+  of Sonnet's, so the first pass was nearly free. What one pass buys is one model, one prompt history and fewer calls.
+- **The conversation cache** costs slightly more than it saves when half the findings need one round, and saves 9%
+  when all need two and 28% when all need four. Output is 55 to 70% of the cost, and no cache touches that.
+- **Accuracy is not shown to be better.** On the 16 findings of that run that DVWA's labels cover, Haiku was right
+  on all 16. The sample is small and easy.
+- **Evidence up front** (the whole function, the sanitiser search, the callers) adds about 650 tokens and pays for
+  itself once it saves 6 to 20% of the rounds. Today 7 of the 46 findings inside a function show the whole function.
+  How many rounds it really saves is unknown until a live run.
 
 ## Provider decision
 
@@ -44,9 +77,8 @@ roles). Nothing reads, logs, stores or prints them. `.opensast.toml` rejects any
 that looks like a credential. AccessDenied, missing credentials and model-id validation errors
 become one line with the fix, with AWS key ids redacted from any echoed message.
 
-Model ids are configuration (`model_fast`, `model_strong`). The defaults are
-`us.anthropic.claude-haiku-5-5` and `us.anthropic.claude-sonnet-5-5`, or
-`claude-haiku-5-5`/`claude-sonnet-5-5` with the Anthropic API. `--ai-dry-run` checks the ids
+Model ids are configuration (`model`; `model_fast` and `model_strong` with two passes). The default is
+`us.anthropic.claude-sonnet-5-5`, or `claude-sonnet-5-5` with the Anthropic API. `--ai-dry-run` checks the ids
 with `GetInferenceProfile` or `GetFoundationModel` when boto3 and credentials are present. They
 have not been verified live.
 
@@ -170,27 +202,26 @@ model answers.
 ## Cost assumptions (for the dry-run estimate)
 
 Prices per million tokens (input, output), by model family, are estimates from first-party list
-prices: Haiku 1/5, Sonnet 3/15, Opus 5/25 USD. Cache reads cost 0.1 times the input price and
-cache writes 1.25 times. Bedrock pricing is set by AWS per Region; override it with
+prices of December 2026: Haiku 5.5 0.1/0.5, Sonnet 5.5 2/10, Opus 5.6 4/20 USD. Cache reads cost 0.05
+times the input price on Sonnet and Opus 5.5 and later, 0.1 times on Haiku, and cache writes 1.25
+times. Bedrock pricing is set by AWS per Region; override it with
 `[triage.prices] "<model id>" = [input, output]`.
 
 The estimate assumes:
 
 - one plus up to two tool calls per conversation;
-- about 350 output tokens per call;
-- the cached prefix (system prompt, checklists, repository summary and tool schemas) read from
-  cache on every call after the first;
-- escalation of every high or critical group plus 30% of the others, under the default policy.
+- 850 output tokens per call, thinking included (measured on DVWA on 13 November);
+- the system prompt, tool schemas and conversation so far read from the cache on every later call;
+- with two passes, escalation of every high or critical group plus 30% of the others.
 
 On `samples/vulnerable` (83 groups, 15 code candidates) the estimate is about $3.55.
 
 ## Open items
 
 - **Phase 5, built on 14 November.** `feedback.py`, `opensast triage review` and
-  `opensast triage stats` exist, and `--review-gate` prints a deprecation warning (it lets the AI
-  change the exit code, which triage never does). `--activity-log` records every model and tool
+  `opensast triage stats` exist. `--review-gate` is gone (it let the AI change the exit code, which
+  triage never does). `--activity-log` records every model and tool
   call (`opensast/activity.py`).
-  - Still open: deprecation aliases for `--review`, `--review-hunt` and `--ai-explain`.
   - The blueprint review and its status are in `docs/AI_AGENT_PROGRESS.md`.
 - **Live check.** No call has been made to Bedrock or the Anthropic API. To check:
   1. the default model ids exist in the account's Region (`--ai-dry-run` reports this);

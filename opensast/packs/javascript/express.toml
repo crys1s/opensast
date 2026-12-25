@@ -29,6 +29,12 @@ type = "express.Response"
 "express.Response" = ["http.ServerResponse"]
 
 [[source]]
+# Model Context Protocol servers (lower_js.is_tool_handler): commands, code and queries built from it still count
+types = ["mcp.Request"]
+methods = ["params"]
+label = "MCP tool-call arguments (request.{method})"
+
+[[source]]
 types = ["express.Request"]
 methods = ["query", "body", "params", "cookies", "signedCookies", "headers", "files", "file", "originalUrl", "url",
            "path", "baseUrl", "hostname", "host", "get", "header", "param", "rawHeaders", "fields"]

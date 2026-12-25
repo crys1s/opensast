@@ -105,7 +105,7 @@ DETECTORS: List[Detector] = [
     d("Bitbucket app password", ["atbb"], r"\b(ATBB[A-Za-z0-9_=.\-]{32})\b"),
     # ---- Chat / collaboration ---------------------------------------------------------------
     d("Slack token", ["xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-", "xoxe"],
-      B + r"(xox(?:[abposr]|e(?:\.xox[bp])?)-[0-9A-Za-z\-]{10,250})" + E, verify="slack"),
+      B + r"(xox(?:[bpos]-(?=\d{8,}-)|[ar]-|e(?:\.xox[bp])?-)[0-9A-Za-z\-]{10,250})" + E, verify="slack"),
     d("Slack app token", ["xapp-"], B + r"(xapp-\d-[A-Z0-9]+-\d+-[a-f0-9]+)" + E),
     d("Slack webhook", ["hooks.slack.com"],
       r"(https://hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]{20,})", verify="slack_webhook"),
@@ -183,11 +183,17 @@ if os.environ.get("OPENSAST_OWN_DETECTORS_ONLY") != "1":
 # Values that look like credentials but are documentation, tests or templates. A hit lowers
 # confidence instead of dropping the finding, because real secrets are sometimes named this way.
 FALSE_POSITIVE_WORDS = re.compile(
-    r"example|sample|dummy|placeholder|fake|xxxxx|00000|11111|12345|abcdef|changeme|your[_\-]?|redacted|"
+    r"example|sample|dummy|placeholder|fake|xxxxx|00000|11111|12345|abcdef|change_?-?(?:me|this)|your[_\-]?|redacted|"
+    r"goes_?-?here|not-a-secret|random_?chars|"
     r"insert|replace|test(?:ing)?key|default|development|demo", re.I)
+# A value that asks to be replaced: rated LOW (engine._demote_sample_secret).
+FILL_IN = re.compile(r"example|placeholder|dummy|change_?-?(?:me|this|it)|your[_\-]|redacted|goes_?-?here|replace_?-?me", re.I)
 # Generic (keyword = value) hits in these places are usually sample values.
-NON_PRODUCTION_PATH = re.compile(r"(?:^|/)(?:docs?|examples?|samples?|tests?|testsuite|spec|fixtures?|testdata)/|"
-                                 r"(?:^|/)(?:test_[^/]*|[^/]*_test\.\w+|[^/]*\.(?:md|rst|txt))$", re.I)
+NON_PRODUCTION_PATH = re.compile(
+    r"(?:^|/)(?:docs?|_?examples?|samples?|demos?|tests?|__tests__|testing|testsuite|specs?|fixtures?|testdata|e2e|"
+    r"cypress|playwright|stories|mocks?|__mocks__|benchmarks?|\.devcontainer|[\w.]*(?:\.|unit|integration|functional)tests?)/|"
+    r"(?:^|/)(?:test_[^/]*|conftest\.py|[^/]*_test\.\w+|[^/]*[.\-](?:test|spec|stories|e2e)s?\.\w+|cypress\.config\.\w+|"
+    r"[^/]*\.(?:md|rst|txt|example|sample|template|dist)|[^/]*[.\-_](?:example|sample|template|demo)s?(?:\.\w+)?)$", re.I)
 
 
 def load_custom(path: str) -> List[Detector]:

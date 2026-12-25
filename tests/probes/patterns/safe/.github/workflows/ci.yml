@@ -1,0 +1,10 @@
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: "mysql://root:root@127.0.0.1/app?charset=utf8mb4"
+    steps:
+      - run: vendor/bin/phpunit

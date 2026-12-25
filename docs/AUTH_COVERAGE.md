@@ -28,20 +28,10 @@ python scripts/semgrep_tests.py ... --opensast-args "--profile coverage" --compa
 python scripts/semgrep_tests.py ... --python <other worktree>\.venv\Scripts\python.exe   # a before run
 ```
 
-### Results (recall / precision; before = `1de82df`, after = this branch)
+### Results
 
-| Area | Default tier before | Default tier after | Coverage tier before | Coverage tier after |
-|---|---|---|---|---|
-| Authentication (287, 345, 347, 521, 522, 798 ...) | 0.165 / 0.645 | **0.496 / 0.845** | 0.165 / 0.645 | **0.504 / 0.813** |
-| Authorization (352, 284, 639, 915 ...) | 0.147 / 0.750 | **0.500 / 0.864** | 0.147 / 0.714 | **0.559 / 0.851** |
-| Sessions (613, 614, 1004, 1275) | 0.162 / 0.917 | **0.412 / 0.966** | 0.162 / 0.917 | **0.603 / 0.854** |
-| SQL injection (89, 564, 943) | 0.171 / 0.891 | **0.225 / 0.947** | 0.173 / 0.892 | **0.685 / 0.959** |
-| **All** | 0.166 / 0.826 | **0.321 / 0.905** | 0.168 / 0.822 | **0.632 / 0.915** |
-
-Default tier: 119 more lines found, none lost, 3 new false positives. Coverage tier: 358 more found,
-none lost. The remaining SQL-injection gap in the default tier is by design: Semgrep's SQL tests mostly
-flag a query built from a plain method parameter, which the default tier does not treat as untrusted;
-the coverage tier does (below).
+The scores against Semgrep's rule tests are left out for now (24 December 2026). The commands above
+reproduce them.
 
 ## What was added
 

@@ -64,7 +64,7 @@ class Inventory:
 # A middleware, decorator, filter or attribute name that authenticates or authorises the caller.
 GUARD_NAME = re.compile(
     r"auth(?!or(?:s|ed|ing)?\b)|login|logged|signed_?in|jwt|passport|protect|permission|perm_|\broles?\b|roles?_?required|"
-    r"has_?(?:any_?)?role|require\w*role|admin|staff|superuser|is_?(?:user|member|owner)\b|requir\w*user|current_?user|"
+    r"req(?:uire)?_?sign_?in|has_?(?:any_?)?role|require\w*role|admin|staff|superuser|is_?(?:user|member|owner)\b|requir\w*user|current_?user|"
     r"ensure\w*(?:auth|log|user|sign)|verify_?(?:token|jwt|user|session|auth|id_?token)|check_?(?:token|jwt|auth|log|session|user|perm|role)|"
     r"require_?token|token_?required|bearer|api_?key|guard|\bacl\b|authori[sz]|secured|\bcan:|sanctum|is_?authenticated|"
     r"validate_?token|must_?be|only_?admin|PreAuthorize|PostAuthorize|RolesAllowed|IsGranted|Authorize\b|"
@@ -94,7 +94,12 @@ BODY_AUTH = re.compile(
     r"\b(?:Unauthorized|Forbid|Challenge)\(|HttpServletResponse\.SC_(?:UNAUTHORIZED|FORBIDDEN)|"
     r"\bcurrent_user\b|\blogged_in\?|\bauthenticate\w*!?|verify_?(?:jwt|token)|jwt\.verify\(|decode_?token|getToken\(|"
     r"c\.Get\(\s*\"user|r\.Context\(\)\.Value\(|session\.Values\[\s*\"(?:user|auth|logged)|authenticatedUsers|"
-    r"loggedInUser|isLoggedIn|requireLogin|ensureLoggedIn", re.I)
+    r"loggedInUser|isLoggedIn|requireLogin|ensureLoggedIn|"
+    # the project's own helper: _check_auth(request), self.require_permission("x"), verifyApiKey(req)
+    r"(?<![\w$])_*(?:check|require|verify|ensure|assert|enforce|validate)\w*?(?:auth(?!ors?\s*\()|log(?:ged_?)?in|sign_?in|"
+    r"permission|admin|access|api_?key|role|session)\w*!?\s*\(|"
+    r"HTTPException\(\s*(?:status_code\s*=\s*)?(?:status\.HTTP_)?40[13]|\bPermissionDenied\b|\bNotAuthenticated\b|"
+    r"\bAuthenticationFailed\b", re.I)
 # The handler checks a role or permission, not only that someone is logged in.
 BODY_ROLE = re.compile(
     r"is_?admin|\brole|hasRole|IsInRole|is_staff|is_superuser|has_perm|permission|authori[sz]e|\bcan\(|Gate::|isGranted|"
@@ -107,6 +112,7 @@ BODY_OWNER = re.compile(
     r"request\.user|req\.user|current_user|currentUser|User\.Identity|GetUserId|Auth::|auth\(\)|->user\(\)|"
     r"[pP]rincipal|authori[sz]e|\bcan\(|[pP]olicy|has_?perm|has_object_permission|check_object_permissions|get_queryset|"
     r"res\.locals\.user|\bclaims?\b|[cC]laims|session(?:\[|\.get\()\s*['\"](?:user|uid|account|login)|req\.session\.\w+|"
+    r"\bauthenticated[A-Z_]\w*|"
     r"\$_SESSION\[\s*['\"](?:user|uid|id|account|login)|getSession\(\)\.getAttribute|\bg\.user\b|GetString\(\s*\"user")
 # A lookup, update or delete of a record (followed by its argument text).
 BODY_LOOKUP = re.compile(
@@ -125,7 +131,7 @@ SENSITIVE_PATH = re.compile(
 ADMIN_PATH = re.compile(r"(?:^|[/_\-.#:])(?:admin|administrator|manage|management|superuser|staff|internal|ops|backoffice)"
                         r"(?:$|[/_\-.#:A-Z])", re.I)
 PUBLIC_PATH = re.compile(
-    r"log-?in|log-?out|sign-?(?:in|out|up)|sign_(?:in|out|up)|register|forgot|reset|recover|verify|confirm|activate|"
+    r"log-?in|log-?o(?:ut|ff)|sign-?(?:in|out|up|off)|sign_(?:in|out|up)|register|forgot|reset|recover|verify|confirm|activate|"
     r"unsubscribe|health|ready|live|status|\bping\b|version|metrics|public|static|assets|favicon|robots|sitemap|webhook|"
     r"\bhooks?\b|callback|oauth|openid|saml|\bsso\b|\bauth\b|\bauth/|/auth|token|csrf|captcha|contact|newsletter|subscribe|"
     r"feedback|search|\bhome\b|about|faq|terms|privacy|\bdocs?\b|swagger|openapi|graphql|\blogin|session[s]?$|^/?$|"

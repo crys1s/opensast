@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application android:allowBackup="false">
+    <!-- expect-next: SAST-MOBILE-001 -->
+    <activity android:name=".TransferActivity" android:exported="true">
+      <intent-filter><action android:name="com.example.TRANSFER" /></intent-filter>
+    </activity>
+  </application>
+</manifest>

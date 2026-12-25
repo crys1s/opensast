@@ -137,6 +137,18 @@ def number_value(s: str):
         return None
 
 
+TOOL_CALL = "<tool call>"                   # fn.params_js: the request of an MCP tool handler
+
+
+def is_tool_handler(node) -> bool:
+    """The callback of an MCP server's ``setRequestHandler(schema, handler)``. Its ``request`` is a tool call that an AI
+    client sends, usually to a local process: not an HTTP request."""
+    args = getattr(node, "parent", None)
+    call = args.parent if args is not None and args.type == "arguments" else None
+    fn = call.child_by_field_name("function") if call is not None and call.type == "call_expression" else None
+    return fn is not None and fn.text.endswith(b"setRequestHandler")
+
+
 def type_text(n) -> Optional[str]:
     """``: Request`` -> ``Request``; generics and unions are dropped (a single named type only)."""
     if n is None:
@@ -155,6 +167,8 @@ def type_text(n) -> Optional[str]:
         return type_text(n.child_by_field_name("name") or (n.named_children[0] if n.named_children else None))
     if n.type == "union_type":
         parts = [type_text(c) for c in n.named_children]
+        if any(c.type == "union_type" and p is None for c, p in zip(n.named_children, parts)):
+            return None                                      # string | URL | Request is (string | URL) | Request
         parts = [p for p in parts if p and p not in ("null", "undefined")]
         return parts[0] if len(parts) == 1 else None
     if n.type == "array_type":
@@ -623,7 +637,7 @@ class JSLowerer(JavaLowerer):
             ty = param_type(p)
             if simple_param(p) is not None:
                 actual = self.bind_local(nm, ty)
-                self.fn.params_js[actual] = nm
+                self.fn.params_js[actual] = TOOL_CALL if i == 0 and is_tool_handler(fn_node) else nm
                 if v is not None:
                     self.emit(Assign(actual, v, label=nm, quiet=True), jnode(p))
                 continue

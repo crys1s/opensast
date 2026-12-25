@@ -279,5 +279,56 @@ class Filesystem(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
+class NamedCredentials(unittest.TestCase):
+    """keyword = value matches: what is a credential and what only mentions one."""
+
+    REAL = ["SA_PASSWORD=@someThingComplicated1234", 'DEFAULT_PASSWORD = "Pass@word1"',
+            'JWT_SECRET_KEY = "SecretKeyOfDoomThatMustBeAMinimumNumberOfBytes"', '"password":\n   "hunter2x9"',
+            "clientSecret: 'aB3dE5fG7hJ9kL1mN3'", "MYSQL_PASSWORD=petclinic", "POSTGRES_PASSWORD=postgres",
+            "spring.datasource.password=s3cr3tPw!", "api_key = 'e9d7b5be73f29af4030535a726ec7196'",
+            "password = 'correct horse'", "db.password.value = 'kj34hkjh3'", "AUTH_TOKEN='9f8e7d6c5b4a39281706'"]
+    NOT = ["APP_SECRET=\nNEXT_VALUE=something1234", "password:\n  admin:\n    x: 1",
+           "SECRET_KEY: ${SECRET_KEY:?Variable not set}", "GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}",
+           "secret: '%env(APP_SECRET)%'", "@let newPasswordRef = passwordForm.get('newPassword')!;",
+           "authToken = JSON.parse(authToken);", 'label={showPassword ? "Hide password" : "Show password"}',
+           'PasswordInput.displayName = "PasswordInput"', "this.passwordTarget.type = 'password'",
+           "'password' => 'hashed',", "'password' => 'required|min:8',", "'password' => 'Wrong password.',",
+           "PASSWORD_RESET_URL = 'password-reset-url'", "AUTHENTICATION_TOKEN_KEY = 'app-authenticationToken'",
+           'publicKeyToken="96d09a1eb7f44a77"', "HTTP_X_XSRF_TOKEN:%{HTTP:X-XSRF-Token}",
+           "apiKey: 'e9d7b5be73f29af4030535a726ec7196', indexName: 'docs'", "password: /run/secrets/db_password",
+           "# password: admin"]
+
+    def test_real_and_not(self):
+        from opensast.secrets.detectors import DETECTORS
+        from opensast.secrets.scanner import find_secrets
+        for text in self.REAL:
+            self.assertTrue(find_secrets(text, DETECTORS, bare_values=True), text)
+        for text in self.NOT:
+            self.assertEqual([h.secret for h in find_secrets(text, DETECTORS, bare_values=True)], [], text)
+
+    def test_a_token_that_says_token_is_still_one(self):
+        from opensast.secrets.scanner import not_a_literal
+        self.assertFalse(not_a_literal("ADMIN_TOKEN", "admin_access_token_highly_sensitive"))    # PyGoat
+        self.assertTrue(not_a_literal("AUTH_TOKEN_KEY", "app-authToken"))                        # a storage key's name
+
+    def test_samples_and_comments_are_low(self):
+        import os
+        import tempfile
+        from opensast.engine import ScanOptions, scan
+        line = "const db = { password: 'Tr0ub4dor-9' };\n"
+        with tempfile.TemporaryDirectory() as d:
+            for rel, text in {"src/db.js": line, "src/db.spec.js": line, "examples/db.js": line,
+                              "src/old.js": "// password: 'Tr0ub4dor-9'\n",
+                              "tests/key.js": "const k = 'AKIA" + "Q3EGRSMXV7LHZK2N';\n"}.items():
+                os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+                with open(os.path.join(d, rel), "w", encoding="utf-8") as fh:
+                    fh.write(text)
+            got = {f.file.replace(os.sep, "/"): f.severity.name for f in scan(d, ScanOptions()).findings
+                   if f.rule.id.startswith("SAST-SECRET")}
+        self.assertEqual({k: got.get(k) for k in ("src/db.js", "src/db.spec.js", "examples/db.js", "src/old.js")},
+                         {"src/db.js": "HIGH", "src/db.spec.js": "LOW", "examples/db.js": "LOW", "src/old.js": "LOW"})
+        self.assertIn(got.get("tests/key.js"), ("HIGH", "CRITICAL"))      # a provider's key counts everywhere
+
+
 if __name__ == "__main__":
     unittest.main()

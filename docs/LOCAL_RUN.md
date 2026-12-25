@@ -116,7 +116,7 @@ powershell -File scripts\setup.ps1 -Bedrock
 aws configure sso                     # or aws configure; any profile with bedrock:InvokeModel
 opensast scan . --ai-explain --ai-max-findings 3 --ai-dry-run        # see what would be sent
 opensast scan . --ai-explain --ai-max-findings 3 --ai-region us-east-1
-opensast scan . --review --review-max-findings 5                     # the agent checks each finding
+opensast scan . --triage --triage-max-findings 5                     # the agent checks each finding
 ```
 
 In the Bedrock console, enable access to the model first (Model access). If the default model

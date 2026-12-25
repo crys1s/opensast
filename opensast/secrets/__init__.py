@@ -17,17 +17,18 @@ from typing import Dict, List, Optional, Tuple
 from .. import rules
 from ..models import Confidence, Finding, Severity
 from . import detectors, git as gitsrc
-from .detectors import DETECTORS, NON_PRODUCTION_PATH, Detector, load_custom, select
+from .detectors import DETECTORS, FILL_IN, NON_PRODUCTION_PATH, Detector, load_custom, select
 from .scanner import SecretHit, find_secrets, mask
 
 VERIFICATION_STATES = ("verified", "invalid", "unknown", "not_checked")
 detectors_mod = detectors
-_LOCALE_PATH = re.compile(r"(?:^|/)(?:locales?|i18n|l10n|lang|langs|translations?)/", re.I)
+_LOCALE_PATH = re.compile(r"(?:^|/)(?:locales?|i18n|l10n|lang|langs|languages|translations?)/", re.I)
 
 
 # translation files: data under a locale directory, or named for one (messages_fr.properties, fi.po)
 _LOCALE_FILE = re.compile(
-    r"(?:^|/)(?:locales?|i18n|l10n|lang|langs|languages|translations?)/(?:[^/]+/)*[^/]+\.(?:ini|json|ya?ml|properties|toml|php|js|ts|xml)$|"
+    r"(?:^|/)(?:locales?|i18n|l10n|lang|langs|languages|translations?)/(?:[^/]+/)*[^/]+\.(?:ini|json|ya?ml|properties|toml|php|[jt]sx?|xml)$|"
+    r"(?:^|/)(?:i18n|l10n|lang|locales?|translations?)(?:[_.\-][\w\-]+)?\.(?:php|[jt]sx?)$|"
     r"(?:^|/)(?:locales?|messages|strings|translations?)(?:[_.-][a-z]{2,3}(?:[_-][a-z0-9]{2,4})?)?\.(?:ini|json|ya?ml|properties|toml)$|"
     r"\.(?:po|pot|arb|strings|xliff|xlf)$", re.I)
 
@@ -61,7 +62,7 @@ def scan_text(path: str, text: str, detectors: Optional[List[Detector]] = None, 
     unix = path.replace("\\", "/")
     for h in find_secrets(text, detectors, generic=generic, bare_values=bare_values):
         if h.detector.rule_id == detectors_mod.DEFAULT and (NON_PRODUCTION_PATH.search(unix) or
-                                                            _LOCALE_PATH.search(unix)):
+                                                            _LOCALE_PATH.search(unix) or _LOCALE_FILE.search(unix)):
             continue   # documentation, tests and translations name defaults without using them
         if _ui_text(path, h):
             continue
@@ -154,6 +155,10 @@ def to_finding(loc: Located) -> Finding:
         "verification": status,
         "verifiable": "yes" if det.verifier else "no",
     }
+    if h.commented:
+        extra["commented"] = True
+    if FILL_IN.search(h.secret):
+        extra["fill_in"] = True
     if h.verification_detail:
         extra["verification_detail"] = h.verification_detail
     if h.decoder != "plain":

@@ -20,6 +20,7 @@ CodeQL's C# models and libraries (MIT licence).
 """
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Optional
 
 from ..ir import il
@@ -36,6 +37,7 @@ NOT_ACTIONS = ("NonAction", "NonActionAttribute")
 SIMPLE_PARAM_TYPES = {"System.String", "System.Object", "System.String[]"}
 
 
+DESKTOP = re.compile(r"System\.Windows\b|Avalonia\b|Microsoft\.(?:UI\.Xaml|Maui)\b|Terminal\.Gui\b")
 PARAMETER_BAGS = {"DynamicParameters"}                # Dapper.DynamicParameters, by simple name
 
 
@@ -180,7 +182,11 @@ class CSharpProject(JavaProject):
         if found:
             best = max(found, key=lambda k: len(_common(self.unit_of[id(k)].path, unit.path)))
             return best.fqn
-        return self.known_simple(name) or name
+        known = self.known_simple(name)
+        if known and known.startswith("System.Web.") and any(DESKTOP.match(w) for w in unit.wildcards) and \
+                not any(w.startswith("System.Web") for w in unit.wildcards):
+            return name                                  # a TextBox of Windows Forms or WPF, not of a web page
+        return known or name
 
     def static_class(self, m: JavaMethod, op, types: Dict[str, str]) -> Optional[str]:
         if not isinstance(op, il.Var) or op.name in types:

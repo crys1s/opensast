@@ -23,7 +23,8 @@ label = "HTTP request data (Request.Unvalidated.{method})"
 
 [[source]]
 types = ["Microsoft.AspNetCore.Http.HttpRequest"]
-methods = ["Query", "Form", "Headers", "Cookies", "Path", "PathBase", "QueryString", "Body", "RouteValues",
+# PathBase is where the server hosts the application, not something a visitor chooses
+methods = ["Query", "Form", "Headers", "Cookies", "Path", "QueryString", "Body", "RouteValues",
            "Host", "ContentType"]
 label = "HTTP request data (Request.{method})"
 
@@ -171,6 +172,12 @@ methods = ["MapPath"]
 args = [0]
 category = "path"
 label = "{type}.MapPath()"
+
+[[sanitizer]]
+# the uploaded bytes, not a file name: new StreamReader(file.OpenReadStream())
+types = ["Microsoft.AspNetCore.Http.IFormFile", "Microsoft.AspNetCore.Http.FormFile"]
+methods = ["OpenReadStream"]
+safe_for = ["path"]
 
 [[sanitizer]]
 types = ["System.Web.HttpUtility", "System.Net.WebUtility", "System.Web.HttpServerUtility",

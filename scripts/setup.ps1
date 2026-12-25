@@ -9,7 +9,7 @@
 .PARAMETER Python
   The Python launcher to use (default: py -3, then python). Python 3.9 or newer.
 .PARAMETER Bedrock
-  Also install boto3 (Amazon Bedrock) for --review and --ai-explain/--ai-summary.
+  Also install boto3 (Amazon Bedrock) for --triage and --ai-explain/--ai-summary.
 .PARAMETER Recreate
   Delete and rebuild .venv.
 #>

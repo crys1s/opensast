@@ -6,7 +6,7 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from ..analyzers.lexer import LexConfig, prepare
-from .model import (Inventory, Lines, Route, body_after, is_guard, join_path, literal_at, match_close, split_args,
+from .model import (BODY_AUTH, Inventory, Lines, Route, body_after, is_guard, join_path, literal_at, match_close, split_args,
                     strings_in, MUTATES)
 
 C_LEX = LexConfig(("//",), True, "\"'")
@@ -195,13 +195,24 @@ def _java(rel: str, text: str, inv: Inventory):
 _CS_CLASS = re.compile(r"\bclass\s+(\w+)\s*(?:<[^>{]*>)?\s*(?::\s*([^{]+))?\{")
 _CS_HTTP = re.compile(r"\bHttp(Get|Post|Put|Patch|Delete)\b(?:\s*\(\s*(?:template\s*:\s*)?\"([^\"]*)\")?")
 _CS_ROUTE = re.compile(r"\bRoute\s*\(\s*(?:template\s*:\s*)?\"([^\"]*)\"")
-_CS_AUTH = re.compile(r"\[\s*(?:[\w.]*\s*,\s*)*(Authorize(?:\s*\([^)]*\))?)")
+_CS_AUTH = re.compile(r"\[\s*(?:[\w.]*(?:\([^)\]]*\))?\s*,\s*)*(Authorize(?:\s*\([^)]*\))?)")
+# a filter class or the project's own attribute: [TypeFilter(typeof(PermissionCheckAttribute))], [ServiceFilter<ApiKeyFilter>],
+# [RequirePermission("x")]
+_CS_FILTER = re.compile(r"\b(?:Type|Service)Filter(?:Attribute)?\s*(?:\(\s*typeof\s*\(\s*([\w.]+)\s*\)|<\s*([\w.]+)\s*>)")
+_CS_OWN_ATTR = re.compile(r"\[\s*([A-Z]\w*)\s*[\](,]")
 _CS_ANON = re.compile(r"\bAllowAnonymous\b")
 _CS_ACTION_RET = re.compile(r"public\s+(?:virtual\s+|override\s+|async\s+|new\s+)*(?:Task\s*<\s*)?(?:IActionResult|ActionResult|"
                             r"ActionResult\s*<[^>]*>|JsonResult|ViewResult|ContentResult|IResult|RedirectResult|"
                             r"RedirectToActionResult|PartialViewResult|FileResult|string)\s*>?\s+(\w+)\s*\(")
 _CS_MAP = re.compile(r"\b(\w+)\s*\.\s*Map(Get|Post|Put|Patch|Delete|Methods)\s*\(")
 _CS_GROUP = re.compile(r"\b(?:var|RouteGroupBuilder)\s+(\w+)\s*=\s*(\w+)\s*\.\s*MapGroup\s*\(\s*\"([^\"]*)\"\s*\)")
+
+
+def _cs_guards(block: str) -> List[str]:
+    out = [m.group(1) for m in _CS_AUTH.finditer(block)]
+    names = [m.group(1) or m.group(2) for m in _CS_FILTER.finditer(block)] + \
+        [m.group(1) for m in _CS_OWN_ATTR.finditer(block) if not m.group(1).startswith(("Authorize", "Http", "Route"))]
+    return out + [n for n in names if is_guard(n.split(".")[-1])]
 
 
 def _cs_chain(code: str, masked: str, i: int) -> str:
@@ -233,7 +244,7 @@ def _csharp(rel: str, text: str, inv: Inventory):
         ctl = re.sub(r"Controller$", "", cls)
         rm = _CS_ROUTE.search(head)
         prefix = (rm.group(1) if rm else "").replace("[controller]", ctl.lower())
-        cls_guards = [m.group(1) for m in _CS_AUTH.finditer(head)]
+        cls_guards = _cs_guards(head)
         cls_public = "[AllowAnonymous]" if _CS_ANON.search(head) else ""
         seen = set()
         for hm in list(_CS_HTTP.finditer(code, brace, cend)):
@@ -256,7 +267,7 @@ def _csharp(rel: str, text: str, inv: Inventory):
                              sub.lstrip("~")).replace("[action]", mm.group(1).lower())
             pe = match_close(masked, mm.end() - 1)
             body, bstart = body_after(code, masked, pe)
-            guards = cls_guards + [m.group(1) for m in _CS_AUTH.finditer(block)]
+            guards = cls_guards + _cs_guards(block)
             public = cls_public or ("[AllowAnonymous]" if _CS_ANON.search(block) else "")
             inv.routes.append(Route(hm.group(1).upper(), _norm_template(path), rel, lines.line(hm.start()), "aspnetcore",
                                     "csharp", mm.group(1), guards, public, body, rel if body else "",
@@ -270,7 +281,7 @@ def _csharp(rel: str, text: str, inv: Inventory):
                 continue
             pe = match_close(masked, am.end() - 1)
             body, bstart = body_after(code, masked, pe)
-            guards = cls_guards + [m.group(1) for m in _CS_AUTH.finditer(block)]
+            guards = cls_guards + _cs_guards(block)
             public = cls_public or ("[AllowAnonymous]" if _CS_ANON.search(block) else "")
             path = join_path(prefix or ctl, am.group(1)) if not prefix else join_path(prefix, am.group(1))
             inv.routes.append(Route("ANY", path, rel, lines.line(am.start()), "aspnetcore-mvc", "csharp", am.group(1), guards,
@@ -480,7 +491,7 @@ def _symfony(rel: str, text: str, inv: Inventory):
     head = text[:cls.start()]
     pm = re.findall(r"(?:#\[Route|@Route)\s*\(\s*(?:path\s*:\s*)?['\"]([^'\"]*)['\"]", head)
     prefix = pm[-1] if pm else ""
-    cls_guard = re.findall(r"(?:#\[IsGranted|@IsGranted|@Security|#\[Security)\s*\(([^)]*)\)", head)
+    cls_guard = re.findall(r"(?:#\[(?:[^\]]*,\s*)?|@)(?:\w+\\)*(?:IsGranted|Security)\s*\(([^)]*)\)", head)
     for m in re.finditer(r"(?:#\[Route|@Route)\s*\(\s*(?:path\s*:\s*)?['\"]([^'\"]*)['\"]([^\n]*)", text[cls.start():]):
         at = cls.start() + m.start()
         fn = re.compile(r"function\s+(\w+)\s*\(").search(text, at)
@@ -489,7 +500,7 @@ def _symfony(rel: str, text: str, inv: Inventory):
         block = text[at:fn.start()]
         meths = re.search(r"methods\s*[:=]\s*[\[{]([^\]}]*)[\]}]", m.group(2) + block)
         verbs = [v.upper() for v in strings_in(meths.group(1))] if meths else ["ANY"]
-        guards = [g for g in cls_guard + re.findall(r"(?:#\[IsGranted|@IsGranted|@Security|#\[Security)\s*\(([^)]*)\)",
+        guards = [g for g in cls_guard + re.findall(r"(?:#\[(?:[^\]]*,\s*)?|@)(?:\w+\\)*(?:IsGranted|Security)\s*\(([^)]*)\)",
                                                     block)]
         guards = ["IsGranted(" + g.strip() + ")" for g in guards]
         pe = match_close(masked, fn.end() - 1)
@@ -617,16 +628,177 @@ def _rails(sources: Dict[str, str], inv: Inventory):
 # ==============================================================================================
 # Go
 # ==============================================================================================
-_GO_ROUTE = re.compile(r"\b(\w+)\s*\.\s*(GET|POST|PUT|PATCH|DELETE|Any|Get|Post|Put|Patch|Delete|Handle|HandleFunc)\s*\(")
-_GO_GROUP = re.compile(r"\b(\w+)\s*:?=\s*(\w+)\s*\.\s*Group\s*\(")
+_GO_VERBS = "GET|POST|PUT|PATCH|DELETE|Any|Get|Post|Put|Patch|Delete|Handle|HandleFunc"
+_GO_ROUTE = re.compile(r"(?:\b(\w+)|\))\s*\.\s*(" + _GO_VERBS + r")\s*\(")
+_GO_NEST = re.compile(r"(?:\b(\w+)|\))\s*\.\s*(Route|Group|Party|Mount)\s*\(")
+_GO_ASSIGN = re.compile(r"\b(\w+)\s*:?=\s*(\w+)\s*\.\s*(Group|With|PathPrefix|Party|Route)\s*\(")
 _GO_USE = re.compile(r"\b(\w+)\s*\.\s*Use\s*\(")
-_GO_FUNC = re.compile(r"\bfunc\s+(?:\(\s*\w+\s+\*?\w+\s*\)\s*)?(\w+)\s*\(")
+_GO_FUNC = re.compile(r"\bfunc\s+(?:\(\s*\w+\s+\*?[\w\[\]]+\s*\)\s*)?(\w+)\s*\(")
+_GO_ROUTER_TYPE = re.compile(r"Router|Group|Engine|Echo|Mux|\bApp\b|Macaron|Party", re.I)
+# a middleware whose body refuses the caller, whatever its name
+_GO_REFUSES = re.compile(r"StatusUnauthorized|StatusForbidden|\b40[13]\b|ErrUnauthorized|ErrForbidden")
+
+
+class _GoFile:
+    """One Go file: where routers are nested, assigned, given middleware and passed to functions."""
+
+    def __init__(self, rel: str, prep):
+        self.rel = rel
+        self.code, self.masked, self.lines = prep
+        self.funcs: List[Tuple[str, int, int, List[str]]] = []      # name, body start, end, router parameters by position
+        self.scopes: List[dict] = []
+        self.assigns: List[dict] = []
+        self.uses: List[Tuple[str, int, str]] = []
+        self.mounts: List[Tuple[str, int, str, str]] = []            # router, offset, prefix, what is mounted
+
+    def args(self, open_paren: int) -> Tuple[List[Tuple[int, int]], int]:
+        end = match_close(self.masked, open_paren)
+        return split_args(self.code, self.masked, open_paren + 1, end - 1), end
+
+
+class _GoRouters:
+    def __init__(self, files: Dict[str, tuple], bodies: Dict[str, Tuple[str, str, int]]):
+        self.bodies = bodies
+        self.files = {rel: _GoFile(rel, prep) for rel, prep in files.items()}
+        for f in self.files.values():
+            self._scan(f)
+        self.calls: Dict[str, List[Tuple[_GoFile, int, List[Tuple[int, int]]]]] = {}
+        names = {fn[0] for f in self.files.values() for fn in f.funcs if any(fn[3])}
+        for f in self.files.values():
+            for m in re.finditer(r"\b(\w+)\s*\(", f.masked):
+                if m.group(1) in names and not re.search(r"\bfunc\s+(?:\([^)]*\)\s*)?$", f.masked[max(0, m.start() - 80):m.start()]):
+                    self.calls.setdefault(m.group(1), []).append((f, m.start(), f.args(m.end() - 1)[0]))
+
+    def is_guard(self, text: str) -> bool:
+        if text.startswith("func"):
+            return bool(BODY_AUTH.search(text) or _GO_REFUSES.search(text))
+        if is_guard(text):
+            return True
+        name = re.match(r"(?:\w+\.)*(\w+)", text)
+        body = self.bodies.get(name.group(1)) if name else None
+        return bool(body and _GO_REFUSES.search(body[1]) and re.search(r"http\.Handler|HandlerFunc|gin\.|echo\.|fiber\.", body[1]))
+
+    def receiver(self, f: _GoFile, m) -> Tuple[Optional[str], List[str]]:
+        """The router variable a call hangs off, and the guards of ``r.With(auth).Get(...)`` between."""
+        if m.group(1):
+            return m.group(1), []
+        i, depth = m.start(), 0
+        while i >= 0:
+            depth += {")": 1, "(": -1}.get(f.masked[i], 0)
+            if depth == 0:
+                break
+            i -= 1
+        w = re.search(r"\b(\w+)\s*\.\s*With\s*$", f.masked[max(0, i - 80):i])
+        if not w:
+            return None, []
+        return w.group(1), [f.code[a:b].strip() for a, b in f.args(i)[0] if self.is_guard(f.code[a:b].strip())]
+
+    def _scan(self, f: _GoFile):
+        code, masked = f.code, f.masked
+        for m in _GO_FUNC.finditer(masked):
+            params, pe = f.args(m.end() - 1)
+            brace = masked.find("{", pe)
+            if brace < 0:
+                continue
+            texts = [code[a:b].split() for a, b in params]
+            names = [t[0] if len(t) > 1 and _GO_ROUTER_TYPE.search(" ".join(t[1:])) else "" for t in texts]
+            f.funcs.append((m.group(1), brace, match_close(masked, brace), names))
+        for m in _GO_NEST.finditer(masked):
+            var, chain = self.receiver(f, m)
+            if var is None:
+                continue
+            args, _end = f.args(m.end() - 1)
+            texts = [code[a:b].strip() for a, b in args]
+            prefix = (literal_at(code, *args[0]) or "") if args else ""
+            if m.group(2) == "Mount":
+                if len(args) > 1:
+                    f.mounts.append((var, m.start(), prefix, texts[1]))
+                continue
+            k = next((i for i, t in enumerate(texts) if t.startswith("func")), None)
+            if k is None:
+                continue
+            po = masked.index("(", args[k][0])
+            param = re.match(r"\s*(\w+)\s+\S", code[po + 1:match_close(masked, po) - 1])
+            brace = masked.find("{", match_close(masked, po))
+            if brace < 0:
+                continue
+            guards = chain + [t for i, t in enumerate(texts) if i != k and not (i == 0 and prefix) and self.is_guard(t)]
+            f.scopes.append({"start": brace, "end": match_close(masked, brace), "parent": var, "at": m.start(),
+                             "prefix": prefix, "guards": guards, "param": param.group(1) if param else None})
+        for m in _GO_ASSIGN.finditer(masked):
+            args, end = f.args(m.end() - 1)
+            texts = [code[a:b].strip() for a, b in args]
+            if any(t.startswith("func") for t in texts):
+                continue
+            prefix = (literal_at(code, *args[0]) or "") if args else ""
+            f.assigns.append({"var": m.group(1), "at": m.start(), "parent": m.group(2), "prefix": prefix,
+                              "guards": [t for t in texts[1 if prefix else 0:] if self.is_guard(t)]})
+        for m in _GO_USE.finditer(masked):
+            for a, b in f.args(m.end() - 1)[0]:
+                t = code[a:b].strip()
+                if self.is_guard(t):
+                    f.uses.append((m.group(1), m.start(), t if len(t) < 80 else t.split("(")[0]))
+
+    @staticmethod
+    def _scope(f: _GoFile, var: str, at: int) -> Optional[dict]:
+        inside = [s for s in f.scopes if s["start"] < at < s["end"] and (
+            s["param"] == var or s["param"] is None and s["parent"] == var)]
+        return max(inside, key=lambda s: s["start"]) if inside else None
+
+    def resolve(self, f: _GoFile, var: str, at: int, depth: int = 0) -> Tuple[str, List[str]]:
+        """(path prefix, guards) of the router ``var`` at an offset: from the blocks it is nested in,
+        what it was assigned from, ``Use`` before the offset, and, for a parameter, every caller."""
+        if depth > 8:
+            return "", []
+        s = self._scope(f, var, at)
+        fn = next((x for x in f.funcs if x[1] < at < x[2]), None)
+        begin = s["start"] if s else fn[1] if fn else 0
+        made = [a for a in f.assigns if a["var"] == var and begin <= a["at"] < at and self._scope(f, var, a["at"]) is s]
+        since = made[-1]["at"] if made else begin
+        uses = [g for v, off, g in f.uses if v == var and since <= off < at and self._scope(f, var, off) is s and
+                (fn is None or fn[1] < off < fn[2])]
+        if made:
+            a = made[-1]
+            base, guards = self.resolve(f, a["parent"], a["at"], depth + 1)
+            return _go_join(base, a["prefix"]), guards + a["guards"] + uses
+        if s:
+            base, guards = self.resolve(f, s["parent"], s["at"], depth + 1)
+            return _go_join(base, s["prefix"]), guards + s["guards"] + uses
+        if fn and var in fn[3]:
+            sites = [self.resolve_expr(g, args[fn[3].index(var)], off, depth + 1)
+                     for g, off, args in self.calls.get(fn[0], []) if len(args) == len(fn[3])]
+            if sites:                                        # guarded only if every caller guards it
+                return sites[0][0], (sites[0][1] if all(x[1] for x in sites) else []) + uses
+        for g in ([f] if not fn else self.files.values()):    # r.Mount("/admin", adminRouter()) / Mount("/x", sub)
+            for parent, off, prefix, what in g.mounts:
+                if (g is f and what == var and (fn is None or fn[1] < off < fn[2])) or \
+                        (fn and re.match(r"(?:\w+\.|\w+\{\}\.)*" + re.escape(fn[0]) + r"\(", what)):
+                    base, guards = self.resolve(g, parent, off, depth + 1)
+                    return _go_join(base, prefix), guards + uses
+        return "", uses
+
+    def resolve_expr(self, f: _GoFile, span: Tuple[int, int], at: int, depth: int) -> Tuple[str, List[str]]:
+        text = f.code[span[0]:span[1]].strip()
+        if re.fullmatch(r"&?\w+", text):
+            return self.resolve(f, text.lstrip("&"), at, depth)
+        m = re.match(r"(\w+)\s*\.\s*(?:Group|With|PathPrefix|Party)\s*\(", text)
+        if not m:
+            return "", []
+        args = f.args(f.masked.index("(", span[0] + m.end() - 1))[0]
+        prefix = (literal_at(f.code, *args[0]) or "") if args else ""
+        base, guards = self.resolve(f, m.group(1), at, depth)
+        texts = [f.code[a:b].strip() for a, b in args[1 if prefix else 0:]]
+        return _go_join(base, prefix), guards + [t for t in texts if self.is_guard(t)]
+
+
+def _go_join(a: str, b: str) -> str:
+    return join_path(a, b) if a and b else a or b
 
 
 def _go(sources: Dict[str, str], inv: Inventory):
     files = {}
     for rel, text in sources.items():
-        if rel.endswith(".go") and re.search(r"\.(?:GET|POST|Group|HandleFunc|Handle|Post|Get)\s*\(", text):
+        if rel.endswith(".go") and re.search(r"\.(?:" + _GO_VERBS + r"|Group|Route|Mount|Use)\s*\(", text):
             files[rel] = _prep(text, GO_LEX)
     funcs: Dict[str, Tuple[str, str, int]] = {}
     for rel, text in sources.items():
@@ -638,48 +810,33 @@ def _go(sources: Dict[str, str], inv: Inventory):
             body, bs = body_after(code, masked, pe)
             if body:
                 funcs.setdefault(fm.group(1), (rel, body, lines.line(bs)))
-    for rel, (code, masked, lines) in files.items():
-        groups: Dict[str, Tuple[str, List[str]]] = {}
-        uses: List[Tuple[str, int, str]] = []
-        for gm in _GO_GROUP.finditer(masked):
-            po = gm.end() - 1
-            pe = match_close(masked, po)
-            args = split_args(code, masked, po + 1, pe - 1)
-            pre = literal_at(code, *args[0]) if args else ""
-            parent = groups.get(gm.group(2), ("", []))
-            gs = [code[a:b].strip() for a, b in args[1:] if is_guard(code[a:b])]
-            groups[gm.group(1)] = (join_path(parent[0], pre or ""), parent[1] + gs)
-        for um in _GO_USE.finditer(masked):
-            po = um.end() - 1
-            pe = match_close(masked, po)
-            for a, b in split_args(code, masked, po + 1, pe - 1):
-                if is_guard(code[a:b]):
-                    uses.append((um.group(1), um.start(), code[a:b].strip()))
+    routers = _GoRouters(files, funcs)
+    for rel, f in routers.files.items():
+        code, masked, lines = f.code, f.masked, f.lines
         for rm in _GO_ROUTE.finditer(masked):
-            var = rm.group(1)
-            po = rm.end() - 1
-            pe = match_close(masked, po)
-            args = split_args(code, masked, po + 1, pe - 1)
+            var, chain_guards = routers.receiver(f, rm)
+            if var is None:
+                continue
+            args, pe = f.args(rm.end() - 1)
             if len(args) < 2:
                 continue
             path = literal_at(code, *args[0])
-            if path is None or not path.startswith("/"):
+            if path is None or not (path.startswith("/") or path == "" and rm.group(2).isupper()):
                 continue
             verb = rm.group(2).upper()
-            chain = code[pe:pe + 80]
-            mm = re.match(r"\s*\.\s*Methods\s*\(([^)]*)\)", chain)
+            mm = re.match(r"\s*\.\s*Methods\s*\(([^)]*)\)", code[pe:pe + 80])
             if verb in ("HANDLE", "HANDLEFUNC", "ANY"):
                 verb = (strings_in(mm.group(1)) or ["ANY"])[0].upper() if mm else "ANY"
             mids = [code[a:b].strip() for a, b in args[1:-1]]
             htext = code[args[-1][0]:args[-1][1]].strip()
-            guards = [m for m in mids if is_guard(m)]
+            guards = chain_guards + [m for m in mids if routers.is_guard(m)]
             wrap = re.match(r"([\w.]+)\s*\((.+)\)$", htext, re.S)
-            while wrap and is_guard(wrap.group(1)):
+            while wrap and routers.is_guard(wrap.group(1)):
                 guards.append(wrap.group(1))
                 htext = wrap.group(2).strip()
                 wrap = re.match(r"([\w.]+)\s*\((.+)\)$", htext, re.S)
-            g = groups.get(var, ("", []))
-            guards = g[1] + guards + [u for v, off, u in uses if v == var and off < rm.start()]
+            prefix, inherited = routers.resolve(f, var, rm.start())
+            guards = inherited + guards
             body, bl, bfile = None, 0, ""
             hname = (re.findall(r"[\w.]+", htext.split("(")[-1]) or [htext[:40]])[0] if "(" in htext and \
                 not htext.startswith("func") else htext[:40]
@@ -687,10 +844,10 @@ def _go(sources: Dict[str, str], inv: Inventory):
                 body, bs = body_after(code, masked, match_close(masked, masked.find("(", args[-1][0])))
                 bl, bfile, hname = lines.line(bs), rel, "<func>"
             else:
-                f = funcs.get(htext.split(".")[-1])
-                if f:
-                    bfile, body, bl = f
-            inv.routes.append(Route(verb, join_path(g[0], path), rel, lines.line(rm.start()), "go", "go", hname, guards, "",
+                h = funcs.get(htext.split(".")[-1])
+                if h:
+                    bfile, body, bl = h
+            inv.routes.append(Route(verb, join_path(prefix, path), rel, lines.line(rm.start()), "go", "go", hname, guards, "",
                                     body, bfile, bl, mutates=bool(body and MUTATES.search(body)), var=var, offset=rm.start()))
 
 

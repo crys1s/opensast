@@ -1,0 +1,5 @@
+{
+  "name": "web",
+  "dependencies": { "express": "^4.17.1", "lodash": "^4.17.11" },
+  "devDependencies": { "semver": "^6.3.0" }
+}

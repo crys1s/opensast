@@ -393,19 +393,20 @@ annotations and in the repository's Security tab.
 
 ---
 
-## How OpenSAST measures up (honest limits)
+## What OpenSAST covers, and its limits
 
-| Area | OpenSAST | Production tools (CodeQL, Semgrep Pro, Checkmarx, ...) |
+| Area | What it does | What it does not do |
 |---|---|---|
-| Python | IL and CFG, call graph with local types, bottom-up summaries, constant propagation | same idea, plus whole-program type inference and far more framework models |
-| Java | tree-sitter parse to the same IL; declared and inferred types; models keyed by type and supertype; summaries through interfaces and overloads | the same, plus generics, lambdas, reflection and field flow between methods |
-| C# | the Java engine with namespaces, properties, block scoping and ASP.NET entry points | Roslyn-exact types, LINQ and async flow |
-| PHP | superglobals, functions and classes by name, PHP's checks, quoting context for escapers | HTML-context XSS, flows through `include`d files, framework routing |
-| JavaScript / TypeScript | modules as types, project modules across files, TypeScript annotations, callbacks lowered in place, `<any>` sinks, NoSQL query objects | full type inference (TypeScript's checker), call graphs for callbacks passed between functions, HTML-context XSS |
-| Other languages | regex rules over a string-aware lexer, flow through simple assignments, reset per function | full parsers, real data-flow graphs |
-| Path sensitivity | Python and the tree-sitter languages: constant branches and common checks (`".." in x`, allow-lists, containment after `resolve()`); none elsewhere | partial |
-| Framework models | Flask, Django, FastAPI, Express, Koa, the DOM, Angular, Spring, ASP.NET, Rails, gin/echo basics | thousands of modelled APIs |
-| Aliasing, containers, fields | Python: per field, per constant key, per index of known-length lists; Java: per key and index for lists and maps, no fields across methods; elsewhere whole container | field- and element-sensitive |
+| Python | IL and CFG, call graph with local types, bottom-up summaries, constant propagation, callbacks | whole-program type inference, decorators that change arguments |
+| Java, Kotlin | types from declarations and the packs, models keyed by type and supertype, summaries through interfaces, overloads and lambdas | generics' element types, method references, reflection, fields across objects |
+| C# | the Java engine with namespaces, properties, block scoping, lambdas and ASP.NET entry points | the compiler's exact types, LINQ and async flow |
+| PHP | superglobals, functions and classes by name, includes, PHP's checks, quoting context for escapers | XSS that depends on the HTML context, much framework routing |
+| JavaScript, TypeScript | modules as types, project modules across files, TypeScript annotations, callbacks, `<any>` sinks, NoSQL query objects | TypeScript's full type inference |
+| Go, C/C++, Ruby | the same engine: packages, buffers and out-parameters, classes and blocks | function pointers and aliasing in C, ERB views |
+| Other languages | nothing yet; a scan names the ones it skipped | |
+| Path sensitivity | constant branches and common checks (`".." in x`, allow-lists, containment after normalising) | arbitrary conditions |
+| Framework models | Flask, Django, FastAPI, Express, Koa, the DOM, Angular, Spring, ASP.NET, Laravel, Rails, gin/echo basics | APIs outside the packs; a call no pack knows passes data on at lower confidence |
+| Containers, fields | Python: per field, per constant key, per index of known-length lists; Java: per key and index for lists and maps | elsewhere a container is one value |
 
 It is meant to be readable and hackable, and to teach how these tools work. Treat its
 results as leads to review, not a verdict.

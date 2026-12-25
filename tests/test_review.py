@@ -1,5 +1,5 @@
-"""Agentic review: the agent loop, the sandboxed tools, verdicts, hunting, budget, cache, the CLI.
-A scripted provider stands in for the model, so nothing here calls a network."""
+"""AI hunt (--review-hunt), and --review as another name for --triage. A scripted model stands in for the
+real one, so nothing here calls a network."""
 import io
 import json
 import os
@@ -8,11 +8,12 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-from opensast.cli import main
+from opensast.cli import RETIRED_FLAGS, main
 from opensast.engine import ScanOptions, scan
-from opensast.review import ReviewOptions, gated_out, run_review
-from opensast.review.providers import (AnthropicProvider, BedrockProvider, Reply, ScriptedProvider, ToolCall)
+from opensast.review import ReviewSummary, hunt
 from opensast.review.workspace import WITHHELD, Workspace
+from opensast.triage import bedrock
+from opensast.triage.config import TriageOptions
 
 APP = """const express = require('express');
 const { exec } = require('child_process');
@@ -34,178 +35,91 @@ SECRET_FILE = f"""const config = {{
 }};
 module.exports = config;
 """
+ISSUE = {"file": "app.js", "line": 9, "cwe": 1333, "title": "ReDoS-prone check", "severity": "low",
+         "confidence": "high", "explanation": "..."}
 
 
 def project():
     d = tempfile.mkdtemp()
-    with open(os.path.join(d, "app.js"), "w") as fh:
-        fh.write(APP)
-    with open(os.path.join(d, "config.js"), "w") as fh:
-        fh.write(SECRET_FILE)
-    with open(os.path.join(d, ".env"), "w") as fh:
-        fh.write("DB_PASSWORD=hunter2\n")
+    for name, body in (("app.js", APP), ("config.js", SECRET_FILE), (".env", "DB_PASSWORD=hunter2\n")):
+        with open(os.path.join(d, name), "w") as fh:
+            fh.write(body)
     return d
 
 
-def verdict_for(line_to_verdict):
-    """A model that reads the file once, then gives the verdict chosen by the finding's line."""
-    def respond(system, messages, tools):
-        task = messages[0]["content"][0]["text"]
-        line = int(task.split("location: ")[1].split("\n")[0].rsplit(":", 1)[1])
-        n_assistant = sum(1 for m in messages if m["role"] == "assistant")
-        if n_assistant == 0:
-            return Reply(tool_calls=[ToolCall("r1", "read_file", {"path": "app.js", "start": 1, "end": 12})],
-                         input_tokens=100, output_tokens=10)
-        v, c = line_to_verdict.get(line, ("uncertain", "low"))
-        return Reply(tool_calls=[ToolCall("v1", "submit_verdict", {
-            "verdict": v, "confidence": c, "reasoning": f"checked line {line}", "fix": "use execFile"})],
-            input_tokens=200, output_tokens=20)
-    return respond
+def tool(name, args, tid="t"):
+    return {"toolUse": {"toolUseId": tid, "name": name, "input": args}}
 
 
-class Triage(unittest.TestCase):
+class Model:
+    """transport(request, ...) -> a Converse response; ``reply(request)`` gives the content blocks."""
+
+    def __init__(self, reply):
+        self.reply, self.requests = reply, []
+
+    def __call__(self, request, **kw):
+        self.requests.append(json.loads(json.dumps(request)))
+        return {"output": {"message": {"role": "assistant", "content": self.reply(request)}}, "stopReason": "tool_use",
+                "usage": {"inputTokens": 100, "outputTokens": 10}}
+
+
+def submit(*issues):
+    def reply(request):
+        names = [t["toolSpec"]["name"] for t in request["toolConfig"]["tools"]]
+        if "submit_issues" in names:
+            return [tool("submit_issues", {"issues": list(issues)})]
+        return [tool("submit_verdict", {"verdict": "needs_human", "confidence": 0.5, "evidence": [], "checklist": {},
+                                        "reason": "scripted"})]
+    return reply
+
+
+def with_model(model):
+    return mock.patch.object(bedrock, "transport", model)
+
+
+class Hunt(unittest.TestCase):
     def setUp(self):
         self.root = project()
         self.result = scan(self.root, ScanOptions())
 
-    def taint(self):
-        return {f.line: f for f in self.result.findings if f.rule.id == "SAST-CMDI-001"}
+    def test_reported_issues_become_unverified_findings(self):
+        model = Model(submit(ISSUE, dict(ISSUE, file="nope.js"), dict(ISSUE, line=999), dict(ISSUE, line="x"),
+                             dict(ISSUE, file="../../etc/passwd"), "not an object"))
+        with with_model(model):
+            s = hunt(self.result, TriageOptions(), files=1)
+        ai = [f for f in self.result.findings if f.rule.id == "SAST-AI-001"]
+        self.assertEqual([(f.file, f.line, f.rule.cwe) for f in ai], [("app.js", 9, 1333)])
+        self.assertEqual(ai[0].confidence.name, "MEDIUM")         # never above medium
+        self.assertIn("unverified", ai[0].message)
+        self.assertEqual((s.new_issues, s.files, s.calls, s.errors), (1, 1, 1, []))
+        self.assertIn("1 new issue(s)", s.line())
 
-    def test_verdicts_are_added_and_nothing_is_removed(self):
-        before = len(self.result.findings)
-        lines = self.taint()
-        self.assertIn(5, lines)
-        provider = ScriptedProvider(verdict_for({5: ("true_positive", "high"), 10: ("false_positive", "high")}))
-        s = run_review(self.result, ReviewOptions(workers=1), provider)
-        self.assertEqual(len(self.result.findings), before)
-        self.assertEqual(lines[5].review["verdict"], "true_positive")
-        self.assertEqual(lines[5].review["fix"], "use execFile")
-        self.assertGreaterEqual(s.reviewed, 1)
-        self.assertEqual(s.calls, provider.calls)
-        self.assertGreater(s.input_tokens, 0)
-        self.assertIn("likely real", s.line())
-        if 10 in lines:                                   # the regex check may or may not clear it
-            self.assertTrue(gated_out(lines[10]))
+    def test_the_file_is_sent_up_front(self):
+        model = Model(submit())
+        with with_model(model):
+            hunt(self.result, TriageOptions(), files=1)
+        task = model.requests[0]["messages"][0]["content"][0]["text"]
+        self.assertIn("exec('ping -c 1 ' + req.query.host);", task)
+        self.assertIn("app.js:5 SAST-CMDI-001", task)
 
     def test_secrets_are_never_sent(self):
-        seen = []
-
-        def respond(system, messages, tools):
-            seen.append(json.dumps(messages))
-            if len(seen) == 1:
-                return Reply(tool_calls=[ToolCall("a", "read_file", {"path": "config.js"}),
-                                         ToolCall("b", "read_file", {"path": ".env"}),
-                                         ToolCall("c", "read_file", {"path": "../../etc/passwd"}),
-                                         ToolCall("d", "search", {"pattern": "AKIA"})])
-            return Reply(tool_calls=[ToolCall("v", "submit_verdict", {"verdict": "uncertain", "confidence": "low",
-                                                                       "reasoning": "-"})])
-        run_review(self.result, ReviewOptions(workers=1, max_findings=1), ScriptedProvider(respond))
-        sent = "\n".join(seen)
+        reads = [tool("read_file", {"path": p}, p) for p in ("config.js", ".env", "../../etc/passwd")]
+        model = Model(lambda r: reads if len(r["messages"]) == 1 else submit()(r))
+        with with_model(model):
+            hunt(self.result, TriageOptions(), files=1)
+        sent = json.dumps(model.requests)
         self.assertNotIn(AWS_KEY, sent)
         self.assertNotIn("hunter2", sent)
         self.assertIn("usually holds credentials", sent)
         self.assertIn("outside the scanned folder", sent)
         self.assertIn(WITHHELD, sent)
-        secret_findings = [f for f in self.result.findings if f.extra.get("detector")]
-        self.assertTrue(secret_findings)
-        self.assertTrue(all(f.review is None for f in secret_findings))
 
-    def test_budget_stops_the_review(self):
-        provider = ScriptedProvider(verdict_for({}))
-        s = run_review(self.result, ReviewOptions(workers=1, max_calls=2), provider)
-        self.assertLessEqual(provider.calls, 2)
-        self.assertTrue(any("budget" in e for e in s.errors))
-        self.assertGreater(s.skipped, 0)
-
-    def test_cache_reuses_verdicts(self):
-        cache = os.path.join(self.root, "cache.json")
-        first = ScriptedProvider(verdict_for({5: ("true_positive", "high")}))
-        run_review(self.result, ReviewOptions(workers=1, cache=cache), first)
-        again = scan(self.root, ScanOptions())
-        second = ScriptedProvider(verdict_for({}))
-        s = run_review(again, ReviewOptions(workers=1, cache=cache), second)
-        self.assertEqual(second.calls, 0)
-        self.assertGreater(s.cached, 0)
-        hit = [f for f in again.findings if f.rule.id == "SAST-CMDI-001" and f.line == 5][0]
-        self.assertTrue(hit.review["cached"])
-        self.assertEqual(hit.review["verdict"], "true_positive")
-
-    def test_model_that_never_answers(self):
-        provider = ScriptedProvider(lambda s, m, t: Reply(text="thinking...", output_tokens=5))
-        s = run_review(self.result, ReviewOptions(workers=1, max_findings=1, max_turns=3), provider)
-        self.assertEqual(provider.calls, 3)
-        self.assertEqual(s.reviewed, 0)
-        self.assertTrue(any("turn limit" in e for e in s.errors))
-
-    def test_dry_run_calls_nothing(self):
-        s = run_review(self.result, ReviewOptions(dry_run=True, hunt=True))
-        self.assertIsNotNone(s.dry_run)
-        self.assertTrue(any("app.js:5" in x for x in s.dry_run["would_send"]))
-        self.assertIn("dry run", s.line())
-
-
-class Hunt(unittest.TestCase):
-    def test_reported_issues_become_unverified_findings(self):
-        root = project()
-        result = scan(root, ScanOptions())
-
-        def respond(system, messages, tools):
-            if "submit_verdict" in [t.name for t in tools]:
-                return Reply(tool_calls=[ToolCall("v", "submit_verdict", {"verdict": "true_positive",
-                                                                           "confidence": "high", "reasoning": "-"})])
-            return Reply(tool_calls=[
-                ToolCall("i1", "report_issue", {"file": "app.js", "line": 9, "cwe": 1333, "title": "ReDoS-prone check",
-                                                "severity": "low", "confidence": "high", "explanation": "..."}),
-                ToolCall("i2", "report_issue", {"file": "nope.js", "line": 1, "cwe": 89, "title": "x",
-                                                "severity": "high", "confidence": "high", "explanation": "..."}),
-                ToolCall("i3", "report_issue", {"file": "app.js", "line": 999, "cwe": 89, "title": "x",
-                                                "severity": "high", "confidence": "high", "explanation": "..."}),
-                ToolCall("f", "finish", {})])
-        s = run_review(result, ReviewOptions(workers=1, hunt=True), ScriptedProvider(respond))
-        ai = [f for f in result.findings if f.rule.id == "SAST-AI-001"]
-        self.assertEqual([(f.file, f.line, f.rule.cwe) for f in ai], [("app.js", 9, 1333)])
-        self.assertEqual(ai[0].confidence.name, "MEDIUM")         # never above medium
-        self.assertIn("unverified", ai[0].message)
-        self.assertEqual(s.new_issues, 1)
-
-
-class Providers(unittest.TestCase):
-    MSGS = [{"role": "user", "content": [{"type": "text", "text": "hi"}]},
-            {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "search", "input": {"pattern": "x"}}]},
-            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "", "is_error": True}]}]
-
-    def test_bedrock_shapes(self):
-        conv = BedrockProvider.to_converse(self.MSGS)
-        self.assertEqual(conv[1]["content"][0]["toolUse"]["toolUseId"], "t")
-        self.assertEqual(conv[2]["content"][0]["toolResult"]["status"], "error")
-        r = BedrockProvider.from_converse({"output": {"message": {"content": [
-            {"text": "a"}, {"toolUse": {"toolUseId": "u", "name": "read_file", "input": {"path": "x"}}}]}},
-            "stopReason": "tool_use", "usage": {"inputTokens": 3, "outputTokens": 4}})
-        self.assertEqual((r.text, r.tool_calls[0].name, r.input_tokens, r.output_tokens), ("a", "read_file", 3, 4))
-
-    def test_anthropic_shapes(self):
-        msgs = AnthropicProvider.to_anthropic(self.MSGS)
-        self.assertEqual(msgs[2]["content"][0]["type"], "tool_result")
-        self.assertTrue(msgs[2]["content"][0]["is_error"])
-        r = AnthropicProvider.from_anthropic({"content": [{"type": "tool_use", "id": "u", "name": "list_dir",
-                                                           "input": {}}], "usage": {"input_tokens": 5}})
-        self.assertEqual((r.tool_calls[0].name, r.input_tokens), ("list_dir", 5))
-
-    @unittest.skipUnless(__import__("importlib").util.find_spec("boto3"), "boto3 not installed")
-    def test_bedrock_request_matches_the_service_model(self):
-        from botocore.stub import Stubber
-        from opensast.review import VERDICT_TOOL
-        from opensast.review.agent import READ_TOOLS
-        with mock.patch.dict(os.environ, {"AWS_ACCESS_KEY_ID": "x", "AWS_SECRET_ACCESS_KEY": "y",
-                                          "AWS_EC2_METADATA_DISABLED": "true"}):
-            p = BedrockProvider("us.anthropic.claude-sonnet-5-5", region="us-east-1")
-            with Stubber(p.client) as st:                 # validates the request against botocore's model
-                st.add_response("converse", {"output": {"message": {"role": "assistant", "content": [{"text": "ok"}]}},
-                                             "stopReason": "end_turn",
-                                             "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
-                                             "metrics": {"latencyMs": 1}})
-                r = p.complete("system", self.MSGS, READ_TOOLS + [VERDICT_TOOL])
-        self.assertEqual(r.text, "ok")
+    def test_the_triage_budget_stops_it(self):
+        model = Model(submit())
+        with with_model(model):
+            s = hunt(self.result, TriageOptions(budget_usd=0.0), files=1)
+        self.assertEqual((model.requests, s.files), ([], 0))
+        self.assertIn("budget", s.errors[0])
 
 
 class Workspaces(unittest.TestCase):
@@ -232,34 +146,67 @@ class CLI(unittest.TestCase):
             code = main(list(argv))
         return code, out.getvalue(), err.getvalue()
 
-    def test_dry_run_and_json(self):
+    def test_review_is_triage(self):
         root = project()
-        code, out, err = self.run_cli("scan", root, "--review", "--review-dry-run", "-f", "json", "--fail-on", "NEVER")
-        self.assertEqual(code, 0)
-        self.assertIn("would review app.js:5", err)
-        self.assertIn("dry_run", json.loads(out)["review"])
+        model = Model(submit())
+        with with_model(model):
+            code, out, err = self.run_cli("scan", root, "--review", "--triage-cache", "", "-f", "json", "--fail-on", "high")
+        self.assertEqual(code, 1)                                 # verdicts never change the exit code
+        self.assertIn("--review runs --triage", err)
+        data = json.loads(out)
+        self.assertTrue(any("triage" in f for f in data["findings"]))
+        self.assertNotIn("review", data)
+        self.assertTrue(all("submit_verdict" in json.dumps(r["toolConfig"]) for r in model.requests))
 
-    def test_gate_and_reports(self):
+    def test_hunt_runs_after_triage_on_one_budget(self):
         root = project()
-        everything_fp = ScriptedProvider(lambda s, m, t: Reply(tool_calls=[ToolCall("v", "submit_verdict", {
-            "verdict": "false_positive", "confidence": "high", "reasoning": "the host is checked"})]))
-        with mock.patch("opensast.review.providers.make_provider", return_value=everything_fp):
-            code, out, _ = self.run_cli("scan", root, "--review", "--no-secrets", "--fail-on", "high")
-            self.assertEqual(code, 1)                         # verdicts alone change nothing
-            self.assertIn("review: likely false positive (high confidence)", out)
-            code, _, _ = self.run_cli("scan", root, "--review", "--review-gate", "--no-secrets", "--fail-on", "high")
-            self.assertEqual(code, 0)
-            code, out, _ = self.run_cli("scan", root, "--review", "--no-secrets", "-f", "sarif", "--fail-on", "NEVER")
+        model = Model(submit(ISSUE))
+        with with_model(model):
+            code, out, err = self.run_cli("scan", root, "--review-hunt", "--review-hunt-files", "1", "--triage-cache", "",
+                                          "-f", "sarif", "--fail-on", "NEVER")
+        self.assertEqual(code, 0)
+        self.assertIn("AI hunt (bedrock us.anthropic.claude-sonnet-5-5): 1 file(s) read; 1 new issue(s)", err)
         run = json.loads(out)["runs"][0]
-        self.assertIn("review", run["properties"])
-        self.assertTrue(any("review" in r["properties"] for r in run["results"]))
+        self.assertEqual(run["properties"]["review"]["new_issues"], 1)
+        self.assertIn("submit_issues", json.dumps(model.requests[-1]["toolConfig"]))
+
+    def test_a_hunt_finding_never_fails_the_build(self):
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "app.js"), "w") as fh:
+            fh.write("const crypto = require('crypto');\nmodule.exports = (password) => crypto.createHash('md5').update(password).digest('hex');\n")
+        with with_model(Model(submit(dict(ISSUE, line=2, severity="critical"), dict(ISSUE, line=1, severity="critical")))):
+            code, out, _ = self.run_cli("scan", d, "--review-hunt", "--triage-cache", "", "-f", "json", "--fail-on", "critical")
+        self.assertIn("SAST-AI-001", out)
+        self.assertEqual(code, 0)
+
+    def test_dry_run_sends_nothing(self):
+        model = Model(submit())
+        with with_model(model):
+            code, _, err = self.run_cli("scan", project(), "--review-hunt", "--ai-dry-run", "--fail-on", "NEVER")
+        self.assertEqual((code, model.requests), (0, []))
+        self.assertIn("would hunt in app.js", err)
+
+    def test_retired_flags_stop_the_scan_and_name_the_new_one(self):
+        root = project()
+        for flag, use in RETIRED_FLAGS.items():
+            value = [] if flag in ("--review-dry-run", "--review-gate") else ["1"]
+            code, _, err = self.run_cli("scan", root, "--review", flag, *value)
+            self.assertEqual(code, 2, flag)
+            self.assertIn(f"{flag} is gone", err)
+            self.assertIn(use, err)
 
     def test_missing_provider_setup_fails_before_scanning(self):
-        root = project()
         with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": ""}):
-            code, _, err = self.run_cli("scan", root, "--review", "--review-provider", "anthropic")
+            code, _, err = self.run_cli("scan", project(), "--review", "--ai-provider", "anthropic")
         self.assertEqual(code, 2)
         self.assertIn("ANTHROPIC_API_KEY", err)
+
+
+class OldReports(unittest.TestCase):
+    def test_a_summary_of_the_old_review_still_reads(self):
+        line = ReviewSummary(model="bedrock m", reviewed=3, true_positive=2, uncertain=1).line()
+        self.assertIn("3 finding(s) reviewed: 2 likely real", line)
+        self.assertNotIn("file(s) read", line)
 
 
 if __name__ == "__main__":

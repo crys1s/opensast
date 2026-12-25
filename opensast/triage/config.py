@@ -12,22 +12,25 @@ import os
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple
 
-DEFAULT_FAST = "us.anthropic.claude-haiku-5-5"
-DEFAULT_STRONG = "us.anthropic.claude-sonnet-5-5"
-ANTHROPIC_FAST = "claude-haiku-5-5"
-ANTHROPIC_STRONG = "claude-sonnet-5-5"
+# One pass with Sonnet is the default. With ``escalate`` on, a cheap model answers first and Sonnet takes over.
+DEFAULT_MODELS = {"bedrock": "us.anthropic.claude-sonnet-5-5", "anthropic": "claude-sonnet-5-5"}
+FIRST_PASS_MODELS = {"bedrock": "us.anthropic.claude-haiku-5-5", "anthropic": "claude-haiku-5-5"}
 ESCALATE_CHOICES = ("unsure", "high", "always", "never")
 SHOW_CHOICES = ("all", "true", "needs-human", "hide-false")
 DEFAULT_EXCLUDES = ("**/secrets/**", "**/*.pem", ".env*")
 DEFAULT_CACHE = os.path.join(".opensast", "triage-cache.sqlite")
 
-# USD per million tokens (input, output), by model family. Estimates from first-party list prices;
-# Bedrock pricing is set by AWS, so [triage.prices] can override them per model id.
-PRICES = {"haiku": (1.0, 5.0), "sonnet": (3.0, 15.0), "opus": (5.0, 25.0)}
-CACHE_READ_FACTOR = 0.1
+# USD per million tokens (input, output, and what a cached input token costs as a share of a fresh one);
+# the first name found in the model id wins. First-party list prices of December 2026. Bedrock pricing is
+# set by AWS (regional endpoints cost more than global ones), so [triage.prices] can override them per model id.
+PRICES = (("haiku-5-5", 0.1, 0.5, 0.1), ("haiku", 1.0, 5.0, 0.1),
+          ("sonnet-5-6", 2.0, 10.0, 0.05), ("sonnet-5-5", 2.0, 10.0, 0.05), ("sonnet-5", 2.0, 10.0, 0.1),
+          ("sonnet", 3.0, 15.0, 0.1),
+          ("opus-5-6", 4.0, 20.0, 0.05), ("opus-5-5", 4.0, 20.0, 0.05), ("opus", 5.0, 25.0, 0.1))
+UNKNOWN_PRICE = ("", 3.0, 15.0, 0.1)
 CACHE_WRITE_FACTOR = 1.25
 
-_TRIAGE_KEYS = {"enabled", "region", "model_fast", "model_strong", "escalate", "min_confidence", "max_tool_calls",
+_TRIAGE_KEYS = {"enabled", "region", "model", "model_fast", "model_strong", "escalate", "min_confidence", "max_tool_calls",
                 "max_findings", "budget_usd", "concurrency", "send_paths_exclude", "provider", "aws_profile", "cache",
                 "code", "prices", "min_severity", "gap_min_severity"}
 SEVERITIES = ("INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL")
@@ -43,9 +46,10 @@ class TriageOptions:
     provider: str = "bedrock"
     region: Optional[str] = None
     aws_profile: Optional[str] = None
-    model_fast: str = DEFAULT_FAST
-    model_strong: str = DEFAULT_STRONG
-    escalate: Tuple[str, ...] = ("unsure", "high")
+    model_fast: str = DEFAULT_MODELS["bedrock"]      # the model; with ``escalate`` on, the first pass's
+    model_strong: str = DEFAULT_MODELS["bedrock"]    # only used with ``escalate`` on
+    escalate: Tuple[str, ...] = ("never",)
+    chosen: Tuple[str, ...] = ()            # "fast", "strong": the models a setting or flag named (see apply_cli)
     min_confidence: float = 0.7
     max_tool_calls: int = 5
     max_findings: int = 200
@@ -68,6 +72,14 @@ class TriageOptions:
     def enabled(self) -> bool:
         return self.findings or self.code
 
+    @property
+    def two_pass(self) -> bool:
+        return "never" not in self.escalate
+
+    def models(self) -> str:
+        """The model or models of this run, for summaries and cache keys."""
+        return f"fast {self.model_fast}, strong {self.model_strong}" if self.two_pass else self.model_fast
+
     def cache_path(self, root: str) -> Optional[str]:
         if not self.cache:
             return None
@@ -77,13 +89,36 @@ class TriageOptions:
         return os.path.join(base, self.cache)
 
     def price(self, model: str) -> Tuple[float, float]:
-        if model in self.prices:
-            return self.prices[model]
-        low = model.lower()
-        for family, p in PRICES.items():
-            if family in low:
-                return p
-        return PRICES["sonnet"]
+        return self.prices.get(model) or _listed(model)[1:3]
+
+    @staticmethod
+    def cache_read_factor(model: str) -> float:
+        return _listed(model)[3]
+
+
+def _listed(model: str) -> tuple:
+    return next((p for p in PRICES if p[0] in model.lower()), UNKNOWN_PRICE)
+
+
+OUT_PER_CALL = 850          # measured on DVWA, thinking included: 198,484 output tokens in 230 calls
+TOOL_RESULT = 2000          # tokens a round of tool calls returns; fitted to that run's input, not measured
+
+
+def tokens(chars: int) -> int:
+    """A rough token count for an estimate."""
+    return chars // 4 + 1
+
+
+def conversation_cost(opts: TriageOptions, model: str, prefix: int, seed: int, calls: int) -> float:
+    """USD for one conversation of ``calls`` calls after a prefix (system and tools) that is already cached."""
+    pin, pout = opts.price(model)
+    read = pin * opts.cache_read_factor(model)
+    total, cached, fresh = 0.0, prefix, seed
+    for i in range(calls):
+        more = i + 1 < calls and opts.max_tool_calls > 0
+        total += cached * read + fresh * pin * (CACHE_WRITE_FACTOR if more else 1) + OUT_PER_CALL * pout
+        cached, fresh = cached + fresh, OUT_PER_CALL + TOOL_RESULT
+    return total / 1e6
 
 
 def read_config(path: Optional[str]) -> dict:
@@ -150,8 +185,7 @@ def from_config(section: dict) -> TriageOptions:
     o.provider = str(section.get("provider", o.provider))
     o.region = section.get("region") or None
     o.aws_profile = section.get("aws_profile") or None
-    o.model_fast = str(section.get("model_fast", o.model_fast))
-    o.model_strong = str(section.get("model_strong", o.model_strong))
+    _choose(o, section.get("model_fast") or section.get("model"), section.get("model_strong"))
     if "escalate" in section:
         o.escalate = _escalate(section["escalate"])
     if "min_confidence" in section:
@@ -200,6 +234,13 @@ def from_config(section: dict) -> TriageOptions:
     return o
 
 
+def _choose(o: TriageOptions, fast, strong):
+    if fast:
+        o.model_fast, o.chosen = str(fast), o.chosen + ("fast",)
+    if strong:
+        o.model_strong, o.chosen = str(strong), o.chosen + ("strong",)
+
+
 def apply_cli(o: TriageOptions, args) -> TriageOptions:
     """Command-line flags win over the settings file (only the ones actually given)."""
     g = lambda name: getattr(args, name, None)   # noqa: E731
@@ -212,17 +253,14 @@ def apply_cli(o: TriageOptions, args) -> TriageOptions:
     o.provider = g("ai_provider") or o.provider
     o.region = g("ai_region") or o.region
     o.aws_profile = g("ai_aws_profile") or o.aws_profile
-    if g("triage_model_fast"):
-        o.model_fast = g("triage_model_fast")
-    if g("triage_model_strong"):
-        o.model_strong = g("triage_model_strong")
-    if o.provider == "anthropic":
-        if o.model_fast == DEFAULT_FAST:
-            o.model_fast = ANTHROPIC_FAST
-        if o.model_strong == DEFAULT_STRONG:
-            o.model_strong = ANTHROPIC_STRONG
     if g("triage_escalate") is not None:
         o.escalate = _escalate(g("triage_escalate"))
+    _choose(o, g("triage_model_fast"), g("triage_model_strong"))
+    if o.provider in DEFAULT_MODELS:                    # the models nobody chose follow the provider and the passes
+        if "fast" not in o.chosen:
+            o.model_fast = (FIRST_PASS_MODELS if o.two_pass else DEFAULT_MODELS)[o.provider]
+        if "strong" not in o.chosen:
+            o.model_strong = DEFAULT_MODELS[o.provider]
     if g("triage_min_confidence") is not None:
         o.min_confidence = _num("cli", "--triage-min-confidence", g("triage_min_confidence"), float, 0.0, 1.0)
     if g("triage_max_tool_calls") is not None:

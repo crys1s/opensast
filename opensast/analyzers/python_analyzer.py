@@ -25,6 +25,7 @@ from .. import progress, rules
 from ..models import Confidence, Finding, Severity, TraceStep
 from . import python_rules as spec
 from ..models import source_lines
+from ..secrets.scanner import names_something_else, not_a_literal
 
 MAX_TRACE = 14
 MAX_CLEARED = 4                 # sanitisers remembered per value
@@ -1540,7 +1541,9 @@ class PatternChecker(ast.NodeVisitor):
         # CWE-319: cleartext protocols
         if q in ("ftplib.FTP", "telnetlib.Telnet", "poplib.POP3", "imaplib.IMAP4"):
             self.add("SAST-NET-001", c, f"{q} sends credentials and data in cleartext.", Confidence.MEDIUM)
-        if q == "smtplib.SMTP" and not any("starttls" in ln for ln in self.m.lines):
+        host = first.value if isinstance(first, ast.Constant) else None
+        if q == "smtplib.SMTP" and not any("starttls" in ln for ln in self.m.lines) and \
+                not (isinstance(host, str) and re.match(r"(?:localhost|127\.|::1$)", host)):
             self.add("SAST-NET-001", c, "SMTP without starttls() sends mail in cleartext.", Confidence.MEDIUM)
         url = first if first is not None else kwarg(c, "url")
         if (q.startswith(("requests.", "httpx.", "urllib.request.", "aiohttp.")) or attr in ("get", "post", "put", "request")) \
@@ -1565,7 +1568,7 @@ class PatternChecker(ast.NodeVisitor):
         if attr == "set_cookie" and is_false(kwarg(c, "httponly")):
             self.add("SAST-CONF-007", c, "set_cookie(..., httponly=False).")
         # CWE-916: fast hashes / weak parameters for passwords
-        if q.startswith("hashlib.") and any(PASSWORD_NAME.search(ast.unparse(a)) for a in c.args):
+        if q.startswith("hashlib.") and q not in ("hashlib.scrypt", "hashlib.pbkdf2_hmac") and any(PASSWORD_NAME.search(ast.unparse(a)) for a in c.args):
             self.add("SAST-CRYPTO-013", c, f"Password hashed with {q}(); use argon2/bcrypt/scrypt.")
         if q == "hashlib.pbkdf2_hmac":
             it = c.args[3] if len(c.args) > 3 else kwarg(c, "iterations")
@@ -1634,6 +1637,8 @@ class PatternChecker(ast.NodeVisitor):
         if not (isinstance(v, ast.Constant) and isinstance(v.value, str)):
             return False
         val = v.value.strip()
+        if names_something_else(name) or not_a_literal(name, val):
+            return False
         return len(val) >= 4 and not PLACEHOLDER.match(val) and " " not in val and \
             not (name and val.lower().startswith(name.lower()))
 

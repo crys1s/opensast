@@ -1525,7 +1525,9 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             if x:
                 out.append((d.ops[0] == "!=", x, ("sanitize", set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS
                                                     | {"numeric"})))
-        if isinstance(d, il.Call) and d.receiver is not None and len(d.args) == 1:
+        # .NET: full.StartsWith(root, StringComparison.Ordinal); Java's second argument is an offset, which proves nothing
+        if isinstance(d, il.Call) and d.receiver is not None and (len(d.args) == 1 or
+                                                                  len(d.args) == 2 and d.method == "StartsWith"):
             if d.method in ("startsWith", "StartsWith"):     # f.normalize() ... f.startsWith(base)
                 var = self.contained(d.receiver)
                 if var and self.val(d.args[0]) is None and self.cval(d.args[0]) not in ("", "/", "\\", "."):

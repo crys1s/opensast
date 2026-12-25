@@ -62,8 +62,10 @@ class Feedback(Base):
         self.assertEqual(code, 2)
         self.assertIn("no triaged finding", err)
 
-    def test_review_gate_is_deprecated(self):
+    def test_review_gate_is_gone(self):
         root = self.project({"app.py": FLASK_APP})
         code, _out, err = self.cli("scan", root, "--fail-on", "NEVER", "--progress", "off", "--review-gate",
                                    "-f", "json", "-o", os.path.join(root, "x.json"))
-        self.assertIn("--review-gate is deprecated", err)
+        self.assertEqual(code, 2)
+        self.assertIn("--review-gate is gone", err)
+        self.assertIn("opensast triage review", err)

@@ -57,7 +57,13 @@ def _resolve(rel: str, spec: str, files: Dict[str, _File]) -> Optional[str]:
 
 
 def _callee_text(code: str, a: int, b: int) -> str:
-    return " ".join(code[a:b].split())[:120]
+    text = " ".join(code[a:b].split())
+    return text[:1500] if text.startswith("{") else text[:120]
+
+
+# { preHandler: [verifyJWT], schema: {...} }: a header called X-Admin in the schema is no guard
+_HOOK = re.compile(r"\b(?:preHandler|onRequest|preValidation|preParsing|beforeHandler|beforeEnter|auth|security|config)\s*:\s*"
+                   r"(\[[^\]]*\]|\{[^{}]*\}|[^,{}]+)")
 
 
 def _guards_in(texts) -> List[str]:
@@ -65,6 +71,10 @@ def _guards_in(texts) -> List[str]:
     for t in texts:
         if t.startswith("[") and t.endswith("]"):
             out.extend(x.strip() for x in t[1:-1].split(",") if is_guard(x))
+        elif t.startswith("{"):
+            out.extend(m.group(0)[:80] for m in _HOOK.finditer(t)
+                       if (is_guard(m.group(1)) or m.group(0).startswith("auth")) and
+                       not re.search(r":\s*(?:false|null|undefined)\b", m.group(0)))
         elif is_guard(t) and not re.match(r"^(?:async\s+)?(?:function\b|\()", t):
             out.append(t.split("(")[0] if t.count("(") and len(t) > 60 else t)
     return out

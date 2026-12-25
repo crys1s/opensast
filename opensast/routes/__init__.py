@@ -23,18 +23,21 @@ from typing import Dict, List, Optional
 from ..models import Confidence, Finding, Severity
 from .. import rules
 from ..secrets.detectors import NON_PRODUCTION_PATH
+
+# routes of examples, benchmarks and tests are listed, but nobody deploys them
+_SAMPLE_ROUTES = re.compile(NON_PRODUCTION_PATH.pattern + r"|(?:^|/)integration/", re.I)
 from .model import (ADMIN_PATH, AUTH_PATH, BODY_AUTH, BODY_LOOKUP, BODY_OWNER, BODY_ROLE, PUBLIC_PATH, SENSITIVE_PATH,
-                    ID_PARAM, Inventory, Route, id_params)
+                    ID_PARAM, MUTATES, Inventory, Route, id_params)
 from . import extract_clike, extract_js, extract_py
 
 __all__ = ["Inventory", "Route", "build", "check", "ROUTE_EXTS"]
 
 ROUTE_EXTS = (".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".java", ".kt", ".cs", ".php", ".rb", ".go")
 CONFIG_NAMES = re.compile(r"security\.ya?ml$|packages/security\.ya?ml$", re.I)
-_ROUTE_HINT = re.compile(r"route|Route|Mapping|@Path|Servlet|\.get\(|\.post\(|\.put\(|\.delete\(|\.patch\(|urlpatterns|"
+_ROUTE_HINT = re.compile(r"route|Route|\.Group\(|\.Mount\(|Mapping|@Path|Servlet|\.get\(|\.post\(|\.put\(|\.delete\(|\.patch\(|urlpatterns|"
                          r"Controller|\.Map(?:Get|Post|Put|Delete|Patch|Group|Methods)|HandleFunc|\.GET\(|\.POST\(|"
                          r"before_action|export\s+(?:async\s+)?function\s+(?:GET|POST|PUT|PATCH|DELETE)|export\s+default|"
-                         r"anyRequest|FallbackPolicy|MIDDLEWARE|DEFAULT_PERMISSION_CLASSES|APIRouter|Blueprint|ViewSet|"
+                         r"anyRequest|requestMatchers|antMatchers|pathMatchers|SecurityFilterChain|HttpSecurity|FallbackPolicy|MIDDLEWARE|DEFAULT_PERMISSION_CLASSES|APIRouter|Blueprint|ViewSet|"
                          r"APIView|add_resource|add_url_rule|\.use\(|matcher|rateLimit|RateLimit|throttle|limiter|Limiter|"
                          r"\(\s*(?:self\s*,\s*)?request\b|\breq\s*,\s*res\b|gin\.Context|echo\.Context|fiber\.Ctx|"
                          r"http\.ResponseWriter|function\s+\w+\s*\(\s*(?:Request\s+)?\$request|Lockout|lockout|access_control")
@@ -105,6 +108,10 @@ def _apply_globals(inv: Inventory):
             if applies and not r.public:
                 r.guards.append("global: " + why)
                 break
+
+
+# /{path:path}, /*, /{**slug}: the fallback for unknown addresses
+_CATCH_ALL = re.compile(r"^/?(?:\{\w*:path\}|\{\*+\w*\}|<path:\w+>|\*\w*|:\w+\*|\{path\})$")
 
 
 def _norm(path: str) -> str:
@@ -272,25 +279,33 @@ def check(inv: Inventory, lines: Dict[str, List[str]]) -> List[Finding]:
         f.extra = {"route": f"{r.method} {r.path}", "framework": r.framework}
         out.append(f)
 
+    login_dirs = {(r.file, r.path.rstrip("/").rsplit("/", 1)[0]) for r in inv.routes
+              if re.search(r"/(?:log-?in|sign-?in)/?$", r.path, re.I)}
     for r in inv.routes:
-        if r.method in ("OPTIONS", "HEAD"):
+        if r.method in ("OPTIONS", "HEAD") or _SAMPLE_ROUTES.search(r.file):
             continue
-        public_path = bool(PUBLIC_PATH.search(r.path) or PUBLIC_PATH.search(r.handler.split(".")[-1].split("#")[-1]
-                                                                                .split("@")[-1]))
+        name = r.handler.split(".")[-1].split("#")[-1]
+        name = name.split("@")[0] if name.endswith("@__invoke") else name.split("@")[-1]     # LogoutController@__invoke
+        public_path = bool(PUBLIC_PATH.search(r.path) or PUBLIC_PATH.search(name) or
+                           re.search(r"(?i)challenge|one-?time|magic-?link|passkey-?login", r.path + " " + name) or
+                           # POST /users beside /users/login creates the caller's own account
+                           r.method == "POST" and (r.file, r.path.rstrip("/")) in login_dirs)
         admin = bool(ADMIN_PATH.search(r.path) or ADMIN_PATH.search(r.var or "") or
                      re.search(r"(?i)admin", r.handler.split("#")[0].split("@")[0].split(".")[0]))
         authn = _authenticated(r)
 
         # --- SAST-ACL-001 / 002: no authentication at all ----------------------------------------
         twin = guarded_paths.get((r.app, r.language, _norm(r.path)))
+        if twin is not None and _norm(r.path) == "/" and twin.file != r.file:
+            twin = None                                      # "/" of two routers whose prefixes are unknown
         if not authn and not r.public and twin is not None and twin.method != r.method and r.state_changing() \
-                and r.body is not None:
+                and r.body is not None and not public_path:
             how = f"requires {twin.guards[0]}" if twin.guards else "checks the caller in its handler"
             add("SAST-ACL-002", r,
                 f"{_describe(r)} has no authentication check, but {twin.method} {twin.path} on the same path {how}.",
                 Confidence.MEDIUM)
         elif not authn and not r.public and (r.app, r.language) in evidence and not public_path:
-            changes = r.state_changing()
+            changes = r.state_changing() and not (_CATCH_ALL.match(r.path) and r.body and not MUTATES.search(r.body))
             sensitive = changes or admin or bool(SENSITIVE_PATH.search(r.path))
             if sensitive and (r.body is not None or admin):
                 if True:
@@ -329,7 +344,7 @@ def check(inv: Inventory, lines: Dict[str, List[str]]) -> List[Finding]:
                     Confidence.LOW)
 
         # --- SAST-ACL-004: admin route that checks only that someone is logged in -------------------
-        if admin and authn and not r.public:
+        if admin and authn and not r.public and not re.search(r"(?i)^(?:change|update)_?(?:my_?|own_?)?(?:password|pwd|profile)$", name):
             role_guard = any(ROLE_GUARD.search(g) for g in r.guards)
             if not role_guard and not (r.body and BODY_ROLE.search(r.body)):
                 how = r.guards[0] if r.guards else "a login check in the handler"
@@ -344,7 +359,14 @@ def check(inv: Inventory, lines: Dict[str, List[str]]) -> List[Finding]:
                                                                      re.search(r"(?i)^(?:log_?in|sign_?in|authenticate|"
                                                                                r"reset_?password|forgot_?password|verify_?otp|"
                                                                                r"token)$", name)):
-            if r.method != "ANY" or r.mutates or AUTH_PATH.search(r.path):
+            if r.guarded and re.search(r"(?i)password", r.path + " " + name):
+                takes_secret = False                          # an administrator's action, or a user already logged in
+            elif r.method == "ANY" and r.body and re.search(r"(?i)redirect", r.body) and \
+                    not re.search(r"(?i)passw|\bpwd|\botp\b|\bpin\b|credential", r.body):
+                takes_secret = False                          # sends the browser to the identity provider
+            else:
+                takes_secret = r.method != "ANY" or r.mutates or bool(AUTH_PATH.search(r.path))
+            if takes_secret:
                 add("SAST-RATE-001", r,
                     f"{_describe(r)} accepts credentials or one-time codes, and the project has no rate limiter or "
                     f"account lockout, so it can be brute-forced.", Confidence.MEDIUM)

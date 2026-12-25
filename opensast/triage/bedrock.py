@@ -25,9 +25,9 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
-from .config import CACHE_READ_FACTOR, CACHE_WRITE_FACTOR, TriageOptions
+from .config import CACHE_WRITE_FACTOR, TriageOptions
 
-MAX_OUTPUT_TOKENS = 4096
+MAX_OUTPUT_TOKENS = 8192          # thinking counts towards it; a cut-off answer is paid for and lost
 CACHE_POINT = {"cachePoint": {"type": "default"}}
 REFUSALS = ("refusal", "content_filtered", "guardrail_intervened")
 RETRYABLE = ("ThrottlingException", "ServiceUnavailableException", "ModelNotReadyException",
@@ -155,6 +155,8 @@ def to_anthropic(request: dict) -> dict:
         for b in m["content"]:
             if "text" in b:
                 content.append({"type": "text", "text": b["text"]})
+            elif "reasoningContent" in b:
+                content.append(b["reasoningContent"]["anthropic"])
             elif "toolUse" in b:
                 t = b["toolUse"]
                 content.append({"type": "tool_use", "id": t["toolUseId"], "name": t["name"], "input": t["input"]})
@@ -183,6 +185,8 @@ def from_anthropic(data: dict) -> dict:
             content.append({"text": b.get("text", "")})
         elif b.get("type") == "tool_use":
             content.append({"toolUse": {"toolUseId": b["id"], "name": b["name"], "input": b.get("input") or {}}})
+        elif b.get("type") in ("thinking", "redacted_thinking"):
+            content.append({"reasoningContent": {"anthropic": b}})       # sent back unchanged on the next turn
     u = data.get("usage", {})
     return {"output": {"message": {"role": "assistant", "content": content}}, "stopReason": data.get("stop_reason", ""),
             "usage": {"inputTokens": u.get("input_tokens", 0), "outputTokens": u.get("output_tokens", 0),
@@ -201,6 +205,18 @@ def _send(provider: str, request: dict, region, profile) -> dict:
     if provider not in TRANSPORTS:
         raise TriageError(f"unknown AI provider {provider!r}; use bedrock or anthropic")
     return TRANSPORTS[provider](request, region=region, profile=profile)
+
+
+def check_setup(provider: str, flag: str):
+    """Raise ValueError when ``provider`` cannot work on this machine, so a scan fails before it starts."""
+    if transport is not None:
+        return
+    if provider == "bedrock":
+        from importlib import util
+        if util.find_spec("boto3") is None:
+            raise ValueError(f"{flag}: Amazon Bedrock needs boto3: pip install boto3 (or use --ai-provider anthropic)")
+    elif not os.environ.get("ANTHROPIC_API_KEY"):
+        raise ValueError(f"{flag}: --ai-provider anthropic needs the ANTHROPIC_API_KEY environment variable")
 
 
 # -- errors --------------------------------------------------------------------------------------
@@ -248,7 +264,7 @@ def explain(exc: Exception, provider: str, model: str, region: Optional[str]) ->
             return TriageError(f"Bedrock rejected the model id {model}{where} ({code}: {msg}): use an inference "
                                "profile id with a us., eu. or global. prefix that exists in your Region (see "
                                "`aws bedrock list-inference-profiles --region <region>`), or set "
-                               "--triage-model-fast/--triage-model-strong")
+                               "--triage-model")
         return TriageError(f"Bedrock rejected the request to {model}{where} ({code}: {msg})")
     if isinstance(exc, _HTTPFailure):
         hint = " (check ANTHROPIC_API_KEY)" if exc.status in (401, 403) else ""
@@ -340,7 +356,7 @@ class Client:
         r.input_tokens, r.output_tokens = int(u.get("inputTokens", 0)), int(u.get("outputTokens", 0))
         r.cache_read, r.cache_write = int(u.get("cacheReadInputTokens", 0)), int(u.get("cacheWriteInputTokens", 0))
         pin, pout = self.opts.price(model)
-        r.cost = (r.input_tokens * pin + r.output_tokens * pout + r.cache_read * pin * CACHE_READ_FACTOR
+        r.cost = (r.input_tokens * pin + r.output_tokens * pout + r.cache_read * pin * self.opts.cache_read_factor(model)
                   + r.cache_write * pin * CACHE_WRITE_FACTOR) / 1_000_000
         with self._lock:
             m = self.meter
@@ -390,14 +406,17 @@ def check_models(opts: TriageOptions) -> List[str]:
     if opts.provider != "bedrock":
         return [f"model ids not checked against Bedrock (provider {opts.provider})"]
     out = []
-    for role, model in (("fast", opts.model_fast), ("strong", opts.model_strong)):
+    roles = (("model fast", "--triage-model-fast", opts.model_fast),
+             ("model strong", "--triage-model-strong", opts.model_strong)) if opts.two_pass else \
+        (("model", "--triage-model", opts.model_fast),)
+    for role, flag, model in roles:
         state = (model_lookup or _lookup)(model, opts.region, opts.aws_profile)
         where = opts.region or "your default Region"
         if state == "ok":
-            out.append(f"model {role} {model}: available in {where}")
+            out.append(f"{role} {model}: available in {where}")
         elif state == "missing":
-            out.append(f"model {role} {model}: NOT FOUND in {where}; pick an id from "
-                       "`aws bedrock list-inference-profiles` and set it with --triage-model-" + role)
+            out.append(f"{role} {model}: NOT FOUND in {where}; pick an id from "
+                       f"`aws bedrock list-inference-profiles` and set it with {flag}")
         else:
-            out.append(f"model {role} {model}: not checked ({state[len('unknown: '):] if state.startswith('unknown: ') else state})")
+            out.append(f"{role} {model}: not checked ({state[len('unknown: '):] if state.startswith('unknown: ') else state})")
     return out

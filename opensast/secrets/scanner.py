@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional
 
 from ..models import Confidence
-from .detectors import DEFAULT, FALSE_POSITIVE_WORDS, GENERIC, Detector
+from .detectors import DEFAULT, FALSE_POSITIVE_WORDS, GENERIC, KEY, Detector
 
 # ---------------------------------------------------------------------------------------------
 # Generic "keyword = value" detection (no provider prefix to anchor on)
@@ -26,8 +26,8 @@ KEYWORD = re.compile(
     r"""(?ix)
     (?<![\w.\-])(?P<key>[\w.\-]{0,200}(?:password|passwd|pwd|secret|api[_\-]?key|apikey|access[_\-]?key|auth[_\-]?token|
         access[_\-]?token|client[_\-]?secret|private[_\-]?key|token|credentials?)[\w.\-]{0,100})
-    ["']?\s*(?::=|=>|=|:)\s*
-    (?:(?P<q>["'])(?P<qval>[^"'\n]{4,}?)(?P=q)|(?P<bare>[^\s"'#;,]{8,}))
+    ["']?\s*(?::=|=>|=|:)
+    (?:\s*(?P<q>["'])(?P<qval>[^"'\n]{4,}?)(?P=q)|[ \t]*(?P<bare>[^\s"'#;,]{8,}))
     """)
 PLACEHOLDER = re.compile(
     r"""(?ix)^(?:x+|\*+|\.+|-+|<[^>]*>|\$\{?[\w.:\-]+\}?|\{\{.*\}\}|%\(?\w*\)?s?|\$\w+|
@@ -36,6 +36,64 @@ PLACEHOLDER = re.compile(
         process\.env\.\w+|os\.environ.*|getenv.*|env\(.*|ENV\[.*|\w+\(.*\)?)$""")
 _KW = re.compile(r"password|passwd|pwd|secret|api[_\-]?key|apikey|access[_\-]?key|auth[_\-]?token|"
                  r"access[_\-]?token|client[_\-]?secret|private[_\-]?key|token|credentials?", re.I)
+# a value the program reads from elsewhere, or computes: ${VAR:?msg}, ${{ secrets.X }}, %env(X)%,
+# @@TOKEN@@, form.get('x'), JSON.parse(x), /run/secrets/db
+COMPUTED_VALUE = re.compile(
+    # also %SECRET:db_password%, $$MYSQL_PASSWORD (Compose) and the pattern half of sed "s|^KEY=.*|KEY=$KEY|"
+    r"^(?:\$\{|\$\(|\$\w+[$.\[(]|\$[\w-]+\$$|\$\$[A-Za-z_{]|\{\{|%\{|%env\(|%[\w:.\-]+%|<%|#\{|@@|@\{|\{[\w.$ ]+\}$|\.\*|"
+    r"(?:new|await|typeof)\s|[\w$]+(?:(?:\.|::|->|\?\.)[\w$]+)*\(|(?:\.{0,2}/)?(?:run|etc|var|mnt|vault)/[\w./-]+$)")
+# not a credential but a rule about one: Laravel's casts and validation, form field types
+FIELD_RULE = re.compile(r"^(?:hashed|encrypted|required|nullable|string|text|hidden|confirmed|sometimes|array|input|"
+                        r"boolean|bcrypt|argon2\w*|optional|unique)\b[\w|:,.]*$", re.I)
+# the last word of a name that says what it holds: passwordPlaceholder, tokenEndpoint, PASSWORD_RESET_URL
+_NOT_CREDENTIAL_WORDS = frozenset(
+    "type name url uri path file field header headers length len prefix suffix endpoint format count label policy regex "
+    "pattern kind mode placeholder target ref reference input form identifier message messages error errors hint title "
+    "text visible visibility toggle strength expiry expires expiration ttl timeout validator required enabled disabled "
+    "component element selector attribute attr param parameter column table class provider service manager handler "
+    "factory generator store storage cookie icon button link status state rule rules requirements scope issuer algorithm "
+    "min max lifetime interface event action controller view page route screen dialog modal description help tooltip "
+    "schema model entity dto request response alphabet charset chars characters wordlist env success succeeded failed failure "
+    "changed source".split())
+_FIRST_WORDS = frozenset("kind type field input label".split())       # KindPassword = "password": a member of an enumeration
+_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+
+
+def names_something_else(key: str) -> bool:
+    """``passwordTarget``, ``PasswordInput.displayName``, ``PASSWORD_RESET_URL``, ``publicKeyToken``:
+    the last word is a thing about a credential, not the credential."""
+    if re.search(r"public.?key.?token|allow.?credentials", key, re.I):
+        return True
+    words = [w.lower() for w in _WORDS.findall(key)]
+    while len(words) > 1 and words[-1] in ("value", "val", "default"):
+        words.pop()
+    return bool(words) and (words[-1] in _NOT_CREDENTIAL_WORDS or len(words) > 1 and words[0] in _FIRST_WORDS)
+
+
+def not_a_literal(key: str, value: str) -> bool:
+    """The value is a reference, code, a label for people or a rule, not a credential."""
+    v = value.strip()
+    if COMPUTED_VALUE.match(v) or FIELD_RULE.match(v) or v.lower() in ("true", "false", "null", "none"):
+        return True
+    if re.search(r"\s", v) and _KW.search(v):
+        return True                                          # "Show password", "Wrong password."
+    if v == "Password" or sum(ord(c) > 127 for c in v) * 2 > len(v):
+        return True                                          # a label: 'password' => 'Password', or text in another script
+    if v.lower() in ("default", "external", "internal", "config", "bearer", "cookie"):
+        return True                                          # where a credential comes from: sources["api_key"] = "default"
+    if "_" in v and re.sub(r"[\W_]", "", v).lower() == re.sub(r"[\W_]", "", key.split(".")[-1]).lower():
+        return True                                          # RESET_PASSWORD_DONE = "RESET_PASSWORD_DONE": a constant's own name
+    # the name a token is stored under: TOKEN_KEY = 'app-authenticationToken'
+    return bool(re.search(r"token[_\-.]?key$", key, re.I) and re.search(r"token", v, re.I) and not re.search(r"\d", v))
+
+
+_COMMENTED = re.compile(r"^\s*(?://|#|\*|/\*|<!--|;|--\s|REM\s)", re.I)
+
+
+def commented_out(text: str, offset: int) -> bool:
+    return bool(_COMMENTED.match(text[text.rfind("\n", 0, offset) + 1:offset]))
+
+
 REFERENCE_VALUE = re.compile(r"^[A-Za-z_][\w]*(?:\.[A-Za-z_]\w*)+$|^[A-Z_][A-Z0-9_]+$")
 
 
@@ -71,14 +129,16 @@ def mask(value: str) -> str:
     return value[:4] + "*" * min(12, len(value) - 4)
 
 
+KEY_BODY = re.compile(r"[A-Za-z0-9+/]{32}")        # a line of key material
+
 GENERIC_DETECTOR = Detector("Generic secret", (), KEYWORD, GENERIC)
 
 # A password key set to a vendor or framework default: POSTGRES_PASSWORD=postgres,
 # spring.security.user.password=admin, 'password' => 'changeme'.
 DEFAULT_PASSWORD = re.compile(
     r"""(?imx)
-    (?<![\w.\-])(?P<key>[\w.\-]{0,200}(?:password|passwd|pwd)[\w.\-]{0,100})["']?\s*(?::=|=>|=|:)\s*
-    (?P<q>["']?)(?P<val>admin|administrator|admin123|password|password1|passw0rd|root|toor|postgres|mysql|
+    (?<![\w.\-])(?P<key>[\w.\-]{0,200}(?:password|passwd|pwd)[\w.\-]{0,100})["']?\s*(?::=|=>|=|:)
+    (?:[ \t]*|\s*(?=["']))(?P<q>["']?)(?P<val>admin|administrator|admin123|password|password1|passw0rd|root|toor|postgres|mysql|
         changeme|change_me|changeit|guest|letmein|qwerty|123456|12345678|oracle|tomcat|manager|s3cr3t)(?P=q)
     (?=\s*(?:$|[,;#)}\]]))""")
 DEFAULT_DETECTOR = Detector("Default credential", (), DEFAULT_PASSWORD, DEFAULT)
@@ -93,7 +153,10 @@ def _default_hits(text: str, bare_values: bool) -> List[SecretHit]:
             rest = text[m.end():end if end != -1 else None].strip()
             if not bare_values or (rest and not rest.startswith("#")):
                 continue   # userPassword = password; is a variable in source code
-        if is_credential_name(keyname) and "/" not in keyname:
+        if m.group("val") == "Password":
+            continue                                         # a label
+        if is_credential_name(keyname) and "/" not in keyname and not names_something_else(keyname) and \
+                not commented_out(text, m.start("key")):
             out.append(SecretHit(DEFAULT_DETECTOR, m.group("val"), m.start("key"), Confidence.MEDIUM,
                                  key_name=keyname))
     return out
@@ -114,6 +177,7 @@ class SecretHit:
     key_name: str = ""               # for generic findings: the variable/key name
     verification: str = "not_checked"   # verified | invalid | unknown | not_checked
     verification_detail: str = ""
+    commented: bool = False          # a keyword match in a line that is commented out
 
     @property
     def masked(self) -> str:
@@ -135,9 +199,12 @@ def _signature_hits(text: str, detectors: Iterable[Detector], decoder: str, base
             secret = det.secret_of(m)
             if not secret:
                 continue
+            if det.rule_id == KEY and not KEY_BODY.search(text[m.end():m.end() + 600].split("-----END")[0]):
+                continue  # only the header: a placeholder, a test's text, a key cut to "MIIE..."
             if det.min_entropy and entropy(secret) < det.min_entropy:
                 continue
-            if det.name == "Credentials in URL" and PLACEHOLDER.match(secret):
+            if det.name == "Credentials in URL" and (PLACEHOLDER.match(secret) or
+                                                     re.search(r"(?i)//user(?:name)?:pass(?:word|wd)?@", m.group(0))):
                 continue
             conf = Confidence.HIGH
             if FALSE_POSITIVE_WORDS.search(secret):
@@ -151,21 +218,25 @@ def _signature_hits(text: str, detectors: Iterable[Detector], decoder: str, base
                         break
             group = "secret" if "secret" in det.pattern.groupindex else 1
             pos = base + (m.start(group) if only_offset is None else only_offset)
-            out.append(SecretHit(det, secret, pos, conf, companions, decoder))
+            out.append(SecretHit(det, secret, pos, conf, companions, decoder,
+                                 commented=det.rule_id == GENERIC and only_offset is None and commented_out(text, pos - base)))
     return out
 
 
 def _generic_hits(text: str, bare_values: bool) -> List[SecretHit]:
     out = []
+    is_json = text.lstrip()[:1] in ("{", "[")
     for m in KEYWORD.finditer(text):
         if m.group("bare") and not bare_values:
             continue
         line_start = text.rfind("\n", 0, m.start()) + 1
         line_end = text.find("\n", m.start())
-        if (line_end if line_end != -1 else len(text)) - line_start > 4000:
+        if (line_end if line_end != -1 else len(text)) - line_start > (4000 if is_json else 1000):
             continue  # minified / generated
+        if m.start() and (text[m.start() - 1] == "%" or re.fullmatch(r"\s[@:]", text[max(0, m.start() - 2):m.start()])) or re.fullmatch(r"https?://[^@\s]+", (m.group("qval") or "").strip()):
+            continue  # %SECRET:db_password%: a reference; @submit-password="save" (Vue); TOKEN = "https://.../token"
         keyname = m.group("key")
-        if not is_credential_name(keyname) or "/" in keyname:
+        if not is_credential_name(keyname) or "/" in keyname or names_something_else(keyname):
             continue
         key = keyname.lower()
         v = (m.group("qval") or m.group("bare") or "").strip()
@@ -173,8 +244,11 @@ def _generic_hits(text: str, bare_values: bool) -> List[SecretHit]:
             continue  # 'token': 'token#module-token' style documentation strings
         if not v or PLACEHOLDER.match(v) or (m.group("bare") and REFERENCE_VALUE.match(v)):
             continue
-        if " " in v and not m.group("q"):
+        if " " in v and not m.group("q") or not_a_literal(keyname, v):
             continue
+        around = text[max(0, m.start() - 300):m.end() + 300]
+        if re.search(r"api_?key", key) and re.search(r"docsearch|algolia|\bindexName\b", around, re.I):
+            continue                                         # a search-only key, made to be in the page
         if any(k in key for k in ("pass", "pwd")):
             if len(v) < 6 or (" " in v and len(v.split()) > 2):
                 continue
@@ -185,7 +259,8 @@ def _generic_hits(text: str, bare_values: bool) -> List[SecretHit]:
             conf = Confidence.HIGH if entropy(v) > 4.0 else Confidence.MEDIUM
         if FALSE_POSITIVE_WORDS.search(v):
             conf = Confidence.LOW
-        out.append(SecretHit(GENERIC_DETECTOR, v, m.start("key"), conf, key_name=keyname))
+        out.append(SecretHit(GENERIC_DETECTOR, v, m.start("key"), conf, key_name=keyname,
+                             commented=commented_out(text, m.start("key"))))
     return out
 
 

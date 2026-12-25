@@ -5,6 +5,10 @@ call is answered with an error and the model is told to submit. The final answer
 submit tool with ``tool_choice`` left on auto (a forced tool choice is rejected by current
 models) plus the prompt's instruction; a JSON object in plain text is accepted as well. Malformed
 output gets one retry. A refusal ends the conversation.
+
+Every call resends the conversation so far, so it is cached: a breakpoint sits at the end of the
+newest user message while another call may follow, and the next call reads up to it at the cached
+price. The last call leaves it where it was, as nothing would read a newer entry.
 """
 from __future__ import annotations
 
@@ -15,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
 from .. import activity
-from .bedrock import BudgetStop, Client, Reply
+from .bedrock import CACHE_POINT, BudgetStop, Client, Reply
 from .verdict import Corpus
 
 _JSON = re.compile(r"\{[\s\S]*\}")
@@ -62,6 +66,15 @@ def prior_text(log: List[Tuple[str, dict, str]], first: Optional[dict] = None) -
     return "\n\n".join(parts)
 
 
+def _cached_to(messages: List[dict], at: Optional[int]) -> List[dict]:
+    """``messages`` with a cache breakpoint at the end of message ``at``; the originals stay unmarked, so there
+    is only ever one (a request may carry four, and the system prompt uses two)."""
+    if at is None:
+        return messages
+    marked = dict(messages[at], content=[*messages[at]["content"], CACHE_POINT])
+    return [*messages[:at], marked, *messages[at + 1:]]
+
+
 def converse(client: Client, model: str, system: List[object], tools: List[dict], first_message: str,
              submit: str, parse: Callable[[object], Tuple[Optional[dict], Optional[str]]],
              run_tool: Callable[[str, dict], Tuple[str, bool]], max_tool_calls: int,
@@ -70,10 +83,13 @@ def converse(client: Client, model: str, system: List[object], tools: List[dict]
     run = Run(model=model, corpus=corpus or Corpus())
     messages: List[dict] = [{"role": "user", "content": [{"text": first_message}]}]
     retried = False
+    mark: Optional[int] = None
     for _turn in range(max_tool_calls + 4):
+        if run.tool_calls < max_tool_calls:
+            mark = len(messages) - 1
         t0 = time.monotonic()
         try:
-            reply: Reply = client.call(model, system, tools, messages)
+            reply: Reply = client.call(model, system, tools, _cached_to(messages, mark))
         except BudgetStop as exc:
             run.error, run.detail = "budget", str(exc)
             activity.event("model.budget_stop", tag=tag, model=model, detail=str(exc))

@@ -139,7 +139,7 @@ PATTERNS: List[Rx] = [
               r"""['"`][^'"`\n]{1,200}['"`]""", S), "SAST-SECRET-001",
        "The session signing secret is a string literal; anyone who reads the code can forge sessions.",
        Confidence.HIGH),
-    Rx(JS, rx(r"""\bcookieParser\s*\(\s*['"`][^'"`\n]{1,200}['"`]"""), "SAST-SECRET-001",
+    Rx(JS, rx(r"""(?<!['"`\w])cookieParser\s*\(\s*['"`][^'"`\n]{1,200}['"`]"""), "SAST-SECRET-001",
        "The cookie signing secret is a string literal; anyone who reads the code can forge signed cookies.",
        Confidence.HIGH),
     Rx(KT, rx(r"""\bJwt(?:Circe|Json|Spray|Json4s)?\.(?:encode|decode\w*)\s*\([^\n]*?,\s*"[^"\n]{1,200}"\s*,"""),
@@ -313,7 +313,13 @@ def message_handlers(rel: str, text: str) -> List[Hit]:
     if not rel.endswith(JS + (".html", ".htm")):
         return []
     out = []
-    for m in re.finditer(r"""\b(?:addEventListener\s*\(\s*['"]message['"]\s*,\s*|onmessage\s*=\s*)""", text):
+    if re.search(r"skipWaiting|clients\.claim|importScripts|EventListener\s*\(\s*['\"](?:fetch|install|activate)['\"]", text):
+        return []                                            # a (service) worker gets messages from its own site only
+    page = re.search(r"\b(?:document|window)\b", text)
+    # the window's handler, not that of a WebSocket, worker, port or channel (socket.onmessage = ...)
+    for m in re.finditer(r"""(?:(?<![\w$.)\]])|\b(?:window|globalThis)\.)(?:addEventListener\s*\(\s*['"]message['"]\s*,\s*|onmessage\s*=\s*)""", text):
+        if not page and "addEventListener" not in m.group(0):
+            continue                                         # a worker script's own onmessage
         rest = text[m.end():m.end() + 4000]
         body = None
         b = re.match(r"""(?:async\s+)?(?:function\b[^{]*|\(?[\w\s,{}]*\)?\s*=>\s*)\{""", rest)

@@ -1,0 +1,10 @@
+on: push
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: "mysql://app:Rk29fLq8Zw@db.example.com/app" # expect: SAST-SECRET-001
+    steps:
+      - run: bin/migrate

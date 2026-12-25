@@ -33,6 +33,7 @@ class Dep:
     line: int
     pinned: bool
     spec: str = ""      # the requirement as written
+    dev: bool = False   # installed for development and tests only
 
 
 @dataclass(frozen=True)
@@ -219,7 +220,7 @@ def parse_package_json(text: str) -> Iterable[Dep]:
             line = _line_of(text, m.start()) if m else 1
             pinned = bool(re.fullmatch(r"\d+\.\d+\.\d+[\w.\-+]*", spec))
             ver = re.sub(r"^[\^~>=<v ]+", "", spec) if re.match(r"^[\^~>=<v ]*\d", spec) else ""
-            yield Dep("npm", name, ver, line, pinned, spec)
+            yield Dep("npm", name, ver, line, pinned, spec, section == "devDependencies")
 
 
 def parse_package_lock(text: str) -> Iterable[Dep]:
@@ -231,13 +232,14 @@ def parse_package_lock(text: str) -> Iterable[Dep]:
                 continue
             name = info.get("name") or path.rsplit("node_modules/", 1)[-1]
             m = re.search(rf'"{re.escape(path)}"\s*:', text)
-            yield Dep("npm", name, info["version"], _line_of(text, m.start()) if m else 1, True)
+            yield Dep("npm", name, info["version"], _line_of(text, m.start()) if m else 1, True, "", bool(info.get("dev")))
     else:
         def walk(deps):
             for name, info in (deps or {}).items():
                 if "version" in info:
                     m = re.search(rf'"{re.escape(name)}"\s*:\s*\{{', text)
-                    yield Dep("npm", name, info["version"], _line_of(text, m.start()) if m else 1, True)
+                    yield Dep("npm", name, info["version"], _line_of(text, m.start()) if m else 1, True, "",
+                              bool(info.get("dev")))
                 yield from walk(info.get("dependencies"))
         yield from walk(data.get("dependencies"))
 
@@ -316,6 +318,87 @@ def parse_nuget(text: str) -> Iterable[Dep]:
         yield Dep("NuGet", m.group(1), m.group(2), _line_of(text, m.start()), not any(ch in m.group(2) for ch in "*[("))
 
 
+def parse_pnpm_lock(text: str) -> Iterable[Dep]:
+    """``express@4.21.2:``, ``'@types/express@4.17.23':`` (version 6 and later) and ``/express/4.17.1:`` (version 5)."""
+    for m in re.finditer(r"(?m)^  ['\"]?/?(@?[^@\s'\":/]+(?:/[^@\s'\":/]+)??)[@/](\d[^\s'\":()_]*)[^\n]*:[ \t]*$", text):
+        yield Dep("npm", m.group(1), m.group(2), _line_of(text, m.start()), True)
+
+
+def parse_bun_lock(text: str) -> Iterable[Dep]:
+    for m in re.finditer(r'(?m)^\s*"[^"\n]+":\s*\["(@?[^@"\n]+)@(\d[^"\n]*)"', text):
+        yield Dep("npm", m.group(1), m.group(2), _line_of(text, m.start()), True)
+
+
+# Where a range in a manifest is resolved: ecosystem -> lock file names and their parsers.
+LOCKS: Dict[str, Tuple[Tuple[str, Callable[[str], Iterable[Dep]]], ...]] = {
+    "npm": (("package-lock.json", parse_package_lock), ("npm-shrinkwrap.json", parse_package_lock),
+            ("yarn.lock", parse_yarn_lock), ("pnpm-lock.yaml", parse_pnpm_lock), ("bun.lock", parse_bun_lock)),
+    "PyPI": (("poetry.lock", parse_poetry_lock), ("uv.lock", parse_poetry_lock), ("Pipfile.lock", parse_pipfile_lock)),
+    "Packagist": (("composer.lock", lambda t: parse_composer(t, True)),),
+    "crates.io": (("Cargo.lock", parse_cargo_lock),),
+}
+ALLOWS_FIX = " The range allows the fix, so a new installation gets it."
+MAX_LOCK_BYTES = 30_000_000
+
+
+def _locked(folder: str, root: str, ecosystem: str, cache: dict) -> Dict[str, List[str]]:
+    """name -> versions in the nearest lock file in ``folder`` or above it, up to the scanned folder."""
+    folder = os.path.abspath(folder)
+    root = os.path.abspath(root)
+    if folder != root and not folder.startswith(root + os.sep):
+        return {}                                            # never read outside the scanned folder
+    key = (folder, ecosystem)
+    if key in cache:
+        return cache[key]
+    out: Dict[str, List[str]] = {}
+    for name, fn in LOCKS.get(ecosystem, ()):
+        path = os.path.join(folder, name)
+        try:
+            if os.path.getsize(path) > MAX_LOCK_BYTES:
+                continue
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                for d in fn(fh.read()):
+                    out.setdefault(d.name.lower(), []).append(d.version)
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            continue
+        if out:
+            break
+    if not out and folder != root:
+        out = _locked(os.path.dirname(folder), root, ecosystem, cache)
+    cache[key] = out
+    return out
+
+
+def apply_locks(findings: List[Finding], root: str) -> List[Finding]:
+    """A range in a manifest (``"express": "^4.17.2"``) says what may be installed; the lock file beside it or above it
+    says what is. Judge the locked version, and do not ask to pin what a lock file pins."""
+    cache: dict = {}
+    out = []
+    for f in findings:
+        spec = f.extra.pop("range", None)
+        if not spec or f.rule.id not in ("SAST-DEP-001", "SAST-DEP-002"):
+            out.append(f)
+            continue
+        eco, name, version = spec
+        locked = _locked(os.path.dirname(os.path.join(root, f.file)), root, eco, cache).get(name)
+        if locked is None:
+            out.append(f)
+            continue
+        if f.rule.id == "SAST-DEP-002":
+            continue
+        major = version.lstrip("v").split(".")[0]
+        same = [v for v in locked if v.lstrip("v").split(".")[0] == major] or locked
+        bad = [v for v in same if any(affected(a, v) for a in ADVISORIES
+                                      if a.ecosystem == eco and a.name == name and a.ids == f.extra.get("advisory"))]
+        if bad:
+            if f.message.endswith(ALLOWS_FIX):               # but the lock file holds it back
+                f.message, f.severity = f.message[:-len(ALLOWS_FIX)], f.rule.severity
+            f.message += f" The lock file installs {bad[0]}."
+            f.confidence = C.HIGH
+            out.append(f)
+    return out
+
+
 def parse(path: str, text: str) -> List[Dep]:
     name = os.path.basename(path).lower()
     if name.startswith("requirements") and name.endswith(".txt"):
@@ -391,7 +474,7 @@ def analyze(path: str, text: str, use_osv: bool = False, errors: Optional[list] 
         out.append(f)
 
     seen = set()
-    for d in deps:
+    for d in sorted(deps, key=lambda d: d.dev):          # a package used in both places counts as used in production
         key = (d.ecosystem, d.name.lower(), d.version)
         if key in seen:
             continue
@@ -400,15 +483,23 @@ def analyze(path: str, text: str, use_osv: bool = False, errors: Optional[list] 
             if d.version and affected(adv, d.version):
                 fixed = min((hi for lo, hi in adv.ranges if version_lt(d.version, hi)), key=_key)
                 conf = C.HIGH if d.pinned else C.MEDIUM
-                add("SAST-DEP-001", d, f"{d.name} {d.version}: {adv.summary} ({adv.ids}). Upgrade to {fixed} or later.", conf,
-                    S.CRITICAL if "code execution" in adv.summary else None,
-                    {"package": d.name, "version": d.version, "advisory": adv.ids, "fixed": fixed})
+                worst = "code execution" in adv.summary or "Malicious" in adv.summary
+                sev, note = S.CRITICAL if "code execution" in adv.summary else None, ""
+                if not worst and d.dev:
+                    sev, note = S.MEDIUM, " Used only for development."
+                elif not worst and d.spec.strip().startswith("^") and d.version.split(".")[0] == fixed.split(".")[0] != "0":
+                    sev, note = S.MEDIUM, ALLOWS_FIX
+                extra = {"package": d.name, "version": d.version, "advisory": adv.ids, "fixed": fixed}
+                if not d.pinned:
+                    extra["range"] = (d.ecosystem, d.name.lower(), d.version)
+                add("SAST-DEP-001", d, f"{d.name} {d.version}: {adv.summary} ({adv.ids}). Upgrade to {fixed} or later.{note}",
+                    conf, sev, extra)
         why = UNMAINTAINED.get((d.ecosystem, d.name.lower()))
         if why:
             add("SAST-DEP-003", d, f"{d.name} is {why}.")
         if not d.pinned and not lockfile and d.ecosystem in ("PyPI", "npm", "Packagist", "Maven", "NuGet"):
             add("SAST-DEP-002", d, f"{d.name} is not pinned ({d.spec or 'no version'}); commit a lock file or pin it.",
-                C.MEDIUM)
+                C.MEDIUM, extra={"range": (d.ecosystem, d.name.lower(), d.version)})
     if use_osv and deps:
         try:
             hits = osv_lookup(deps)

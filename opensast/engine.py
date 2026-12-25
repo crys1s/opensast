@@ -13,7 +13,7 @@ from . import progress
 from . import inline_scripts
 from .analyzers import auth_patterns
 from . import secrets
-from .secrets.detectors import Detector
+from .secrets.detectors import NON_PRODUCTION_PATH, Detector
 from .analyzers import config_analyzer, deps
 from .analyzers.generic_analyzer import GenericAnalyzer
 from .analyzers.languages import BY_EXTENSION
@@ -607,6 +607,7 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
     errors.extend({"file": f, "error": e, "kind": "error"} for f, e in project.crashes)
 
     prog.phase(f"filtering and de-duplicating findings ({len(raw):,} raw)")
+    raw = deps.apply_locks(raw, base)
     result = _finish(root, raw, sources, opts, len(files), by_lang, errors, start)
     for e in errors:
         prog.note(f"{e.get('kind', 'error')}: {e['file']}: {e['error']}", level="debug")
@@ -684,6 +685,92 @@ _HQL_SINK = re.compile(r"\b(?:Hibernate Session|EntityManager|QueryProducer|Sess
                        r"create(?:Query|SelectionQuery|MutationQuery)\(\)")
 
 
+_CI_FILE = re.compile(r"(?:^|/)(?:\.github/workflows|\.circleci|\.gitlab)/|(?:^|/)(?:\.gitlab-ci|\.travis|azure-pipelines|"
+                      r"bitbucket-pipelines|\.drone|appveyor)\.ya?ml$", re.I)
+
+
+def _demote_sample_secret(f: Finding) -> None:
+    """A password or key matched by its name in tests, samples, documentation or a commented-out line
+    is listed, but at LOW: it is seldom a live credential and should not fail a build. A provider's
+    token (SAST-SECRET-002) keeps its severity everywhere."""
+    if f.rule.id not in ("SAST-SECRET-001", "SAST-SECRET-004") or f.extra.get("verification") == "verified":
+        return
+    path = f.file.replace("\\", "/")
+    why = "in a commented-out line" if f.extra.get("commented") else \
+        "in test, sample or documentation code" if NON_PRODUCTION_PATH.search(path) else \
+        "the value asks to be replaced" if f.rule.id == "SAST-SECRET-001" and f.extra.get("fill_in") else \
+        "a throw-away database in CI" if _CI_FILE.search(path) and \
+        (f.rule.id == "SAST-SECRET-004" or re.search(r"@(?:localhost|127\.0\.0\.1)\b", f.snippet)) else ""
+    if why:
+        f.severity, f.confidence = Severity.LOW, Confidence.LOW
+        f.message = f"{f.message} Rated LOW: {why}."
+
+
+# Code that never runs in production: test folders and files as each language names them, and development settings.
+_TEST_CODE = re.compile(
+    r"(?:^|/)(?:tests?|__tests__|specs?|testdata|fixtures|__mocks__|e2e|cypress|[\w.\-]*(?:Tests?|\.tests?))/|"
+    r"(?:^|/)(?:test_[^/]*\.py|conftest\.py|[^/]+_(?:test|spec)\.(?:go|py|rb|exs?)|[^/]+\.(?:test|spec|e2e)\.\w+|"
+    r"[^/]*[a-z0-9]Tests?\.(?:java|kt|cs|php))$|"
+    r"(?:^|/)config/environments/(?:test|development)\.\w+$|(?:^|/)appsettings\.Development\.json$")
+
+
+_EXAMPLE_CODE = re.compile(r"(?:^|/)(?:_?examples?|samples?|demos?)/", re.I)
+
+
+def _demote_test_code(f: Finding) -> None:
+    """A weakness in a test, or in the settings of the test environment, is listed at LOW: nobody can reach it. A provider's
+    token and a private key keep their severity, because they work wherever they are written."""
+    if f.rule.category != "secrets" and f.severity > Severity.LOW and _TEST_CODE.search(f.file.replace("\\", "/")):
+        f.severity = Severity.LOW
+        f.message = f"{f.message} Rated LOW: test or development code."
+    elif f.rule.category != "secrets" and f.severity > Severity.MEDIUM and _EXAMPLE_CODE.search(f.file.replace("\\", "/")):
+        f.severity = Severity.MEDIUM                          # people copy examples, but nobody deploys them
+        f.message = f"{f.message} Rated MEDIUM: example code."
+
+
+# A fast hash is a weakness where it protects something. Naming a lock file or checking a download is not that.
+_PROTECTS = re.compile(r"passw|passphrase|\bpwd|secret|token|sign|hmac|\bmac\b|verif|certif|auth|\bsalt|\bpin\b|\botp\b|session|"
+                       r"credential|licen[cs]e|(?:api|private|encryption|secret)_?key|crypt(?!o\b|o[./'\"])|user|email|card|ssn", re.I)
+_OPT_IN = re.compile(r"\bif\b[^\n]*(?:skip|insecure|trust|verify|self_?signed|allow|no_?tls|disable)", re.I)
+_NO_LINE_BREAKS = (".go", ".cs", ".php", ".phtml", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx")
+
+
+def _protects_something(f: Finding, sources: Dict[str, List[str]], near: str, cache: dict) -> bool:
+    """Whether the hash guards a password, token or signature, as far as names tell: near the call, or, for a helper such as
+    ``Md5Sum(text)``, where the project calls it. A hash helper that nothing calls stays undecided, so it counts."""
+    scope = enclosing_scope(sources.get(f.file, []), f.line)
+    if _PROTECTS.search(near) or _PROTECTS.search(scope):
+        return True
+    if not scope:
+        return False
+    if scope not in cache:
+        call = re.compile(rf"(?<!func )(?<!def )(?<!function )\b{re.escape(scope)}\s*\(")
+        ext = os.path.splitext(f.file)[1]
+        uses = [ln for name, lines in sources.items() if name.endswith(ext) for ln in lines if scope in ln and call.search(ln)]
+        uses = [ln for ln in uses if not re.search(rf"\b(?:public|private|protected|static|internal)\b[^=(]*\b{re.escape(scope)}", ln)]
+        cache[scope] = any(map(_PROTECTS.search, uses)) if uses else bool(re.search(r"(?i)md5|sha_?1|hash|digest", scope))
+    return cache[scope]
+
+
+def _rate_by_context(f: Finding, sources: Dict[str, List[str]], cache: dict) -> None:
+    """Severity from what the lines around the finding show."""
+    lines = sources.get(f.file, [])
+    rule, near = f.rule.id, "\n".join(lines[max(0, f.line - 4):f.line + 3])
+    if f.severity <= Severity.LOW:
+        return
+    if rule == "SAST-CRYPTO-001" and lines and not _protects_something(f, sources, near, cache):
+        f.severity = Severity.LOW
+        f.message += " Rated LOW: nothing around it says that the hash protects anything."
+    elif rule == "SAST-CRYPTO-004" and f.severity > Severity.MEDIUM and \
+            _OPT_IN.search("\n".join(lines[max(0, f.line - 4):f.line])):
+        f.severity = Severity.MEDIUM
+        f.message += " Rated MEDIUM: only when a setting asks for it."
+    elif rule == "SAST-CRLF-001" and f.trace and f.file.lower().endswith(_NO_LINE_BREAKS):
+        # net/http replaces them, PHP's header(), Node's setHeader() and ASP.NET (Core) refuse or encode them
+        f.severity = Severity.LOW
+        f.message += " Rated LOW: this platform does not send line breaks in a header, so only the value can be chosen."
+
+
 def _refine_rule(f: Finding) -> None:
     """A finding of a general rule whose sink says it is a more specific weakness."""
     if f.rule.id == "SAST-SQLI-001" and f.trace and _HQL_SINK.search(f.trace[-1].message):
@@ -691,8 +778,12 @@ def _refine_rule(f: Finding) -> None:
 
 
 def _triage(raw: List[Finding], sources: Dict[str, List[str]], opts: ScanOptions) -> List[Finding]:
+    helpers: dict = {}
     for f in raw:
         _refine_rule(f)
+        _demote_sample_secret(f)
+        _demote_test_code(f)
+        _rate_by_context(f, sources, helpers)
     # 1. de-duplicate: keep the most confident finding per (rule, file, line)
     best: Dict[tuple, Finding] = {}
     for f in raw:

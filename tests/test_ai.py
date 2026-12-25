@@ -9,7 +9,7 @@ from unittest import mock
 from opensast.ai import AIOptions, run_ai
 from opensast.cli import main
 from opensast.engine import ScanOptions, scan
-from opensast.review.providers import Reply, ScriptedProvider, ToolCall
+from opensast.triage import bedrock
 
 AWS_KEY = "AKIA" + "QZ7EXAMPLEKEYZ2Q"
 APP = f"""const express = require('express');
@@ -32,14 +32,22 @@ def project():
 
 
 def scripted(sent):
-    def respond(system, messages, tools):
-        sent.append(messages[0]["content"][0]["text"])
-        if tools:
-            return Reply(tool_calls=[ToolCall("e", "explain_finding", {
-                "explanation": "host from the query string reaches a shell", "fix": "execFile('ping', ['-c', '1', host])",
-                "confidence": "high"})], input_tokens=50, output_tokens=20)
-        return Reply(text="One command injection to fix first.", input_tokens=30, output_tokens=10)
+    """A stand-in for the model client: transport(request, ...) -> a Converse response."""
+    def respond(request, **kw):
+        sent.append(request["messages"][0]["content"][0]["text"])
+        if "toolConfig" in request:
+            content = [{"toolUse": {"toolUseId": "e", "name": "explain_finding", "input": {
+                "explanation": "host from the query string reaches a shell",
+                "fix": "execFile('ping', ['-c', '1', host])", "confidence": "high"}}}]
+        else:
+            content = [{"text": "One command injection to fix first."}]
+        return {"output": {"message": {"role": "assistant", "content": content}}, "stopReason": "end_turn",
+                "usage": {"inputTokens": 50, "outputTokens": 20}}
     return respond
+
+
+def with_model(sent):
+    return mock.patch.object(bedrock, "transport", scripted(sent))
 
 
 class Explain(unittest.TestCase):
@@ -47,7 +55,8 @@ class Explain(unittest.TestCase):
         root = project()
         result = scan(root, ScanOptions())
         sent = []
-        rep = run_ai(result, AIOptions(explain=True, summary=True, workers=1), ScriptedProvider(scripted(sent)))
+        with with_model(sent):
+            rep = run_ai(result, AIOptions(explain=True, summary=True, workers=1))
         f = [x for x in result.findings if x.rule.id == "SAST-CMDI-001"][0]
         self.assertEqual(f.ai["fix"], "execFile('ping', ['-c', '1', host])")
         self.assertEqual(result.ai_summary["text"], "One command injection to fix first.")
@@ -65,20 +74,21 @@ class Explain(unittest.TestCase):
         self.assertTrue(rep.dry_run)
         self.assertIn("app.js:6", rep.dry_run[0]["finding"])
         cache = os.path.join(root, "ai.json")
-        first = ScriptedProvider(scripted([]))
-        run_ai(result, AIOptions(explain=True, cache=cache, workers=1), first)
-        again = scan(root, ScanOptions())
-        second = ScriptedProvider(scripted([]))
-        rep = run_ai(again, AIOptions(explain=True, cache=cache, workers=1), second)
-        self.assertEqual(second.calls, 0)
+        with with_model([]):
+            run_ai(result, AIOptions(explain=True, cache=cache, workers=1))
+        again, second = scan(root, ScanOptions()), []
+        with with_model(second):
+            rep = run_ai(again, AIOptions(explain=True, cache=cache, workers=1))
+        self.assertEqual(second, [])
         self.assertGreater(rep.cached, 0)
 
     def test_token_budget(self):
         root = project()
         result = scan(root, ScanOptions())
-        p = ScriptedProvider(scripted([]))
-        run_ai(result, AIOptions(explain=True, max_tokens=10, workers=1), p)
-        self.assertEqual(p.calls, 1)                              # stops after the first call goes over
+        sent = []
+        with with_model(sent):
+            run_ai(result, AIOptions(explain=True, max_tokens=10, workers=1))
+        self.assertEqual(len(sent), 1)                              # stops after the first call goes over
 
 
 class Reports(unittest.TestCase):
@@ -90,7 +100,7 @@ class Reports(unittest.TestCase):
 
     def test_every_format_shows_the_ai_output(self):
         root = project()
-        with mock.patch("opensast.review.providers.make_provider", return_value=ScriptedProvider(scripted([]))):
+        with with_model([]):
             for fmt, needle in (("text", "AI: host from"), ("markdown", "**Explanation (AI):**"),
                                 ("html", "AI explanation"), ("json", '"ai"'), ("sarif", '"aiSummary"')):
                 code, out, _ = self.run_cli("scan", root, "--ai-explain", "--ai-summary", "-f", fmt, "--fail-on", "NEVER")

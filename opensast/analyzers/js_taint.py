@@ -239,6 +239,8 @@ class JSProject(JavaProject):
         declared = {n: self.resolve(unit, cls, t) for n, t in fn.decl_types.items() if t}
         types.update({k: v for k, v in declared.items() if v and v not in ("any", "unknown", "object")})
         for actual, written in getattr(fn, "params_js", {}).items():
+            if written == lower_js.TOOL_CALL:
+                types[actual] = "mcp.Request"
             if actual not in types and written in self.model.param_types:
                 types[actual] = self.model.param_types[written]
         free = {o.name for ins in fn.instructions() for o in ins.uses()
@@ -678,6 +680,8 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
     def model_source(self, ancestors, member: str, node) -> Optional[Taint]:
         """What a browser reads (``location``, ``window.name``) cannot forge a server's log."""
         t = super().model_source(ancestors, member, node)
+        if t is not None and t.origin.startswith("MCP"):     # reading the file or address it is given is a tool's job
+            return t.sanitize(set(rules.TAINT_RULE_FOR) - {"cmd", "code", "sql", "nosql"})
         return t.sanitize({"log"}) if t is not None and not t.origin.startswith("HTTP request") else t
 
     def ldap_filter(self, ins: il.Call):
@@ -749,7 +753,7 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
                 out.append((False, var, ("sanitize", {"path"})))
         elif isinstance(d, il.Call) and d.method == "startsWith" and d.receiver is not None and d.args:
             var = self.root(d.receiver)                     # path.resolve(...) then .startsWith(base)
-            if var and var in self.normalised and all(self.val(x) is None for x in d.args):
+            if var and (var in self.normalised or self.path_joined(var)) and all(self.val(x) is None for x in d.args):
                 out.append((True, var, ("sanitize", {"path"})))
         elif isinstance(d, il.Call) and d.method == "includes" and d.receiver is not None and len(d.args) == 1 and \
                 isinstance(d.args[0], il.Var) and not d.args[0].is_temp:
@@ -761,6 +765,16 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
                      and not d.receiver.is_temp):
                 out.append((True, d.args[0].name, ("clean", None)))
         return out
+
+    def path_joined(self, name: str) -> bool:
+        """``const file = path.join(ROOT, rel)``: Node's join also removes ``..``."""
+        defs = [i for i in self.fn.instructions() if isinstance(i, il.Assign) and i.dst == name]
+        for a in defs:
+            d = self.fn.defs.get(a.src.name) if isinstance(a.src, il.Var) else None
+            if not (isinstance(d, il.Call) and d.method == "join" and isinstance(d.receiver, il.Var) and
+                    d.receiver.name in ("path", "posix", "win32")):
+                return False
+        return bool(defs)
 
     def not_html(self, response: Optional[str]) -> bool:
         """The response was given a content type that is not HTML (JSON, an event stream)."""
@@ -793,6 +807,10 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
         """``"https://api.example.com/users/" + id``: the request can only go to that host.
         ``new URL("/home", request.url)``: a constant path on the request's own origin."""
         d = self.fn.defs.get(op.name) if isinstance(op, il.Var) and op.is_temp else None
+        if isinstance(d, il.LoadAttr):
+            t = self.val(op)
+            if t is not None and t.origin in _WHOLE_PAGE_URL:
+                return True                                  # location = location.href, fetch(location.href): the same page
         if isinstance(op, il.Var) and not op.is_temp:
             defs = [i for i in self.fn.instructions() if isinstance(i, il.Assign) and i.dst == op.name]
             if len(defs) == 1 and isinstance(defs[0].src, il.Var) and defs[0].src.is_temp:

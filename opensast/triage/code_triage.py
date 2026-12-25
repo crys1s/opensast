@@ -594,7 +594,7 @@ class CodeTriage:
         self.rep = CodeReport()
 
     def _key(self, text: str) -> str:
-        return cache_mod.key("code", text, prompts.PROMPT_VERSION, self.opts.model_fast, self.opts.model_strong,
+        return cache_mod.key("code", text, prompts.PROMPT_VERSION, self.opts.models(),
                              ",".join(self.opts.escalate))
 
     # -- types 1 and 2 -------------------------------------------------------------------------
@@ -618,7 +618,7 @@ class CodeTriage:
             prog.step(f"${self.client.spent():.2f} spent", n=0)
             got = self._classify_batch(batch, texts, self.opts.model_fast)
             confirm = [c for c in batch if got.get(c.cid, {}).get("role") in ("sink", "sanitiser")]
-            if confirm and "never" not in self.opts.escalate:
+            if confirm and self.opts.two_pass:
                 strong = self._classify_batch(confirm, texts, self.opts.model_strong, first=got)
                 for c in confirm:
                     got[c.cid] = strong.get(c.cid, {"id": c.cid, "role": "not_security_relevant",
@@ -761,7 +761,7 @@ class CodeTriage:
             rec = self._record_for(m["callee"], c)
             answer = {"role": m["role"], "kind": m["kind"], "arg": m["arg"], "safe_for": m["safe_for"],
                       "evidence": a["evidence"], "reason": a["reason"]}
-            if rec is not None and m["role"] in ("sink", "sanitiser") and "never" not in self.opts.escalate:
+            if rec is not None and m["role"] in ("sink", "sanitiser") and self.opts.two_pass:
                 probe = Candidate(_cid("confirm", c.cid), 1, "", rec["language"], rec["file"], rec["line"],
                                   f"call {_display(rec)}", c.detail, rec, [(rec["file"], rec["line"])])
                 texts = {probe.cid: item_text(probe, self.ws, self.tools)}
@@ -897,7 +897,7 @@ def _lead(kind: str, title: str, file: str, start: int, end: int, evidence: list
 
 def estimate(cands: List[Candidate], opts) -> dict:
     """A rough cost estimate for --ai-dry-run."""
-    from .config import CACHE_READ_FACTOR
+    from .config import conversation_cost
     typed = sum(1 for c in cands if c.ctype in (1, 2))
     single = len(cands) - typed
     batches = -(-typed // BATCH)
@@ -905,8 +905,8 @@ def estimate(cands: List[Candidate], opts) -> dict:
     sin, sout = opts.price(opts.model_strong)
     fast = batches * (6000 * fin + 1500 * fout) / 1e6
     calls = 1 + min(opts.max_tool_calls, 2)
-    fast += single * calls * (2500 * fin + 2000 * fin * CACHE_READ_FACTOR + 400 * fout) / 1e6
-    strong = (-(-max(1, typed // 5) // BATCH)) * (6000 * sin + 1500 * sout) / 1e6 if typed else 0.0
+    fast += single * conversation_cost(opts, opts.model_fast, 2000, 2500, calls)
+    strong = (-(-max(1, typed // 5) // BATCH)) * (6000 * sin + 1500 * sout) / 1e6 if typed and opts.two_pass else 0.0
     return {"candidates": len(cands), "batched": typed, "one_at_a_time": single,
             "fast_usd": round(fast, 4), "strong_usd": round(strong, 4), "total_usd": round(fast + strong, 4)}
 

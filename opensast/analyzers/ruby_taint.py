@@ -27,6 +27,7 @@ from ..ir import lower_ruby
 from ..ir.lower_java import JavaClass, JavaMethod, JavaUnit
 from .java_taint import JavaFunctionAnalysis, JavaProject
 from .python_analyzer import Taint, merge
+from .python_taint_v2 import _NO
 
 FUNCTIONS = "<ruby>"
 ANY = "<any>"
@@ -39,6 +40,8 @@ RECEIVER_SINKS = {"constantize": ("reflection", "constantize (a class named by t
 # Model.find_by(token: x), Model.where(...).first: the record the value picks, not the value
 RECORD_LOOKUP = re.compile(r"(?:find|find_by|find_by!|find_by_\w+|find_or_create_by!?|find_or_initialize_by|first!?|"
                            r"last!?|take!?|second|third|find_sole_by|sole)$")
+RECORD_MAKERS = {"new", "build", "create", "create!", "find_or_create_by", "find_or_initialize_by"}
+URL_CLASS = re.compile(r"\bURI\b|URL|Uri|String|Addressable")
 ROUTE_HELPER = re.compile(r"\w+_(?:path|url)$")        # Rails route helpers: a URL of this application
 # what these return is a hash: where(params.slice(:id)) binds its values
 HASH_RESULTS = {"slice", "permit", "to_h", "to_hash", "to_unsafe_h", "except", "transform_values", "compact_blank"}
@@ -330,6 +333,9 @@ class RubyFunctionAnalysis(JavaFunctionAnalysis):
         everything = merge(*arg_t) if static else merge(receiver_t, *arg_t)
         if everything is None:
             return None
+        maker = ins.name if ins.new else rt if ins.receiver is not None and method in RECORD_MAKERS else None
+        if (maker is not None or ins.receiver is not None and method in RECORD_MAKERS) and not URL_CLASS.search(maker or ""):
+            everything = everything.sanitize({"redirect"})    # redirect_to @user goes to that record's own page
         if ins.receiver is None and ROUTE_HELPER.match(method):
             return everything.sanitize({"redirect"}, (f"{method}()", self.m.path, getattr(node, "lineno", 0)))
         for anc in ancestors:
@@ -351,6 +357,18 @@ class RubyFunctionAnalysis(JavaFunctionAnalysis):
                for anc in ancestors for s in model.sinks.get((anc, method), [])):
             result = result.sanitize({"xss"})
         return result.step(self.ts(node, f"through {name}()"))
+
+    def guard_facts(self, cond, good: bool = True):
+        """``TYPES.key?(x)``, ``TYPES.include?(x)`` on a constant or another value nobody else controls: an allow-list."""
+        out = list(super().guard_facts(cond, good))
+        d = self.fn.defs.get(cond.name) if isinstance(cond, il.Var) and cond.is_temp else None
+        if isinstance(d, il.Call) and d.method in ("key?", "has_key?", "member?", "include?") and len(d.args) == 1 and \
+                d.receiver is not None and self.val(d.receiver) is None:
+            var = self.root(d.args[0])
+            name = d.receiver.name if isinstance(d.receiver, il.Var) else ""
+            if var and (d.method != "include?" or name[:1].isupper() or self.cval(d.receiver) is not _NO):
+                out.append((True, var, ("clean", None)))
+        return out
 
     def render(self, ins: il.Call):
         """``render inline: x`` compiles ``x`` as an ERB template."""

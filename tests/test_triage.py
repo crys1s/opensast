@@ -6,6 +6,7 @@ the exit code (identical with and without triage), and code triage end to end: a
 from a copy of the packs is proposed, confirmed by an engine re-run with a full trace, and
 approved into the project-local pack.
 """
+import argparse
 import glob
 import io
 import json
@@ -266,6 +267,36 @@ class AgentLoop(Base):
         self.assertEqual(len(fake.requests), 1)
         self.assertGreater(summary.meter["cost_usd"], 0.5)
 
+    def test_one_pass_with_sonnet_is_the_default(self):
+        fake = self.fake(verdict_tool("needs_human", 0.4))        # unsure and high severity: nothing takes over
+        summary = triage.run(self.scan_app(), TriageOptions(findings=True, cache=None))
+        self.assertEqual(fake.models(), ["us.anthropic.claude-sonnet-5-5"])
+        self.assertEqual((summary.escalated, summary.needs_human), (0, 1))
+        self.assertIn("(bedrock: us.anthropic.claude-sonnet-5-5)", summary.line())
+
+    def test_the_conversation_is_cached_and_only_grows(self):
+        def handler(request, n):
+            if n < 3:
+                return tool_use("read_file", {"path": "app.py", "start": n}, tid=f"r{n}")
+            return verdict_tool()(request, n)
+        fake = self.fake(handler)
+        triage.run(self.scan_app(), opts(max_tool_calls=2))
+        plain, marks = [], []
+        for r in fake.requests:
+            marks.append([i for i, m in enumerate(r["messages"]) for b in m["content"] if "cachePoint" in b])
+            self.assertTrue(all("cachePoint" not in b for m in r["messages"] for b in m["content"][:-1]))
+            plain.append([[b for b in m["content"] if "cachePoint" not in b] for m in r["messages"]])
+        # the newest message while another call may follow; the last call reads what the one before it wrote
+        self.assertEqual(marks, [[0], [2], [2]])
+        self.assertEqual([len(p) for p in plain], [1, 3, 5])
+        for a, b in zip(plain, plain[1:]):
+            self.assertEqual(b[:len(a)], a)
+
+    def test_nothing_is_cached_when_no_second_call_can_follow(self):
+        fake = self.fake(verdict_tool())
+        triage.run(self.scan_app(), opts(max_tool_calls=0))
+        self.assertNotIn("cachePoint", json.dumps(fake.requests[0]["messages"]))
+
     def test_escalation_to_the_strong_model(self):
         def handler(request, n):
             if request["modelId"] == "fast":
@@ -371,7 +402,7 @@ class Cache(Base):
         calls = len(fake.requests)
         self.assertGreater(calls, 0)
         self.assertGreater(first.meter["cache_read_tokens"], 0)
-        self.assertIn("cache-read tokens", first.line())
+        self.assertIn("cache-read and 0 cache-write tokens", first.line())
         result = scan(root, ScanOptions())
         second = triage.run(result, opts(cache=cache, cache_from_cli=True, escalate=("never",)))
         self.assertEqual(len(fake.requests), calls, "a re-run on an unchanged repo must not call the model")
@@ -444,7 +475,7 @@ class Config(unittest.TestCase):
 
     def test_rejects_credentials_and_unknown_keys(self):
         for body in ('[triage]\naws_secret_access_key = "x"\n', '[triage]\napi_key = "x"\n',
-                     '[triage]\nmodel = "x"\n', '[triage.code]\nfoo = 1\n'):
+                     '[triage]\nmodle = "x"\n', '[triage.code]\nfoo = 1\n'):
             with self.assertRaises(ValueError):
                 config.read_config(self.write(body))
 
@@ -455,6 +486,31 @@ class Config(unittest.TestCase):
         self.assertEqual(TriageOptions().gap_min_severity, "ERROR")
         with self.assertRaises(ValueError):
             config.from_config({"min_severity": "urgent"})
+
+    def test_models_follow_the_provider_and_the_number_of_passes(self):
+        def models(section=None, **flags):
+            o = config.apply_cli(config.from_config(section or {}), argparse.Namespace(**flags))
+            return o.model_fast, o.model_strong
+        sonnet, haiku = "us.anthropic.claude-sonnet-5-5", "us.anthropic.claude-haiku-5-5"
+        self.assertEqual(models(), (sonnet, sonnet))
+        self.assertEqual(models(triage_escalate="unsure,high"), (haiku, sonnet))
+        self.assertEqual(models({"escalate": ["high"]}, ai_provider="anthropic"), ("claude-haiku-5-5", "claude-sonnet-5-5"))
+        self.assertEqual(models({"model": "m"}), ("m", sonnet))
+        self.assertEqual(models({"model": "m"}, triage_model_fast="n", triage_escalate="high"), ("n", sonnet))
+        self.assertEqual(models(triage_model_fast=haiku), (haiku, sonnet))       # a chosen model is kept
+
+    def test_the_estimate_counts_unsure_answers_at_every_severity(self):
+        for when, expected in (("never", 0), ("high", 4), ("unsure", 3), ("unsure,high", 5.8), ("always", 10)):
+            o = TriageOptions(escalate=tuple(when.split(",")))
+            self.assertEqual(triage.estimate(o, 25_000, ["x" * 400] * 10, 4)["escalate_expected"], expected, when)
+
+    def test_prices(self):
+        o = TriageOptions(prices={"mine": (7.0, 8.0)})
+        self.assertEqual(o.price("us.anthropic.claude-sonnet-5-5"), (2.0, 10.0))
+        self.assertEqual(o.price("claude-haiku-5-5"), (0.1, 0.5))
+        self.assertEqual(o.price("claude-haiku-4-5"), (1.0, 5.0))
+        self.assertEqual(o.price("mine"), (7.0, 8.0))
+        self.assertEqual((o.cache_read_factor("claude-opus-5-6"), o.cache_read_factor("claude-haiku-5-5")), (0.05, 0.1))
 
     def test_escalate_values(self):
         with self.assertRaises(ValueError):
@@ -543,7 +599,7 @@ class CLI(Base):
         self.assertEqual(fake.requests, [])
         self.assertIn("--- would send for f-", err)
         self.assertIn("cost estimate", err)
-        self.assertIn("model check: model fast us.anthropic.claude-haiku-5-5: available", err)
+        self.assertIn("model check: model us.anthropic.claude-sonnet-5-5: available", err)
         self.assertFalse(os.path.exists(os.path.join(SAMPLES, "vulnerable", ".opensast")))
 
     def test_min_severity_leaves_lower_findings_out(self):
@@ -893,7 +949,43 @@ class CandidateSelection(unittest.TestCase):
             shutil.rmtree(root, ignore_errors=True)
 
 
+class Bedrock(unittest.TestCase):
+    @unittest.skipUnless(__import__("importlib").util.find_spec("boto3"), "boto3 not installed")
+    def test_a_conversation_matches_the_service_model(self):
+        """botocore checks the request: cache points after tool results and in the system prompt, thinking sent back."""
+        import boto3
+        from botocore.stub import Stubber
+        from opensast.triage import agent
+        client = boto3.client("bedrock-runtime", region_name="us-east-1", aws_access_key_id="x", aws_secret_access_key="y")
+        thinking = {"reasoningContent": {"reasoningText": {"text": "t", "signature": "s"}}}
+        turns = [[thinking, {"toolUse": {"toolUseId": "a", "name": "read_file", "input": {"path": "x"}}}],
+                 [{"toolUse": {"toolUseId": "b", "name": "submit_verdict", "input": {"ok": True}}}]]
+        with Stubber(client) as st:
+            for content in turns:
+                st.add_response("converse", {**response(content, stop="tool_use"), "metrics": {"latencyMs": 1},
+                                             "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2}})
+            bedrock.transport = lambda request, **kw: client.converse(**request)
+            try:
+                run = agent.converse(bedrock.Client(opts()), "us.anthropic.claude-sonnet-5-5", ["s", bedrock.CACHE_POINT],
+                                     Tools.specs(), "task", "submit_verdict", lambda raw: (raw, None),
+                                     lambda n, a: ("out", False), 5)
+            finally:
+                bedrock.transport = None
+        self.assertEqual((run.answer, run.calls, run.error), ({"ok": True}, 2, None))
+
+
 class Anthropic(unittest.TestCase):
+    def test_thinking_is_sent_back_unchanged(self):
+        block = {"type": "thinking", "thinking": "", "signature": "abc"}
+        reply = bedrock.from_anthropic({"content": [block, {"type": "tool_use", "id": "a", "name": "read_file", "input": {}}]})
+        again = bedrock.to_anthropic(bedrock.Client(opts()).request("m", ["s"], [], [reply["output"]["message"]]))
+        self.assertEqual(again["messages"][0]["content"][0], block)
+
+    def test_a_cache_point_after_a_tool_result_marks_it(self):
+        body = bedrock.to_anthropic(bedrock.Client(opts()).request("m", ["s"], [], [{"role": "user", "content": [
+            {"toolResult": {"toolUseId": "a", "content": [{"text": "out"}], "status": "success"}}, bedrock.CACHE_POINT]}]))
+        self.assertEqual(body["messages"][0]["content"][0]["cache_control"], {"type": "ephemeral"})
+
     def test_request_conversion_keeps_cache_breakpoints(self):
         c = bedrock.Client(opts())
         req = c.request("claude-haiku-5-5", ["system", bedrock.CACHE_POINT, "summary", bedrock.CACHE_POINT],

@@ -378,7 +378,8 @@ class FunctionAnalysisV2(FunctionAnalysis):
         if isinstance(d, il.Build) and d.kind in ("or", "and"):
             # `a or b` is false only if both are; `a and b` is true only if both are
             side = d.kind == "and"
-            return [f for part in d.parts for f in self.guard_facts(part) if f[0] == side]
+            facts = [self.guard_facts(part) for part in d.parts]     # once each: a || b || c ... nests as deep as it is long
+            return [f for part in facts for f in part if f[0] == side] + self.either_proves(d.parts, facts, not side)
         out = []
         if isinstance(d, il.Compare) and len(d.ops) == 1:
             op, (a, b) = d.ops[0], d.operands
@@ -411,6 +412,36 @@ class FunctionAnalysisV2(FunctionAnalysis):
             elif var and method in CHARCLASS_CHECKS and not d.args:
                 out.append((True, var, ("sanitize", set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"})))
         return out
+
+    def either_proves(self, parts, facts, side: bool) -> list:
+        """``p == base or p.startswith(base + os.sep)``, or its negation with an early return: which half holds is unknown,
+        but each one alone puts ``p`` inside ``base``. A fact counts when every half proves it for the same variable."""
+        everything = set(rules.TAINT_RULE_FOR)
+        proofs = []
+        for part, known in zip(parts, facts):
+            proved: Dict[str, set] = {}
+            for s, var, (action, what) in known + self.equals_trusted(part):
+                if s == side:
+                    proved.setdefault(var, set()).update(what if action == "sanitize" else everything)
+            proofs.append(proved)
+        out = []
+        for var in set.intersection(*(set(p) for p in proofs)) if proofs else ():
+            cats = set.intersection(*(p[var] for p in proofs))
+            if cats:
+                out.append((side, var, ("sanitize", cats)))
+        return out
+
+    def equals_trusted(self, cond) -> list:
+        """``p == BASE``: where it holds, ``p`` is a value nobody else controls."""
+        d = self.fn.defs.get(cond.name) if isinstance(cond, il.Var) and cond.is_temp else None
+        if isinstance(d, il.UnaryOp) and d.op == "not":
+            return [(not s, v, a) for s, v, a in self.equals_trusted(d.operand)]
+        if not isinstance(d, il.Compare) or len(d.ops) != 1 or d.ops[0] not in ("==", "!="):
+            return []
+        a, b = d.operands
+        return [(d.ops[0] == "==", x.name, ("clean", None)) for x, y in ((a, b), (b, a))
+                if isinstance(x, il.Var) and not x.is_temp and isinstance(y, il.Var) and self.val(y) is None
+                and self.val(x) is not None]
 
     def url_part(self, op) -> Optional[str]:
         """For ``<parsed>.netloc`` / ``.hostname`` where ``parsed = urlparse(u)``: the name u."""

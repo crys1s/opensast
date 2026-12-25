@@ -108,8 +108,8 @@ examples:
   opensast scan . --engine python=v1 --compare     what the old Python engine reports differently
   opensast scan . --models my-packs/               add your framework's or project's sources and sinks
   opensast scan . --baseline old.json              only findings that are new since old.json
-  opensast scan . --review                         an LLM agent (Amazon Bedrock) checks each finding
-  opensast scan . --review-hunt --review-provider anthropic --review-dry-run
+  opensast scan . --triage                         an LLM agent (Amazon Bedrock) checks each finding
+  opensast scan . --triage --review-hunt --ai-provider anthropic --ai-dry-run
 
 settings file: put options you always use in .opensast.toml (or pass --config FILE); the
 command line overrides it. Keys are the long option names:
@@ -175,8 +175,7 @@ def _parser() -> argparse.ArgumentParser:
     ai.add_argument("--ai-explain", action="store_true", help="explain each finding and suggest a fix")
     ai.add_argument("--ai-summary", action="store_true", help="write a short summary at the top of the report")
     ai.add_argument("--ai-provider", choices=["bedrock", "anthropic"], default="bedrock",
-                    help="bedrock (default: your AWS credentials, needs boto3) or anthropic (ANTHROPIC_API_KEY); "
-                         "also the default for --review")
+                    help="bedrock (default: your AWS credentials, needs boto3) or anthropic (ANTHROPIC_API_KEY)")
     ai.add_argument("--ai-model", metavar="ID",
                     help="model or inference profile id (default: us.anthropic.claude-sonnet-5-5 on Bedrock)")
     ai.add_argument("--ai-region", metavar="REGION", help="AWS Region for Bedrock (default: your AWS config)")
@@ -193,39 +192,19 @@ def _parser() -> argparse.ArgumentParser:
     ai.add_argument("--ai-dry-run", action="store_true",
                     help="print exactly what would be sent, without calling a model")
     rv = s.add_argument_group(
-        "agentic review (optional; sends findings and the code the agent reads to a model)",
-        "A language model checks each finding against the code and adds a verdict, its reasoning and a fix; "
-        "no finding is removed. Read-only tools, confined to the scanned folder; secrets are never sent.")
-    rv.add_argument("--review", action="store_true", help="review the findings with an LLM agent")
+        "AI hunt (optional; sends the files the agent reads to a model)",
+        "--review-hunt: an agent reads the files with the most findings and reports what the scanner missed, as "
+        "unverified SAST-AI-001 findings. It uses the settings, model and budget of --triage.")
+    rv.add_argument("--review", action="store_true", help="the same as --triage")
     rv.add_argument("--review-hunt", action="store_true",
-                    help="also let the agent look for vulnerabilities the scanner missed in the files with the "
-                         "most findings (reported as SAST-AI-001, unverified); implies --review")
-    rv.add_argument("--review-provider", choices=["bedrock", "anthropic"], default=None,
-                    help="bedrock or anthropic (default: --ai-provider, which defaults to bedrock)")
-    rv.add_argument("--review-model", metavar="ID",
-                    help="model or inference profile id (default: --ai-model, or us.anthropic.claude-sonnet-5-5 "
-                         "on Bedrock and claude-sonnet-5-5 on the Anthropic API)")
-    rv.add_argument("--review-region", metavar="REGION", help="AWS Region for Bedrock (default: --ai-region)")
-    rv.add_argument("--review-aws-profile", metavar="NAME", help="AWS profile for Bedrock (default: --ai-aws-profile)")
-    rv.add_argument("--review-max-findings", type=int, default=25, metavar="N",
-                    help="review at most N findings, most severe first (default 25)")
-    rv.add_argument("--review-min-severity", choices=[x.name for x in Severity], default="LOW",
-                    help="only review findings of at least this severity (default LOW)")
+                    help="after --triage, let the agent look for vulnerabilities the scanner missed; implies --triage")
     rv.add_argument("--review-hunt-files", type=int, default=8, metavar="N",
-                    help="with --review-hunt: how many files the agent reviews (default 8)")
-    rv.add_argument("--review-max-calls", type=int, default=300, metavar="N",
-                    help="stop after N model calls in total (default 300)")
-    rv.add_argument("--review-max-tokens", type=int, default=3_000_000, metavar="N",
-                    help="stop after N tokens in and out in total (default 3,000,000)")
-    rv.add_argument("--review-workers", type=int, default=4, metavar="N", help="findings reviewed in parallel (default 4)")
-    rv.add_argument("--review-cache", metavar="FILE",
-                    help="keep verdicts in FILE and reuse them while the finding, model and file are unchanged")
-    rv.add_argument("--review-dry-run", action="store_true",
-                    help="show what would be sent to the model, without calling it")
-    rv.add_argument("--review-gate", action="store_true",
-                    help="deprecated: findings the agent judges false positive with high confidence do not count "
-                         "for --fail-on (they are still reported). AI triage never changes the exit code; use "
-                         "--triage and 'opensast triage review' instead")
+                    help="with --review-hunt: how many files the agent reads (default 8)")
+    for flag in RETIRED_FLAGS:                       # still parsed, to say what replaced them
+        if flag in ("--review-dry-run", "--review-gate"):
+            rv.add_argument(flag, action="store_true", help=argparse.SUPPRESS)
+        else:
+            rv.add_argument(flag, help=argparse.SUPPRESS)
     tr = s.add_argument_group(
         "AI triage (optional, off by default; sends traces and the code the agent reads to a model)",
         "--triage: a bounded agent checks each finding and adds a verdict (true positive, false positive, needs "
@@ -236,12 +215,14 @@ def _parser() -> argparse.ArgumentParser:
     tr.add_argument("--triage", action="store_true", help="triage the engine's findings with an LLM agent")
     tr.add_argument("--triage-code", action="store_true",
                     help="also look for what the engine missed (unmodelled calls, libraries, quiet routes, auth logic)")
-    tr.add_argument("--triage-model-fast", metavar="ID",
-                    help="model for the first pass (default us.anthropic.claude-haiku-5-5; claude-haiku-5-5 with anthropic)")
+    tr.add_argument("--triage-model", "--triage-model-fast", dest="triage_model_fast", metavar="ID",
+                    help="the model (default us.anthropic.claude-sonnet-5-5; claude-sonnet-5-5 with anthropic). With "
+                         "--triage-escalate: the first pass's model (default Claude Haiku 5.5)")
     tr.add_argument("--triage-model-strong", metavar="ID",
-                    help="model for escalations (default us.anthropic.claude-sonnet-5-5; claude-sonnet-5-5 with anthropic)")
+                    help="with --triage-escalate: the model that takes over (default Claude Sonnet 5.5)")
     tr.add_argument("--triage-escalate", metavar="WHEN",
-                    help="when the strong model takes over: unsure, high, always, never, or a comma list (default unsure,high)")
+                    help="two passes: a cheap model answers first and the strong model takes over when it is unsure, on "
+                         "high severity (high), or always; a comma list (default never: one pass)")
     tr.add_argument("--triage-min-confidence", type=float, metavar="X",
                     help="verdicts below this confidence become needs human (default 0.7)")
     tr.add_argument("--triage-max-tool-calls", type=int, metavar="N", help="tool calls per finding (default 5)")
@@ -388,9 +369,9 @@ def _parser() -> argparse.ArgumentParser:
     gp.add_argument("--ai-region", metavar="REGION")
     gp.add_argument("--ai-aws-profile", metavar="NAME")
     gp.add_argument("--ai-dry-run", action="store_true", help="print what would be sent, without calling a model")
-    gp.add_argument("--triage-model-fast", metavar="ID")
+    gp.add_argument("--triage-model", "--triage-model-fast", dest="triage_model_fast", metavar="ID")
     gp.add_argument("--triage-model-strong", metavar="ID")
-    gp.add_argument("--triage-escalate", metavar="WHEN", help="unsure, high, always, never (default unsure,high)")
+    gp.add_argument("--triage-escalate", metavar="WHEN", help="two passes: unsure, high, always (default never: one pass)")
     gp.add_argument("--triage-min-confidence", type=float, metavar="X")
     gp.add_argument("--triage-max-tool-calls", type=int, metavar="N")
     gp.add_argument("--triage-budget-usd", type=float, metavar="USD", help="stop at this metered cost (default 10)")
@@ -487,13 +468,8 @@ def _triage_delta(args, report: dict, d: dict, base: str, delta):
         tconfig.apply_cli(o, args)
         if not os.path.isdir(base):
             raise ValueError(f"the scanned folder {base} no longer exists; gap triage needs the code")
-        if not o.dry_run and bedrock.transport is None:
-            if o.provider == "bedrock":
-                from importlib import util
-                if util.find_spec("boto3") is None:
-                    raise ValueError("--triage-gaps: Amazon Bedrock needs boto3: pip install boto3")
-            elif not os.environ.get("ANTHROPIC_API_KEY"):
-                raise ValueError("--triage-gaps: --ai-provider anthropic needs ANTHROPIC_API_KEY")
+        if not o.dry_run:
+            bedrock.check_setup(o.provider, "--triage-gaps")
         scan_opts = ScanOptions()
         result = triage_report.load(args.report, scan_opts, data=report)
     except (OSError, ValueError) as exc:
@@ -1083,8 +1059,8 @@ def main(argv=None) -> int:
                 if not opts.engines:
                     raise ValueError("--compare needs --engine, e.g. --engine python=v1")
                 return _print_compare(compare_engines(target, opts, opts.engines))
-            review_opts, provider = _review_setup(args)      # fail before scanning on a bad setup
-            ai_opts, ai_provider = _ai_setup(args)
+            _review_setup(args)                              # fail before scanning on a bad setup
+            ai_opts = _ai_setup(args)
             triage_opts = _triage_setup(args, argv)
             if triage_opts is not None or getattr(args, "save_facts", False):
                 opts.record_facts = True
@@ -1095,15 +1071,12 @@ def main(argv=None) -> int:
                 result = triage_report.load(args.triage_only, opts)
             else:
                 result = scan(target, opts)
-            if review_opts is not None and not args.write_baseline:
-                reporter.phase("AI review (--review)")
-                _run_review(result, review_opts, provider)
             if ai_opts is not None and not args.write_baseline:
                 reporter.phase("AI helper (--ai-explain, --ai-summary)")
-                _run_ai(result, ai_opts, ai_provider)
+                _run_ai(result, ai_opts)
             if triage_opts is not None and not args.write_baseline:
                 reporter.phase("AI triage: selecting what to send")
-                _run_triage(result, triage_opts, opts)
+                _run_triage(result, triage_opts, opts, args.review_hunt_files if args.review_hunt else 0)
         elif git_mode:
             result = scan_git_history(target, opts, args.branch, args.since_commit, args.max_depth)
         else:
@@ -1160,10 +1133,8 @@ def main(argv=None) -> int:
 
     if args.fail_on != "NEVER":
         threshold = Severity[args.fail_on]
-        gate = getattr(args, "review_gate", False)
-        from .review import gated_out
         from .triage import counts_for_fail_on
-        if any(f.severity >= threshold and not f.suppressed and not (gate and gated_out(f)) and counts_for_fail_on(f)
+        if any(f.severity >= threshold and not f.suppressed and counts_for_fail_on(f)
                for f in result.findings):
             return EXIT_FINDINGS
     return EXIT_OK
@@ -1185,21 +1156,17 @@ def _triage_setup(args, argv):
         return None
     if args.triage_only and o.code:
         raise ValueError("--triage-only re-triages a report's findings; --triage-code needs a scan (drop --triage-only)")
-    from .triage import bedrock
-    if o.dry_run or bedrock.transport is not None:
-        return o
-    if o.provider == "bedrock":
-        from importlib import util
-        if util.find_spec("boto3") is None:
-            raise ValueError("--triage: Amazon Bedrock needs boto3: pip install boto3 (or use --ai-provider anthropic)")
-    elif not os.environ.get("ANTHROPIC_API_KEY"):
-        raise ValueError("--triage: --ai-provider anthropic needs the ANTHROPIC_API_KEY environment variable")
+    if not o.dry_run:
+        from .triage import bedrock
+        bedrock.check_setup(o.provider, "--triage")
     return o
 
 
-def _run_triage(result, o, scan_opts):
+def _run_triage(result, o, scan_opts, hunt_files=0):
     from . import triage
-    summary = triage.run(result, o, scan_opts)
+    from .triage.bedrock import Client
+    client = None if o.dry_run else Client(o)                 # one client, so one budget covers the hunt too
+    summary = triage.run(result, o, scan_opts, client=client)
     result.triage = summary
     print(summary.line(), file=sys.stderr)
     if summary.dry_run is not None:
@@ -1221,6 +1188,8 @@ def _run_triage(result, o, scan_opts):
             print(f"model check: {line}", file=sys.stderr)
     for e in summary.errors[:5]:
         print(f"triage: {e}", file=sys.stderr)
+    if hunt_files:
+        _run_hunt(result, o, client, hunt_files)
 
 
 def _triage_view(result, show):
@@ -1299,51 +1268,44 @@ def _triage_command(args) -> int:
         return EXIT_ERROR
 
 
+RETIRED_FLAGS = {
+    "--review-provider": "--ai-provider", "--review-model": "--triage-model", "--review-region": "--ai-region",
+    "--review-aws-profile": "--ai-aws-profile", "--review-max-findings": "--triage-max-findings",
+    "--review-min-severity": "--triage-min-severity", "--review-max-calls": "--triage-budget-usd",
+    "--review-max-tokens": "--triage-budget-usd", "--review-workers": "concurrency in [triage] of .opensast.toml",
+    "--review-cache": "--triage-cache", "--review-dry-run": "--ai-dry-run",
+    "--review-gate": "opensast triage review to record a human's decision (AI verdicts never change the exit code)"}
+
+
 def _review_setup(args):
-    """(ReviewOptions, provider) when --review or --review-hunt is on, else (None, None)."""
-    if getattr(args, "review_gate", False):
-        print("warning: --review-gate is deprecated: it lets the AI change the exit code, which AI triage never "
-              "does. Use --triage, and opensast triage review to record human decisions.", file=sys.stderr)
-    if not (getattr(args, "review", False) or getattr(args, "review_hunt", False)):
-        return None, None
-    from .review import ReviewOptions
-    from .review.providers import ProviderError, make_provider
-    ro = ReviewOptions(provider=args.review_provider or args.ai_provider, model=args.review_model or args.ai_model,
-                       region=args.review_region or args.ai_region,
-                       aws_profile=args.review_aws_profile or args.ai_aws_profile, hunt=args.review_hunt,
-                       max_findings=args.review_max_findings, hunt_files=args.review_hunt_files,
-                       min_severity=Severity[args.review_min_severity], max_calls=args.review_max_calls,
-                       max_tokens=args.review_max_tokens, workers=args.review_workers, cache=args.review_cache,
-                       dry_run=args.review_dry_run, gate=args.review_gate)
-    if ro.dry_run:
-        return ro, None
-    try:
-        provider = make_provider(ro.provider, ro.model, ro.region, ro.aws_profile)
-    except ProviderError as exc:
-        raise ValueError(f"--review: {exc}")
-    return ro, provider
+    """``--review`` and ``--review-hunt`` run on ``--triage``; a flag of the old review agent says what replaced it."""
+    for flag, use in RETIRED_FLAGS.items():
+        if getattr(args, flag[2:].replace("-", "_"), None):
+            raise ValueError(f"{flag} is gone: --review now runs --triage. Use {use}")
+    if getattr(args, "review", False) or getattr(args, "review_hunt", False):
+        if not args.triage:
+            print(f"note: {'--review' if args.review else '--review-hunt'} runs --triage, with its limits "
+                  "(--triage-max-findings, --triage-budget-usd)", file=sys.stderr)
+        args.triage = True
 
 
 def _ai_setup(args):
     if not (getattr(args, "ai_explain", False) or getattr(args, "ai_summary", False)):
-        return None, None
+        return None
     from .ai import AIOptions
-    from .review.providers import ProviderError, make_provider
     o = AIOptions(explain=args.ai_explain, summary=args.ai_summary, provider=args.ai_provider, model=args.ai_model,
                   region=args.ai_region, aws_profile=args.ai_aws_profile, max_findings=args.ai_max_findings,
                   context_lines=args.ai_context_lines, min_severity=Severity[args.ai_min_severity],
                   max_tokens=args.ai_max_tokens, cache=args.ai_cache, dry_run=args.ai_dry_run)
-    if o.dry_run:
-        return o, None
-    try:
-        return o, make_provider(o.provider, o.model, o.region, o.aws_profile)
-    except ProviderError as exc:
-        raise ValueError(f"--ai: {exc}")
+    if not o.dry_run:
+        from .triage import bedrock
+        bedrock.check_setup(o.provider, "--ai-explain" if o.explain else "--ai-summary")
+    return o
 
 
-def _run_ai(result, o, provider):
+def _run_ai(result, o):
     from .ai import run_ai
-    rep = run_ai(result, o, provider)
+    rep = run_ai(result, o)
     result.ai = rep
     print(rep.line(), file=sys.stderr)
     for item in rep.dry_run or []:
@@ -1352,18 +1314,15 @@ def _run_ai(result, o, provider):
         print(f"ai: {e}", file=sys.stderr)
 
 
-def _run_review(result, ro, provider):
-    from .review import run_review
-    summary = run_review(result, ro, provider)
+def _run_hunt(result, o, client, files):
+    from .review import hunt
+    summary = hunt(result, o, client, files)
     result.review = summary
     print(summary.line(), file=sys.stderr)
-    if summary.dry_run is not None:
-        for item in summary.dry_run["would_send"]:
-            print(f"  would review {item}", file=sys.stderr)
-        for path in summary.dry_run.get("hunt", []):
-            print(f"  would hunt in {path}", file=sys.stderr)
+    for path in (summary.dry_run or {}).get("hunt", []):
+        print(f"  would hunt in {path}", file=sys.stderr)
     for e in summary.errors[:5]:
-        print(f"review: {e}", file=sys.stderr)
+        print(f"hunt: {e}", file=sys.stderr)
 
 
 if __name__ == "__main__":

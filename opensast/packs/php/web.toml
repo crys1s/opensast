@@ -73,7 +73,9 @@ functions = ["intval", "floatval", "boolval", "abs", "round", "floor", "ceil", "
              "bindec", "octdec", "sizeof", "substr_count", "strpos", "stripos", "strrpos", "strripos", "strspn",
              "strcspn", "levenshtein", "similar_text", "array_sum", "is_float", "is_double",
              "is_real", "is_integer", "is_long", "is_bool", "is_array", "is_null", "fnmatch", "preg_match",
-             "preg_match_all", "ctype_cntrl", "ctype_space", "ctype_lower", "ctype_upper", "ctype_xdigit", "count_chars"]
+             "preg_match_all", "ctype_cntrl", "ctype_space", "ctype_lower", "ctype_upper", "ctype_xdigit", "count_chars",
+             "filesize", "filemtime", "filectime", "fileatime", "fileperms", "is_file", "is_dir", "file_exists",
+             "is_readable", "is_writable"]
 safe_for = "all"
 numeric = true
 

@@ -227,6 +227,146 @@ class Inventory(unittest.TestCase):
         self.assertEqual({x for x in found if x[2].startswith("SAST-ACL")}, set())
 
 
+class GuardsFollowed(unittest.TestCase):
+    """Guards that well-known projects set in ways a route-by-route reading misses (24 December 2026)."""
+
+    def routes(self, files):
+        return {f"{r.method} {r.path}": r.guards for r in _inventory(files)[0].routes}
+
+    def test_go_router_passed_to_another_file(self):
+        got = self.routes({
+            "main.go": """
+                package main
+                func main() {
+                    r := gin.Default()
+                    v1 := r.Group("/api")
+                    articles.Anonymous(v1.Group("/articles"))
+                    v1.Use(users.AuthMiddleware(true))
+                    articles.Register(v1.Group("/articles"))
+                }
+            """,
+            "articles/routers.go": """
+                package articles
+                func Register(router *gin.RouterGroup) {
+                    router.PUT("/:slug", Update)
+                }
+                func Anonymous(router *gin.RouterGroup) {
+                    router.GET("/:slug", Show)
+                }
+            """})
+        self.assertEqual(got["PUT /api/articles/:slug"], ["users.AuthMiddleware(true)"])
+        self.assertEqual(got["GET /api/articles/:slug"], [])
+
+    def test_go_nested_blocks_with_and_mount(self):
+        got = self.routes({"main.go": """
+            package main
+            func main() {
+                r := chi.NewRouter()
+                r.Route("/articles", func(r chi.Router) {
+                    r.Post("/", Create)
+                    r.With(requireAdmin).Delete("/{id}", Delete)
+                    r.Route("/{id}", func(r chi.Router) {
+                        r.Use(jwtauth.Authenticator)
+                        r.Put("/", Update)
+                    })
+                })
+                r.Mount("/admin", adminRouter())
+            }
+            func adminRouter() http.Handler {
+                r := chi.NewRouter()
+                r.Use(AdminOnly)
+                r.Get("/users", ListUsers)
+                return r
+            }
+        """})
+        self.assertEqual(got["POST /articles/"], [])
+        self.assertEqual(got["DELETE /articles/{id}"], ["requireAdmin"])
+        self.assertEqual(got["PUT /articles/{id}/"], ["jwtauth.Authenticator"])
+        self.assertEqual(got["GET /admin/users"], ["AdminOnly"])
+
+    def test_go_guard_after_the_closure(self):
+        got = self.routes({"cmd/web.go": """
+            package cmd
+            func routes(m *macaron.Macaron) {
+                m.Group("/admin", func() {
+                    m.Post("/users", NewUser)
+                }, reqSignIn, adminReq)
+                m.Post("/hook", Hook)
+            }
+        """})
+        self.assertEqual(got["POST /admin/users"], ["reqSignIn", "adminReq"])
+        self.assertEqual(got["POST /hook"], [])
+
+    def test_go_one_unguarded_caller_is_enough(self):
+        got = self.routes({"main.go": """
+            package main
+            func main() {
+                r := gin.New()
+                open := r.Group("/open")
+                closed := r.Group("/closed", AuthRequired())
+                register(closed)
+                register(open)
+            }
+            func register(g *gin.RouterGroup) {
+                g.POST("/things", Create)
+            }
+        """})
+        self.assertEqual(list(got.values()), [[]])
+
+    def test_spring_central_rules_without_any_request(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in {"Security.java": """
+                    class Security {
+                      SecurityFilterChain chain(HttpSecurity http) {
+                        http.authorizeHttpRequests(a -> a
+                            .requestMatchers("/api/register").permitAll()
+                            .requestMatchers("/api/**").authenticated());
+                        return http.build();
+                      }
+                    }""", "Labels.java": """
+                    @RestController @RequestMapping("/api/labels")
+                    class Labels {
+                      @PostMapping("") public void create(@RequestBody Label l) { repo.save(l); }
+                    }"""}.items():
+                with open(os.path.join(d, name), "w", encoding="utf-8") as fh:
+                    fh.write(text)
+            res = scan(d, ScanOptions(scan_secrets=False))
+        self.assertTrue(res.routes.routes[0].guards)
+
+    def test_symfony_combined_attribute(self):
+        got = self.routes({"src/UserController.php": """
+            <?php
+            #[Route('/profile'), IsGranted(User::ROLE_USER)]
+            final class UserController extends AbstractController {
+                #[Route('/edit', name: 'edit', methods: ['POST'])]
+                public function edit(Request $request) { $em->flush(); }
+            }
+        """})
+        self.assertEqual(got["POST /profile/edit"], ["IsGranted(User::ROLE_USER)"])
+
+    def test_express_options_guard_only_through_hooks(self):
+        got = self.routes({"app.js": """
+            const app = require('fastify')();
+            app.get('/a', { schema: { headers: { 'X-Admin': { type: 'string' } } } }, (req, res) => {});
+            app.get('/b', { preHandler: [verifyJWT] }, (req, res) => {});
+        """})
+        self.assertEqual(got["GET /a"], [])
+        self.assertEqual(len(got["GET /b"]), 1)
+
+    def test_examples_are_listed_but_not_judged(self):
+        files = {"go.mod": "module x", "_examples/main.go": """
+            package main
+            func main() {
+                r := chi.NewRouter()
+                r.With(RequireLogin).Get("/x", X)
+                r.Post("/things", func(w http.ResponseWriter, r *http.Request) { db.Save(r) })
+            }
+        """}
+        inv = _inventory(files)[0]
+        self.assertEqual(len(inv.routes), 2)
+        self.assertEqual(routes.check(inv, {}), [])
+
+
 class Cli(unittest.TestCase):
     def test_routes_command_json(self):
         import contextlib

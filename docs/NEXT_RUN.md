@@ -4,9 +4,54 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## 24 December 2026: one AI loop, one pass
+
+Tested with a mocked model only; costs in `docs/AI_TRIAGE_NOTES.md` ("One pass or two").
+
+- `--triage` makes one pass with Sonnet, on the owner's word. By our estimate that costs about three times what
+  Haiku first and Sonnet when unsure (`--triage-escalate unsure`) does, and nothing yet shows it judges better.
+- The conversation is cached (`triage/agent.py`, `_cached_to`), and the model's thinking is sent back on the Anthropic API.
+- `--review` is another name for `--triage`; its agent loop and model client are deleted. `--review-hunt` and
+  `--ai-explain` run on the triage client. The old `--review-*` settings stop the scan and name their replacement.
+- An `SAST-AI-001` lead from the hunt no longer counts for `--fail-on`.
+- Corrected prices, and an output limit of 8,192 tokens (was 4,096, thinking included).
+
+**Next:** evidence up front, effort `medium` for Sonnet, then a live run on the hand-judged findings (needs the
+owner's go-ahead and a budget) comparing one pass, two passes, and Sonnet for HIGH and CRITICAL only.
+
+## 24 December 2026: noise cut, measured, fixed, measured again
+
+Numbers, method and causes: **`docs/PRECISION.md`**.
+
+- **Set 1, 15 unseen projects:** 9 of 113 HIGH and CRITICAL findings real (8%). Its causes were fixed: ASP.NET filters and
+  own auth helpers, `FILTER_VALIDATE_EMAIL`, lock files, placeholders and labels, and the MEDIUM rules that were always wrong.
+- **Set 2, 15 other projects, before anything was changed for them:** 13 of 412 real (3%), because one MCP server
+  made 377 of them. The other 14 projects: 13 of 35 (37%), 7 wrong. Those causes are fixed too.
+- **On the 38 apps we know:** HIGH and CRITICAL findings 484 to about 300; on the 32 healthy ones 249 to 70. In the six
+  vulnerable apps nothing real went.
+- **Pilot on 5 more, before these fixes:** 18 of 19 later commits pass against a baseline; one would have failed on 3 wrong findings.
+
+New behaviour to know about:
+- Severity now depends on where the code is: tests and development settings LOW, `examples/` MEDIUM at most
+  (`engine._demote_test_code`). Provider tokens and private keys keep theirs.
+- `engine._rate_by_context`: a fast hash is LOW when nothing near it, nor where its helper is called, names something to
+  protect; TLS checks switched off by a setting are MEDIUM; a header value is LOW on platforms that reject line breaks.
+- `deps.apply_locks`: the lock file decides about a range. It is looked up only inside the scanned folder.
+- `either_proves` in the shared solver: `p == base || p.startsWith(base + sep)`.
+- MCP servers: arguments of a tool call count for commands, code and SQL only. `server.tool(...)` and
+  `registerTool(...)` handlers are not modelled yet.
+
+**Next, in this order:**
+1. A third unseen set (new seed; `used4.json` plus set 2 are spent) to see whether 37% holds, and whether
+   SAST-INTEG-001 may fail a build.
+2. Speed: `method_types` in the Java engine on heavily generic code; Python and JavaScript files of 5,000 lines and more.
+3. MCP servers as their own kind of entry point, `server.tool` and `registerTool` included.
+4. Still wrong in the judged sets: a page the app rendered itself (XSS), a controller chosen from a fixed list (INCL),
+   a fixed host with a variable query (PATH), values the server stored itself (REDIR).
+
 ## 24 December 2026: external review, and the regex engine retired
 
-Not committed yet; on top of phases 4 and 5 below. Tested on 38 real applications instead of the benchmark
+Committed (`ee44486`, `5bc9368`); on top of phases 4 and 5 below. Tested on 38 real applications instead of the benchmark
 gate, on the owner's word; **the gate has not been run on this work.**
 
 **Safe code no longer reported** (a review of `a4eaf59` found these; probes in `tests/probes/idioms`, each
@@ -42,8 +87,7 @@ from a fresh clone with a clean install on Windows; the Linux, macOS and Docker 
 **The benchmark job will fail until `bench/baseline.json` is refreshed:** RailsGoat's XSS label is in an ERB view,
 which is no longer analysed.
 
-Still open from the review: Go routes guarded by an argument after the closure, and a **holdout set** of real
-repositories that are never tuned on.
+Both points left open by the review, Go guards after the closure and a holdout set, are done (section above).
 
 ## Version 0.14.0 (18 November 2026, `autonomous` branch)
 
@@ -157,9 +201,7 @@ group is summarised on a worklist too (`python_callgraph.compute_summaries`).
   `bench/labels/railsgoat.json`, and the baseline has the new RailsGoat and Healthy-sinatra
   scores (`--write-baseline`). The command injection in `benefits.rb:15` is now a traced
   CMDI-001 instead of the CMDI-002 fallback.
-  Healthy-sinatra 12 findings to 10, Healthy-jekyll 15 (unchanged). On semgrep-rules' Ruby
-  tests (`# ruleid:` / `# ok:` lines): 112 expected lines found against 88, 15 findings on ok
-  lines against 17.
+  Healthy-sinatra 12 findings to 10, Healthy-jekyll 15 (unchanged).
 - **Kotlin on tree-sitter** (`ir/lower_kotlin.py`, `analyzers/kotlin_taint.py`; optional
   `opensast[kotlin]`). Lowered to the Java structures and run with the Java packs: file classes
   `<File>Kt` for top-level functions and properties, `object`/`companion object` as static

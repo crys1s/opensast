@@ -1,0 +1,3 @@
+database:
+  password: 'kT9vQ2pLx7Rw' # expect: SAST-SECRET-001
+  admin_password: admin

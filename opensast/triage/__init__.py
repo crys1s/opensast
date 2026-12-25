@@ -1,10 +1,11 @@
 """AI triage (optional, off by default): a bounded agent annotates engine findings, and code
 triage looks where the engine was silent.
 
-* ``--triage``: for each finding group the fast model investigates with read-only tools and
-  submits a verdict (true_positive, false_positive, needs_human) with cited evidence, checklist
-  answers and a fix; the strong model takes over when the fast one is unsure or the finding is
-  high or critical. ``verdict.check`` downgrades anything it cannot verify to needs_human.
+* ``--triage``: for each finding group the model investigates with read-only tools and submits a
+  verdict (true_positive, false_positive, needs_human) with cited evidence, checklist answers and
+  a fix. ``verdict.check`` downgrades anything it cannot verify to needs_human. One pass is the
+  default; with ``escalate`` a cheap model answers first and a strong one takes over when the
+  first is unsure or the finding is high or critical.
 * ``--triage-code``: see ``code_triage``. Proposed model entries are confirmed only by an engine
   trace; everything else is an AI-only lead.
 
@@ -23,7 +24,7 @@ from .. import activity, progress
 from ..models import Finding, Severity
 from . import agent, cache as cache_mod, code_triage, context, prompts, repo_summary, verdict
 from .bedrock import BudgetStop, Client, TriageError, check_models
-from .config import TriageOptions
+from .config import CACHE_WRITE_FACTOR, OUT_PER_CALL, TriageOptions, conversation_cost, tokens
 from .prefilter import Group, below_severity, prefilter
 from .tools import Tools, TriageWorkspace
 
@@ -33,9 +34,11 @@ NO_CACHE = ("budget", "model_refused", "invalid_output", "provider_error")
 
 
 def counts_for_fail_on(f: Finding) -> bool:
-    """A finding found only through a proposed rule is not an engine finding until a human approves it,
-    and a coverage-tier finding never counts, so --profile coverage exits as the default profile does."""
-    return not (f.triage or {}).get("found_via") and f.extra.get("tier") != "coverage"
+    """A finding found only through a proposed rule is not an engine finding until a human approves it, one the
+    AI hunt reported never is, and a coverage-tier finding never counts, so --profile coverage exits as the
+    default profile does."""
+    return not (f.triage or {}).get("found_via") and f.extra.get("tier") != "coverage" \
+        and f.rule.id != "SAST-AI-001"
 
 
 @dataclass
@@ -68,7 +71,8 @@ class TriageSummary:
         return out
 
     def line(self) -> str:
-        models = f"{self.provider}: fast {self.model_fast}, strong {self.model_strong}"
+        models = f"{self.provider}: " + (f"fast {self.model_fast}, strong {self.model_strong}" if self.model_strong
+                                         else self.model_fast)
         if self.dry_run is not None:
             d = self.dry_run
             est = d.get("estimate", {})
@@ -103,7 +107,7 @@ class TriageSummary:
         if m:
             parts.append(f"{m.get('calls', 0)} model call(s), {m.get('input_tokens', 0):,} input / "
                          f"{m.get('output_tokens', 0):,} output tokens, {m.get('cache_read_tokens', 0):,} cache-read "
-                         f"tokens, about ${m.get('cost_usd', 0):.2f}")
+                         f"and {m.get('cache_write_tokens', 0):,} cache-write tokens, about ${m.get('cost_usd', 0):.2f}")
         return "; ".join(parts)
 
 
@@ -143,41 +147,36 @@ def _annotate(group: Group, ann: dict):
 
 def estimate(opts: TriageOptions, prefix_chars: int, seeds: List[str], high: int) -> dict:
     """A rough cost estimate for --ai-dry-run, with the assumptions spelled out."""
-    from .config import CACHE_READ_FACTOR, CACHE_WRITE_FACTOR
-    tok = lambda chars: chars // 4 + 1        # noqa: E731
-    prefix = tok(prefix_chars) + 900          # + the tool schemas
+    prefix = tokens(prefix_chars) + 900          # + the tool schemas
     calls = 1 + min(opts.max_tool_calls, 2)
     n = len(seeds)
 
     def cost(model: str, count: float, extra: int = 0) -> float:
-        pin, pout = opts.price(model)
-        total = 0.0
-        for s in seeds[:max(1, n)]:
-            fresh = tok(len(s)) * calls + extra + 1200 * calls * (calls - 1) // 2
-            total += (fresh * pin + prefix * calls * pin * CACHE_READ_FACTOR + 350 * calls * pout) / 1e6
-        per = total / max(1, n)
-        return per * count + (prefix * pin * CACHE_WRITE_FACTOR / 1e6 if count else 0.0)
+        total = sum(conversation_cost(opts, model, prefix, tokens(len(s)) + extra, calls) for s in seeds)
+        return total / max(1, n) * count + (prefix * opts.price(model)[0] * CACHE_WRITE_FACTOR / 1e6 if count else 0.0)
 
-    if "never" in opts.escalate:
+    if not opts.two_pass:
         esc = 0.0
     elif "always" in opts.escalate:
         esc = float(n)
     else:
-        esc = (high if "high" in opts.escalate else 0) + (0.3 * (n - high) if "unsure" in opts.escalate else 0)
+        sure = high if "high" in opts.escalate else 0         # these go to the strong model whatever the first one says
+        esc = sure + (0.3 * (n - sure) if "unsure" in opts.escalate else 0)
     fast = cost(opts.model_fast, n)
     strong = cost(opts.model_strong, esc, extra=1500)
+    prices = ", ".join(f"{m} {opts.price(m)}" for m in ([opts.model_fast] + [opts.model_strong] * opts.two_pass))
     return {"groups": n, "escalate_expected": round(esc, 1), "fast_usd": round(fast, 4), "strong_usd": round(strong, 4),
             "total_usd": round(fast + strong, 4),
-            "assumptions": f"{calls} call(s) per conversation, about 350 output tokens per call, the cached prefix read "
-                           f"at {CACHE_READ_FACTOR:.0%} of the input price; prices per million tokens: fast "
-                           f"{opts.price(opts.model_fast)}, strong {opts.price(opts.model_strong)} (estimates; check "
-                           "Bedrock pricing for your Region)"}
+            "assumptions": f"{calls} call(s) per conversation, {OUT_PER_CALL} output tokens per call, the conversation "
+                           f"so far read from the cache; prices per million tokens (input, output): {prices} "
+                           "(estimates; check Bedrock pricing for your Region)"}
 
 
 def run(result, opts: TriageOptions, scan_opts=None, baseline: Optional[Set[str]] = None,
         client: Optional[Client] = None) -> TriageSummary:
     """Annotate ``result`` in place: ``Finding.triage`` on findings, ``result.triage_leads``."""
-    summary = TriageSummary(provider=opts.provider, model_fast=opts.model_fast, model_strong=opts.model_strong)
+    summary = TriageSummary(provider=opts.provider, model_fast=opts.model_fast,
+                            model_strong=opts.model_strong if opts.two_pass else "")
     secret_lines = [(f.file, f.line) for f in result.findings if f.extra.get("detector")]
     ws = TriageWorkspace(result.root, secret_lines, opts.send_paths_exclude)
     tools = Tools(ws, getattr(result, "routes", None), getattr(result, "facts", None))
@@ -216,7 +215,7 @@ def _triage_findings(result, opts, summary, client, cache, ws, tools, routes, su
         bundle = context.seed_bundle(rep, ws, routes, len(group.findings))
         cid = bundle["rule"]["checklist"]
         k = cache_mod.key(context.bundle_hash(bundle), context.rule_version(rep.rule), prompts.PROMPT_VERSION,
-                          prompts.checklist_version(cid), opts.model_fast, opts.model_strong, ",".join(opts.escalate),
+                          prompts.checklist_version(cid), opts.models(), ",".join(opts.escalate),
                           f"{opts.min_confidence:.3f}", str(opts.max_tool_calls))
         critical = prompts.critical_for(cid)
         fid = bundle["finding_id"]
