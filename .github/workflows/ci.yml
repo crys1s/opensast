@@ -7,33 +7,50 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:            # by hand: also runs the NIST suites
 
 permissions:
   contents: read
 
+concurrency:                    # a new push to a pull request replaces its running checks
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.9", "3.12"]
+        include:                # 3.9 is the oldest supported version; GitHub has no 3.9 for macOS on Arm
+          - { os: ubuntu-latest, python-version: "3.9" }
+          - { os: ubuntu-latest, python-version: "3.13" }
+          - { os: windows-latest, python-version: "3.13" }
+          - { os: macos-latest, python-version: "3.13" }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Keep LF line endings (golden snapshots compare byte for byte)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Install OpenSAST, its parsers and the test extra
+        run: python -m pip install ".[test]"
       - name: Unit tests and golden snapshots
-        run: pip install jsonschema && python -m unittest discover -s tests -v
+        run: python -W ignore::ResourceWarning -m unittest discover -s tests
 
   docker:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build the scanner image
         run: docker build -t opensast .
       - name: Smoke test the image
         run: |
           docker run --rm opensast --version
+          docker run --rm opensast engines
           docker run --rm -v "$PWD/samples/vulnerable:/src:ro" opensast scan /src -f json -o /dev/stdout \
             --fail-on NEVER > out.json
           python3 -c "import json; n = len(json.load(open('out.json'))['findings']); print(n, 'findings'); assert n > 50"
@@ -41,10 +58,11 @@ jobs:
   benchmark:
     runs-on: ubuntu-latest
     needs: tests
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Cache benchmark targets (pinned commits, so the cache never goes stale)
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: bench-cache
           key: bench-${{ hashFiles('bench/corpus.json') }}
@@ -56,7 +74,37 @@ jobs:
           docker run --rm -v "$PWD/bench-cache:/cache" -v "$PWD/bench-out:/out" opensast-bench --out /out --gate
       - name: Upload scores
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: benchmark-scores
           path: bench-out/latest.opensast.json
+          if-no-files-found: ignore
+
+  nist:
+    # about 40 minutes, so only by hand; the full NIST zips (NIST-*-full) are for local runs,
+    # see docs/LOCAL_RUN.md
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v5
+        with:
+          path: bench-cache
+          key: nist-${{ hashFiles('bench/corpus.json') }}
+      - run: python -m pip install .
+      - name: NIST gate
+        env:
+          OPENSAST_BENCH_CACHE: bench-cache
+        run: >-
+          python -m bench.run --gate --out bench-out
+          --only Juliet-CSharp,Juliet-Java,Juliet-C,SARD-CSharp,SARD-PHP,SARD-PHP-2022
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: nist-scores
+          path: bench-out/latest.opensast.json
+          if-no-files-found: ignore

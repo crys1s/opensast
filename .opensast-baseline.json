@@ -1,36 +1,38 @@
 {
   "tool": {
-    "name": "opensast",
-    "version": "0.3.0"
+    "name": "OpenSAST",
+    "version": "0.14.0"
   },
-  "target": "/tmp/claude-0/-home-user/b653242a-4908-5c02-91bd-0ad7ef45f5e5/scratchpad/opensast",
+  "target": ".",
   "summary": {
-    "files_scanned": 39,
+    "files_scanned": 365,
     "files_by_language": {
-      "config": 8,
-      "python": 31
+      "config": 268,
+      "python": 97
     },
-    "findings": 9,
+    "findings": 8,
     "by_severity": {
-      "CRITICAL": 3,
-      "HIGH": 2,
+      "CRITICAL": 1,
+      "HIGH": 7,
       "MEDIUM": 0,
-      "LOW": 4,
+      "LOW": 0,
       "INFO": 0
     },
     "by_owasp": {
-      "A02": 2,
-      "A06": 2,
-      "A07": 5
+      "A01": 6,
+      "A07": 2
+    },
+    "by_owasp_2025": {
+      "A01": 6,
+      "A07": 2
     },
     "by_cwe": {
-      "CWE-208": 2,
-      "CWE-798": 5,
-      "CWE-1357": 2
+      "CWE-22": 6,
+      "CWE-798": 2
     },
     "suppressed_inline": 0,
     "suppressed_by_baseline": 0,
-    "duration_seconds": 1.32
+    "duration_seconds": 42.5
   },
   "errors": [],
   "findings": [
@@ -43,85 +45,779 @@
         "CWE-798"
       ],
       "owasp": "A07:2021 Identification and Authentication Failures",
+      "owasp2025": "A07:2025 Authentication Failures",
+      "checklist": [],
       "severity": "CRITICAL",
-      "confidence": "LOW",
-      "file": "tests/test_scanner.py",
-      "line": 149,
-      "column": 25,
-      "end_line": 149,
-      "message": "AWS access key found in source.",
-      "snippet": "for secret in (\"AKIA************\", \"s3cr************\", \"hunt*******\",",
+      "confidence": "HIGH",
+      "file": "opensast/secrets/trufflehog_detectors.py",
+      "line": 2,
+      "column": 8,
+      "end_line": 2,
+      "message": "sourcegraph (TruffleHog) found in source.",
+      "snippet": "commit 3bd2************), (c) Truffle Security Co., licensed under the GNU Affero General Public License",
       "remediation": "Revoke and rotate the key immediately, then move it to a secret manager.",
-      "fingerprint": "d79df80b1e745ca7e4624ab884453d31",
-      "legacy_fingerprint": "52c57aba031bf41a771fdac2d00e55b9",
+      "fingerprint": "4d7a2df7d17620d8478ecf12a95d6881",
+      "legacy_fingerprint": "365c3e84a7424e046dcb1c6bb6c3dac6",
       "secret": {
-        "detector": "AWS access key",
-        "masked": "AKIA************",
-        "secret_hash": "1a5d44a2dca19669",
+        "detector": "sourcegraph (TruffleHog)",
+        "masked": "3bd2************",
+        "secret_hash": "017d29ac3f601aa1",
         "verification": "not_checked",
-        "verifiable": "yes"
+        "verifiable": "no"
       },
       "trace": [],
       "suppressed": false
     },
     {
-      "rule_id": "SAST-SECRET-002",
-      "rule_name": "cloud-or-api-key",
-      "category": "secrets",
-      "cwe": "CWE-798",
+      "rule_id": "SAST-PATH-001",
+      "rule_name": "path-traversal",
+      "category": "path-traversal",
+      "cwe": "CWE-22",
       "cwes": [
-        "CWE-798"
+        "CWE-22",
+        "CWE-73"
       ],
-      "owasp": "A07:2021 Identification and Authentication Failures",
-      "severity": "CRITICAL",
-      "confidence": "LOW",
-      "file": "tests/test_scanner.py",
-      "line": 150,
-      "column": 25,
-      "end_line": 150,
-      "message": "GitHub token found in source.",
-      "snippet": "\"ghp_************\", \"Pr0d*********\"):",
-      "remediation": "Revoke and rotate the key immediately, then move it to a secret manager.",
-      "fingerprint": "43700052784755728bbd727c20fe977b",
-      "legacy_fingerprint": "a42d57d0bdbda5ab06112d2f7d65c315",
-      "secret": {
-        "detector": "GitHub token",
-        "masked": "ghp_************",
-        "secret_hash": "c2f9a2618fbd63dd",
-        "verification": "not_checked",
-        "verifiable": "yes"
-      },
-      "trace": [],
+      "owasp": "A01:2021 Broken Access Control",
+      "owasp2025": "A01:2025 Broken Access Control",
+      "checklist": [
+        "WSTG-ATHZ-01"
+      ],
+      "severity": "HIGH",
+      "confidence": "MEDIUM",
+      "file": "opensast/engine.py",
+      "line": 359,
+      "column": 14,
+      "end_line": 359,
+      "message": "LLM output (Bedrock converse) (opensast/triage/gaps.py:235) flows into open() without sanitisation.",
+      "snippet": "with open(path, \"rb\") as fh:",
+      "remediation": "Normalise the path and check it stays under an allowed base directory (os.path.realpath + startswith / Path.is_relative_to), or use werkzeug's secure_filename.",
+      "fingerprint": "0fd1f6cc6cd6dfae5ceff1709dcefa63",
+      "legacy_fingerprint": "79046771c246d5fdba72e9b61f8228d7",
+      "trace": [
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 235,
+          "column": 16,
+          "message": "source: LLM output (Bedrock converse)"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 270,
+          "column": 16,
+          "message": "returned from _converse()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 271,
+          "column": 30,
+          "message": "passed as 'run' to _finalize()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 271,
+          "column": 30,
+          "message": "returned from _finalize()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 281,
+          "column": 21,
+          "message": "passed as 'fast' to reconcile()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 281,
+          "column": 21,
+          "message": "returned from reconcile()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 282,
+          "column": 15,
+          "message": "through dict()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 380,
+          "column": 17,
+          "message": "returned from review()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 385,
+          "column": 17,
+          "message": "added to pairs"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 392,
+          "column": 13,
+          "message": "passed as 'reviews' to confirm()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 308,
+          "column": 18,
+          "message": "assigned to 's'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 312,
+          "column": 24,
+          "message": "assigned to 's'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 313,
+          "column": 16,
+          "message": "passed as 'files' to _records()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 313,
+          "column": 16,
+          "message": "returned from _records()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 314,
+          "column": 9,
+          "message": "assigned to 'self.result.unmodelled'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 343,
+          "column": 14,
+          "message": "passed as 'result' to CodeTriage()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 343,
+          "column": 14,
+          "message": "stored in 'result' by CodeTriage()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 345,
+          "column": 21,
+          "message": "'result' of the object used by rerun()"
+        },
+        {
+          "file": "opensast/triage/code_triage.py",
+          "line": 841,
+          "column": 24,
+          "message": "passed as 'root' to scan()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 423,
+          "column": 16,
+          "message": "passed as 'root' to _scan_coverage()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 435,
+          "column": 14,
+          "message": "passed as 'root' to _scan_with_local_packs()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 457,
+          "column": 16,
+          "message": "passed as 'root' to _scan()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 473,
+          "column": 12,
+          "message": "through os.path.abspath()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 476,
+          "column": 13,
+          "message": "passed as 'root' to discover()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 476,
+          "column": 13,
+          "message": "returned from discover()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 500,
+          "column": 5,
+          "message": "assigned to 'full'"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 504,
+          "column": 16,
+          "message": "passed as 'path' to read_text()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 359,
+          "column": 14,
+          "message": "sink: open()"
+        }
+      ],
       "suppressed": false
     },
     {
-      "rule_id": "SAST-SECRET-002",
-      "rule_name": "cloud-or-api-key",
-      "category": "secrets",
-      "cwe": "CWE-798",
+      "rule_id": "SAST-PATH-001",
+      "rule_name": "path-traversal",
+      "category": "path-traversal",
+      "cwe": "CWE-22",
       "cwes": [
-        "CWE-798"
+        "CWE-22",
+        "CWE-73"
       ],
-      "owasp": "A07:2021 Identification and Authentication Failures",
-      "severity": "CRITICAL",
-      "confidence": "LOW",
-      "file": "tests/test_secrets.py",
-      "line": 62,
-      "column": 36,
-      "end_line": 62,
-      "message": "AWS access key found in source.",
-      "snippet": "hits = find_secrets(\"key = AKIA************\", detectors.DETECTORS, generic=False)",
-      "remediation": "Revoke and rotate the key immediately, then move it to a secret manager.",
-      "fingerprint": "d79df80b1e745ca7e4624ab884453d31",
-      "legacy_fingerprint": "ae7286eb58a0b65f755fb01b6fdb60c0",
-      "secret": {
-        "detector": "AWS access key",
-        "masked": "AKIA************",
-        "secret_hash": "1a5d44a2dca19669",
-        "verification": "not_checked",
-        "verifiable": "yes"
-      },
-      "trace": [],
+      "owasp": "A01:2021 Broken Access Control",
+      "owasp2025": "A01:2025 Broken Access Control",
+      "checklist": [
+        "WSTG-ATHZ-01"
+      ],
+      "severity": "HIGH",
+      "confidence": "MEDIUM",
+      "file": "opensast/engine.py",
+      "line": 378,
+      "column": 14,
+      "end_line": 378,
+      "message": "LLM output (Bedrock converse) (opensast/triage/gaps.py:235) flows into open() without sanitisation.",
+      "snippet": "with open(path, \"rb\") as fh:",
+      "remediation": "Normalise the path and check it stays under an allowed base directory (os.path.realpath + startswith / Path.is_relative_to), or use werkzeug's secure_filename.",
+      "fingerprint": "8f9116bcf4150ab879e79b61cae86cde",
+      "legacy_fingerprint": "79046771c246d5fdba72e9b61f8228d7",
+      "trace": [
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 235,
+          "column": 16,
+          "message": "source: LLM output (Bedrock converse)"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 270,
+          "column": 16,
+          "message": "returned from _converse()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 271,
+          "column": 30,
+          "message": "passed as 'run' to _finalize()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 271,
+          "column": 30,
+          "message": "returned from _finalize()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 281,
+          "column": 21,
+          "message": "passed as 'fast' to reconcile()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 281,
+          "column": 21,
+          "message": "returned from reconcile()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 282,
+          "column": 15,
+          "message": "through dict()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 380,
+          "column": 17,
+          "message": "returned from review()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 385,
+          "column": 17,
+          "message": "added to pairs"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 392,
+          "column": 13,
+          "message": "passed as 'reviews' to confirm()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 308,
+          "column": 18,
+          "message": "assigned to 's'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 312,
+          "column": 24,
+          "message": "assigned to 's'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 313,
+          "column": 16,
+          "message": "passed as 'files' to _records()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 313,
+          "column": 16,
+          "message": "returned from _records()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 314,
+          "column": 9,
+          "message": "assigned to 'self.result.unmodelled'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 343,
+          "column": 14,
+          "message": "passed as 'result' to CodeTriage()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 343,
+          "column": 14,
+          "message": "stored in 'result' by CodeTriage()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 345,
+          "column": 21,
+          "message": "'result' of the object used by rerun()"
+        },
+        {
+          "file": "opensast/triage/code_triage.py",
+          "line": 841,
+          "column": 24,
+          "message": "passed as 'root' to scan()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 423,
+          "column": 16,
+          "message": "passed as 'root' to _scan_coverage()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 435,
+          "column": 14,
+          "message": "passed as 'root' to _scan_with_local_packs()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 457,
+          "column": 16,
+          "message": "passed as 'root' to _scan()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 473,
+          "column": 12,
+          "message": "through os.path.abspath()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 476,
+          "column": 13,
+          "message": "passed as 'root' to discover()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 476,
+          "column": 13,
+          "message": "returned from discover()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 500,
+          "column": 5,
+          "message": "assigned to 'full'"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 506,
+          "column": 22,
+          "message": "passed as 'path' to _unreadable_reason()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 378,
+          "column": 14,
+          "message": "sink: open()"
+        }
+      ],
+      "suppressed": false
+    },
+    {
+      "rule_id": "SAST-PATH-001",
+      "rule_name": "path-traversal",
+      "category": "path-traversal",
+      "cwe": "CWE-22",
+      "cwes": [
+        "CWE-22",
+        "CWE-73"
+      ],
+      "owasp": "A01:2021 Broken Access Control",
+      "owasp2025": "A01:2025 Broken Access Control",
+      "checklist": [
+        "WSTG-ATHZ-01"
+      ],
+      "severity": "HIGH",
+      "confidence": "MEDIUM",
+      "file": "opensast/engine.py",
+      "line": 405,
+      "column": 10,
+      "end_line": 405,
+      "message": "LLM output (Bedrock converse) (opensast/triage/gaps.py:235) flows into open() without sanitisation.",
+      "snippet": "with open(path, encoding=\"utf-8\") as fh:",
+      "remediation": "Normalise the path and check it stays under an allowed base directory (os.path.realpath + startswith / Path.is_relative_to), or use werkzeug's secure_filename.",
+      "fingerprint": "729bc9e14e3ee1579a0585249b8dc360",
+      "legacy_fingerprint": "6b344d260656b89348ca461cd27b0125",
+      "trace": [
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 235,
+          "column": 16,
+          "message": "source: LLM output (Bedrock converse)"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 270,
+          "column": 16,
+          "message": "returned from _converse()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 271,
+          "column": 30,
+          "message": "passed as 'run' to _finalize()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 271,
+          "column": 30,
+          "message": "returned from _finalize()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 281,
+          "column": 21,
+          "message": "passed as 'fast' to reconcile()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 281,
+          "column": 21,
+          "message": "returned from reconcile()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 282,
+          "column": 15,
+          "message": "through dict()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 380,
+          "column": 17,
+          "message": "returned from review()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 385,
+          "column": 17,
+          "message": "added to pairs"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 392,
+          "column": 13,
+          "message": "passed as 'reviews' to confirm()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 308,
+          "column": 18,
+          "message": "assigned to 's'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 312,
+          "column": 24,
+          "message": "assigned to 's'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 313,
+          "column": 16,
+          "message": "passed as 'files' to _records()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 297,
+          "column": 75,
+          "message": "through set()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 301,
+          "column": 29,
+          "message": "passed as 'opts' to scan()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 421,
+          "column": 5,
+          "message": "assigned to 'opts'"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 423,
+          "column": 16,
+          "message": "passed as 'opts' to _scan_coverage()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 435,
+          "column": 43,
+          "message": "through dataclasses.replace()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 435,
+          "column": 14,
+          "message": "passed as 'opts' to _scan_with_local_packs()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 457,
+          "column": 16,
+          "message": "passed as 'opts' to _scan()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 610,
+          "column": 14,
+          "message": "passed as 'opts' to _finish()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 664,
+          "column": 17,
+          "message": "passed as 'path' to load_baseline()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 405,
+          "column": 10,
+          "message": "sink: open()"
+        }
+      ],
+      "suppressed": false
+    },
+    {
+      "rule_id": "SAST-PATH-001",
+      "rule_name": "path-traversal",
+      "category": "path-traversal",
+      "cwe": "CWE-22",
+      "cwes": [
+        "CWE-22",
+        "CWE-73"
+      ],
+      "owasp": "A01:2021 Broken Access Control",
+      "owasp2025": "A01:2025 Broken Access Control",
+      "checklist": [
+        "WSTG-ATHZ-01"
+      ],
+      "severity": "HIGH",
+      "confidence": "MEDIUM",
+      "file": "opensast/packs/toml_lite.py",
+      "line": 235,
+      "column": 10,
+      "end_line": 235,
+      "message": "LLM output (Bedrock converse) (opensast/triage/gaps.py:235) flows into open() without sanitisation.",
+      "snippet": "with open(path, \"rb\") as fh:",
+      "remediation": "Normalise the path and check it stays under an allowed base directory (os.path.realpath + startswith / Path.is_relative_to), or use werkzeug's secure_filename.",
+      "fingerprint": "b03fbd1a703b90be23c3b1cfa263dadd",
+      "legacy_fingerprint": "36014714a7f5c6fc6b9a4775020ab6e1",
+      "trace": [
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 235,
+          "column": 16,
+          "message": "source: LLM output (Bedrock converse)"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 270,
+          "column": 16,
+          "message": "returned from _converse()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 271,
+          "column": 30,
+          "message": "passed as 'run' to _finalize()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 271,
+          "column": 30,
+          "message": "returned from _finalize()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 281,
+          "column": 21,
+          "message": "passed as 'fast' to reconcile()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 281,
+          "column": 21,
+          "message": "returned from reconcile()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 282,
+          "column": 15,
+          "message": "through dict()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 380,
+          "column": 17,
+          "message": "returned from review()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 385,
+          "column": 17,
+          "message": "added to pairs"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 392,
+          "column": 13,
+          "message": "passed as 'reviews' to confirm()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 308,
+          "column": 18,
+          "message": "assigned to 's'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 312,
+          "column": 24,
+          "message": "assigned to 's'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 313,
+          "column": 16,
+          "message": "passed as 'files' to _records()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 297,
+          "column": 75,
+          "message": "through set()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 301,
+          "column": 29,
+          "message": "passed as 'opts' to scan()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 421,
+          "column": 5,
+          "message": "assigned to 'opts'"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 423,
+          "column": 16,
+          "message": "passed as 'opts' to _scan_coverage()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 435,
+          "column": 43,
+          "message": "through dataclasses.replace()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 435,
+          "column": 14,
+          "message": "passed as 'opts' to _scan_with_local_packs()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 457,
+          "column": 16,
+          "message": "passed as 'opts' to _scan()"
+        },
+        {
+          "file": "opensast/engine.py",
+          "line": 486,
+          "column": 17,
+          "message": "passed as 'extra' to load()"
+        },
+        {
+          "file": "opensast/packs/__init__.py",
+          "line": 282,
+          "column": 59,
+          "message": "passed as 'dirs' to pack_files()"
+        },
+        {
+          "file": "opensast/packs/__init__.py",
+          "line": 282,
+          "column": 59,
+          "message": "returned from pack_files()"
+        },
+        {
+          "file": "opensast/packs/__init__.py",
+          "line": 283,
+          "column": 5,
+          "message": "assigned to 'path'"
+        },
+        {
+          "file": "opensast/packs/__init__.py",
+          "line": 284,
+          "column": 16,
+          "message": "passed as 'path' to _read()"
+        },
+        {
+          "file": "opensast/packs/__init__.py",
+          "line": 156,
+          "column": 19,
+          "message": "passed as 'path' to load_file()"
+        },
+        {
+          "file": "opensast/packs/toml_lite.py",
+          "line": 235,
+          "column": 10,
+          "message": "sink: open()"
+        }
+      ],
       "suppressed": false
     },
     {
@@ -135,135 +831,351 @@
         "CWE-260"
       ],
       "owasp": "A07:2021 Identification and Authentication Failures",
+      "owasp2025": "A07:2025 Authentication Failures",
+      "checklist": [
+        "WSTG-ATHN-02",
+        "WSTG-INFO-05"
+      ],
       "severity": "HIGH",
       "confidence": "MEDIUM",
-      "file": "sast/secrets/detectors.py",
-      "line": 61,
+      "file": "opensast/secrets/detectors.py",
+      "line": 63,
       "column": 47,
-      "end_line": 61,
+      "end_line": 63,
       "message": "Hard-coded value for 'aws_secret'.",
       "snippet": "verify=\"aws\", companions={\"aws_******\": r\"(?<!************\"}),",
       "remediation": "Load secrets from the environment or a secret manager, rotate the exposed value, and purge it from version-control history.",
       "fingerprint": "f4be0502e2e4465a2b39762951c27c71",
-      "legacy_fingerprint": "07ddc4875ebd5feca0dd8b4f46662324",
+      "legacy_fingerprint": "f68f2e512bfc3811037c272662eea743",
       "trace": [],
       "suppressed": false
     },
     {
-      "rule_id": "SAST-SECRET-001",
-      "rule_name": "hardcoded-credential",
-      "category": "secrets",
-      "cwe": "CWE-798",
+      "rule_id": "SAST-PATH-001",
+      "rule_name": "path-traversal",
+      "category": "path-traversal",
+      "cwe": "CWE-22",
       "cwes": [
-        "CWE-798",
-        "CWE-259",
-        "CWE-260"
+        "CWE-22",
+        "CWE-73"
       ],
-      "owasp": "A07:2021 Identification and Authentication Failures",
+      "owasp": "A01:2021 Broken Access Control",
+      "owasp2025": "A01:2025 Broken Access Control",
+      "checklist": [
+        "WSTG-ATHZ-01"
+      ],
       "severity": "HIGH",
-      "confidence": "HIGH",
-      "file": "tests/test_secrets.py",
-      "line": 38,
-      "column": 1,
-      "end_line": 38,
-      "message": "Hard-coded value assigned to 'AWS_SECRET'.",
-      "snippet": "AWS_SECRET = \"9Fh2************\"",
-      "remediation": "Load secrets from the environment or a secret manager, rotate the exposed value, and purge it from version-control history.",
-      "fingerprint": "918d76a4cda46efd2997211f83e0247f",
-      "legacy_fingerprint": "e0efff70f79a7462e83abf4944d1e8b3",
-      "trace": [],
-      "suppressed": false
-    },
-    {
-      "rule_id": "SAST-DEP-002",
-      "rule_name": "unpinned-dependency",
-      "category": "dependencies",
-      "cwe": "CWE-1357",
-      "cwes": [
-        "CWE-1357"
-      ],
-      "owasp": "A06:2021 Vulnerable and Outdated Components",
-      "severity": "LOW",
       "confidence": "MEDIUM",
-      "file": "Dockerfile",
-      "line": 27,
-      "column": 1,
-      "end_line": 27,
-      "message": "Base image is not pinned to a version or digest.",
-      "snippet": "",
-      "remediation": "Pin exact versions in a lock file so builds are reproducible and can be audited.",
-      "fingerprint": "761540e5e20e9cf8f3e873b15c5dfe14",
-      "legacy_fingerprint": "e84f54ffafdccfe5ba5be96f1bced1d9",
-      "trace": [],
-      "suppressed": false
-    },
-    {
-      "rule_id": "SAST-DEP-002",
-      "rule_name": "unpinned-dependency",
-      "category": "dependencies",
-      "cwe": "CWE-1357",
-      "cwes": [
-        "CWE-1357"
-      ],
-      "owasp": "A06:2021 Vulnerable and Outdated Components",
-      "severity": "LOW",
-      "confidence": "MEDIUM",
-      "file": "Dockerfile",
-      "line": 41,
-      "column": 1,
-      "end_line": 41,
-      "message": "Base image is not pinned to a version or digest.",
-      "snippet": "",
-      "remediation": "Pin exact versions in a lock file so builds are reproducible and can be audited.",
-      "fingerprint": "d876334bc4d256f7a96eb24c80c27831",
-      "legacy_fingerprint": "e84f54ffafdccfe5ba5be96f1bced1d9",
-      "trace": [],
-      "suppressed": false
-    },
-    {
-      "rule_id": "SAST-CRYPTO-014",
-      "rule_name": "timing-unsafe-comparison",
-      "category": "crypto",
-      "cwe": "CWE-208",
-      "cwes": [
-        "CWE-208"
-      ],
-      "owasp": "A02:2021 Cryptographic Failures",
-      "severity": "LOW",
-      "confidence": "LOW",
-      "file": "sast/analyzers/python_analyzer.py",
-      "line": 703,
-      "column": 35,
-      "end_line": 703,
-      "message": "Secret compared with ==; use hmac.compare_digest().",
-      "snippet": "if old is None or old.signature() != new.signature():",
-      "remediation": "Compare secrets with hmac.compare_digest / MessageDigest.isEqual / crypto.timingSafeEqual.",
-      "fingerprint": "57d0bd1563dc2c1708a92824066da68f",
-      "legacy_fingerprint": "c80877f26c7bcbbd32db601000959a20",
-      "trace": [],
-      "suppressed": false
-    },
-    {
-      "rule_id": "SAST-CRYPTO-014",
-      "rule_name": "timing-unsafe-comparison",
-      "category": "crypto",
-      "cwe": "CWE-208",
-      "cwes": [
-        "CWE-208"
-      ],
-      "owasp": "A02:2021 Cryptographic Failures",
-      "severity": "LOW",
-      "confidence": "LOW",
-      "file": "sast/secrets/scanner.py",
+      "file": "opensast/triage/proposals.py",
       "line": 122,
-      "column": 24,
+      "column": 5,
       "end_line": 122,
-      "message": "Secret compared with ==; use hmac.compare_digest().",
-      "snippet": "if val != secret and (cname != \"aws_secret\" or entropy(val) > 4.0):",
-      "remediation": "Compare secrets with hmac.compare_digest / MessageDigest.isEqual / crypto.timingSafeEqual.",
-      "fingerprint": "1ae3c76525c810fa1aadf6f03c7b07de",
-      "legacy_fingerprint": "1d66f2dc32c87c5d8644b7ca3cbc4181",
-      "trace": [],
+      "message": "LLM output (Bedrock converse) (opensast/triage/gaps.py:235) flows into os.makedirs() without sanitisation.",
+      "snippet": "os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)",
+      "remediation": "Normalise the path and check it stays under an allowed base directory (os.path.realpath + startswith / Path.is_relative_to), or use werkzeug's secure_filename.",
+      "fingerprint": "a470f7acc734d39adcada1a393f9bbcb",
+      "legacy_fingerprint": "46227788a267d45e4601e7311802942d",
+      "trace": [
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 235,
+          "column": 16,
+          "message": "source: LLM output (Bedrock converse)"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 270,
+          "column": 16,
+          "message": "returned from _converse()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 271,
+          "column": 30,
+          "message": "passed as 'run' to _finalize()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 271,
+          "column": 30,
+          "message": "returned from _finalize()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 281,
+          "column": 21,
+          "message": "passed as 'fast' to reconcile()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 281,
+          "column": 21,
+          "message": "returned from reconcile()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 282,
+          "column": 15,
+          "message": "through dict()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 380,
+          "column": 17,
+          "message": "returned from review()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 385,
+          "column": 17,
+          "message": "added to pairs"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 392,
+          "column": 13,
+          "message": "passed as 'reviews' to confirm()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 308,
+          "column": 18,
+          "message": "assigned to 's'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 312,
+          "column": 24,
+          "message": "assigned to 's'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 313,
+          "column": 16,
+          "message": "passed as 'files' to _records()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 313,
+          "column": 16,
+          "message": "returned from _records()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 314,
+          "column": 9,
+          "message": "assigned to 'self.result.unmodelled'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 343,
+          "column": 14,
+          "message": "passed as 'result' to CodeTriage()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 343,
+          "column": 14,
+          "message": "stored in 'result' by CodeTriage()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 345,
+          "column": 21,
+          "message": "'result' of the object used by rerun()"
+        },
+        {
+          "file": "opensast/triage/code_triage.py",
+          "line": 876,
+          "column": 24,
+          "message": "passed as 'root' to paths()"
+        },
+        {
+          "file": "opensast/triage/code_triage.py",
+          "line": 876,
+          "column": 24,
+          "message": "returned from paths()"
+        },
+        {
+          "file": "opensast/triage/code_triage.py",
+          "line": 881,
+          "column": 9,
+          "message": "passed as 'path' to save()"
+        },
+        {
+          "file": "opensast/triage/proposals.py",
+          "line": 122,
+          "column": 33,
+          "message": "through os.path.abspath()"
+        },
+        {
+          "file": "opensast/triage/proposals.py",
+          "line": 122,
+          "column": 5,
+          "message": "sink: os.makedirs()"
+        }
+      ],
+      "suppressed": false
+    },
+    {
+      "rule_id": "SAST-PATH-001",
+      "rule_name": "path-traversal",
+      "category": "path-traversal",
+      "cwe": "CWE-22",
+      "cwes": [
+        "CWE-22",
+        "CWE-73"
+      ],
+      "owasp": "A01:2021 Broken Access Control",
+      "owasp2025": "A01:2025 Broken Access Control",
+      "checklist": [
+        "WSTG-ATHZ-01"
+      ],
+      "severity": "HIGH",
+      "confidence": "MEDIUM",
+      "file": "opensast/triage/proposals.py",
+      "line": 123,
+      "column": 10,
+      "end_line": 123,
+      "message": "LLM output (Bedrock converse) (opensast/triage/gaps.py:235) flows into open() without sanitisation.",
+      "snippet": "with open(path, \"w\", encoding=\"utf-8\", newline=\"\\n\") as fh:",
+      "remediation": "Normalise the path and check it stays under an allowed base directory (os.path.realpath + startswith / Path.is_relative_to), or use werkzeug's secure_filename.",
+      "fingerprint": "47e1b8dacaa150d81289ebe4f0baf87b",
+      "legacy_fingerprint": "e9bfe3ef1c6843f96b9d01d1da1a02dc",
+      "trace": [
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 235,
+          "column": 16,
+          "message": "source: LLM output (Bedrock converse)"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 270,
+          "column": 16,
+          "message": "returned from _converse()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 271,
+          "column": 30,
+          "message": "passed as 'run' to _finalize()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 271,
+          "column": 30,
+          "message": "returned from _finalize()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 281,
+          "column": 21,
+          "message": "passed as 'fast' to reconcile()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 281,
+          "column": 21,
+          "message": "returned from reconcile()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 282,
+          "column": 15,
+          "message": "through dict()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 380,
+          "column": 17,
+          "message": "returned from review()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 385,
+          "column": 17,
+          "message": "added to pairs"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 392,
+          "column": 13,
+          "message": "passed as 'reviews' to confirm()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 308,
+          "column": 18,
+          "message": "assigned to 's'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 312,
+          "column": 24,
+          "message": "assigned to 's'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 313,
+          "column": 16,
+          "message": "passed as 'files' to _records()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 313,
+          "column": 16,
+          "message": "returned from _records()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 314,
+          "column": 9,
+          "message": "assigned to 'self.result.unmodelled'"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 343,
+          "column": 14,
+          "message": "passed as 'result' to CodeTriage()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 343,
+          "column": 14,
+          "message": "stored in 'result' by CodeTriage()"
+        },
+        {
+          "file": "opensast/triage/gaps.py",
+          "line": 345,
+          "column": 21,
+          "message": "'result' of the object used by rerun()"
+        },
+        {
+          "file": "opensast/triage/code_triage.py",
+          "line": 876,
+          "column": 24,
+          "message": "passed as 'root' to paths()"
+        },
+        {
+          "file": "opensast/triage/code_triage.py",
+          "line": 876,
+          "column": 24,
+          "message": "returned from paths()"
+        },
+        {
+          "file": "opensast/triage/code_triage.py",
+          "line": 881,
+          "column": 9,
+          "message": "passed as 'path' to save()"
+        },
+        {
+          "file": "opensast/triage/proposals.py",
+          "line": 123,
+          "column": 10,
+          "message": "sink: open()"
+        }
+      ],
       "suppressed": false
     }
   ]
