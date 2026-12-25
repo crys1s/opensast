@@ -510,12 +510,39 @@ class _Lowerer:
             receiver = self.expr(f.value)
         elif not isinstance(f, ast.Name):
             func = self.expr(f)
-        args = tuple(self.expr(a) for a in e.args)
+        args = tuple(Const(None) if isinstance(a, ast.Lambda) else self.expr(a) for a in e.args)
         kwargs = tuple((kw.arg, self.expr(kw.value)) for kw in e.keywords)
         t = self.temp()
         self.emit(Call(t, dotted(f), args, kwargs, receiver=receiver, func=func,
                        method=f.attr if isinstance(f, ast.Attribute) else None), e)
+        for k, a in enumerate(e.args):
+            if isinstance(a, ast.Lambda):
+                self.lambda_after(a, t, k)
         return Var(t)
+
+    def lambda_after(self, lam: ast.Lambda, dst: str, k: int):
+        """A lambda passed as argument ``k``, lowered after the call as code that may run, its
+        parameters renamed apart and bound to ``@cbarg(dst, i, k)``: what the callee calls it
+        with, when a summary says so."""
+        self._nscope += 1
+        names = [a.arg for a in lam.args.posonlyargs + lam.args.args]
+        scope = {n: f"{n}@{self._nscope}" for n in names}
+        body, after = self.block("lambda"), self.block("after lambda")
+        self.edge(self.cur, body)
+        self.edge(self.cur, after)                   # it may not run at all
+        self.cur = body
+        self.renames.append(scope)
+        at = ast.copy_location(ast.Call(func=ast.Name(id="@cbarg", ctx=ast.Load()), args=[], keywords=[]), lam)
+        try:
+            for i, n in enumerate(names):
+                tmp = self.temp()
+                self.emit(Call(tmp, "@cbarg", (Var(dst), Const(i), Const(k)), method="@cbarg"), at)
+                self.emit(Assign(scope[n], Var(tmp), label=n, quiet=True), lam)
+            self.expr(lam.body)
+        finally:
+            self.renames.pop()
+        self.edge(self.cur, after)
+        self.cur = after
 
     def comprehension(self, e) -> Operand:
         self._nscope += 1

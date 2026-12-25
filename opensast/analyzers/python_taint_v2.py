@@ -220,6 +220,8 @@ class FunctionAnalysisV2(FunctionAnalysis):
         self.obj_class: Dict[str, str] = {}      # variable -> client class it was built from (requests.Session)
         self.not_request: set = set()            # local names that hold an outbound HTTP response
         self.normalised: set = set()             # local names that only hold resolve()d / realpath()s
+        self.params: tuple = ()                  # the function's parameters (set for summary runs)
+        self.param_calls: Dict[Tuple[int, int], Taint] = {}   # (parameter k, argument i) -> what k is called with
 
     # -- driver ------------------------------------------------------------------------------
 
@@ -502,7 +504,11 @@ class FunctionAnalysisV2(FunctionAnalysis):
         dst = ins.defines()
         if dst is not None:
             self.consts.pop(dst, None)
-        if isinstance(ins, il.Call):
+        if isinstance(ins, il.Call) and ins.name == "@cbarg" and len(ins.args) == 3:
+            d, i, k = ins.args                   # a lambda's parameter: what the callee calls it with
+            t = self.env.get(f"@cb:{getattr(d, 'name', '')}:{getattr(i, 'value', '')}:{getattr(k, 'value', '')}")
+            self.bind(ins.dst, t.step(self.ts(ins.node, "lambda parameter")) if t is not None else None)
+        elif isinstance(ins, il.Call):
             c = ins.node
             q = resolve(ins.name, self.m.aliases) or ""
             if ins.receiver is not None and isinstance(ins.receiver, il.Var) and ins.method and \
@@ -518,6 +524,8 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 d = self.fn.defs.get(ins.args[0].name) if isinstance(ins.args[0], il.Var) else None
                 if isinstance(d, il.Build) and d.kind == "tuple" and d.parts:
                     arg_t[0] = self.deep(d.parts[0])
+            if self.params and ins.receiver is None and any(t is not None for t in arg_t):
+                self.note_param_call(ins, arg_t)
             handled, result = self.container_call(ins, arg_t)
             if not handled:
                 self.cur = ins
@@ -895,6 +903,10 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 elif target:
                     self.env[target] = merge(self.env.get(target), whole)
 
+        if summary.callbacks or summary.callback_sources:
+            self.apply_callbacks(ins, c, summary, {k: t for k, t, _ in inputs if isinstance(k, int)}, params,
+                                 offset, fname)
+            self.cur = ins
         if not self.summary_mode:                      # untrusted data the callee reads by itself
             if summary.source_return is not None and not ctor:
                 result = merge(result, summary.source_return.step(self.ts(c, f"returned from {fname}()")))
@@ -902,6 +914,84 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 for attr, t in summary.source_stores.items():
                     self.set_field(target, attr, t.step(self.ts(c, f"stored in '{attr}' by {fname}()")))
         return result
+
+    # -- callbacks: functions passed as arguments ----------------------------------------------------
+
+    def note_param_call(self, ins: il.Call, arg_t):
+        """``fn(v)`` where ``fn`` is a parameter: what it is called with is a summary fact."""
+        name = ins.func.name if isinstance(ins.func, il.Var) else ins.name
+        if not name or name not in self.params:
+            return
+        k = self.params.index(name)
+        for i, t in enumerate(arg_t):
+            if t is not None:
+                self.param_calls[(k, i)] = merge(self.param_calls.get((k, i)),
+                                                 t.step(self.ts(ins.node, f"'{name}' called with it")))
+
+    def apply_callbacks(self, ins: il.Call, c, summary, taint_of, params, offset: int, fname: str):
+        """The callee calls its parameter k with data the caller gave it (or its own untrusted
+        data): that data reaches whatever the caller passed for k."""
+        for (k, i), by_param in summary.callbacks.items():
+            for j, rel in by_param.items():
+                t = taint_of.get(j)
+                if t is None:
+                    continue
+                pj = params[j] if j < len(params) else f"arg{j}"
+                entered = t.step(self.ts(c, f"passed as '{pj}' to {fname}()"))
+                self.callback_value(ins, c, k - offset, params[k] if k < len(params) else None, i,
+                                    replace(entered, steps=entered.steps + rel.steps,
+                                            sanitized=entered.sanitized | rel.sanitized,
+                                            confidence=min(entered.confidence, rel.confidence)))
+        if not self.summary_mode:
+            for (k, i), src in summary.callback_sources.items():
+                self.callback_value(ins, c, k - offset, params[k] if k < len(params) else None, i, src)
+
+    def callback_value(self, ins: il.Call, c, pos: int, pname: Optional[str], i: int, t: Taint):
+        node = op = None
+        if 0 <= pos < len(ins.args) and isinstance(c, ast.Call) and pos < len(c.args) and \
+                not any(isinstance(a, ast.Starred) for a in c.args[:pos + 1]):
+            node, op = c.args[pos], ins.args[pos]
+        elif pname is not None and isinstance(c, ast.Call):
+            for (kw, v), knode in zip(ins.kwargs, c.keywords):
+                if kw == pname:
+                    node, op = knode.value, v
+        if node is None:
+            return
+        if isinstance(op, il.Var) and op.name in self.params:      # passed on: a fact of this function too
+            here = (self.params.index(op.name), i)
+            self.param_calls[here] = merge(self.param_calls.get(here), t)
+            return
+        if isinstance(node, ast.Lambda):
+            key = f"@cb:{ins.dst}:{i}:{pos}"
+            self.env[key] = merge(self.env.get(key), t)
+            return
+        q = dotted(node)
+        if not q:
+            return
+        fake = self.p.__dict__.setdefault("_callback_calls", {}).get((id(ins), pos, i))
+        if fake is None:
+            call = ast.Call(func=node, args=[ast.Constant(None) for _ in range(i)] + [ast.Name(id="_cb_", ctx=ast.Load())],
+                            keywords=[])
+            ast.copy_location(call, c)
+            for a in call.args:
+                ast.copy_location(a, c)
+            fake = il.Call("%cb", q, tuple(il.Var("%cbv") if n == i else il.Const(None) for n in range(i + 1)),
+                           method=node.attr if isinstance(node, ast.Attribute) else None)
+            fake.node = call
+            cg = self.p.cg
+            callee = self.p.resolve_callee(self.m, call, self.cls)
+            if callee is not None and cg is not None:
+                from .python_callgraph import Resolved
+                cg.calls[id(fake)] = Resolved(callee, "function")
+            self.p._callback_calls[(id(ins), pos, i)] = fake
+        self.env["%cbv"] = t
+        self.cur = fake
+        try:                                     # apply(os.system, v): os.system(v), here
+            self.call_effect(fake.node, resolve(q, self.m.aliases) or q, None,
+                             [None] * i + [t], {})
+        finally:
+            self.cur = ins
+            self.env.pop("%cbv", None)
 
     def store_sinks(self, ins: il.StoreSub, name: str, t: Optional[Taint]):
         """``session[key] = value`` and other stores the packs declare as sinks."""

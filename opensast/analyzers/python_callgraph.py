@@ -16,7 +16,8 @@ times. This module replaces both for ``--engine python=v2``:
    ``super().method()``), giving an explicit graph: function -> functions it calls.
 4. **Bottom-up summaries.** The graph is split into strongly connected components (groups
    of functions that call each other) and summarised callees-first, so a chain of helpers
-   of any depth is followed in one pass. Only a recursive group is iterated.
+   of any depth is followed in one pass. Only a recursive group is iterated, on a worklist:
+   a member is redone when a member it calls changed.
 
 A summary (``python_analyzer.Summary``) records, for each input of a function, whether it
 reaches the return value, which sinks it reaches, and which fields of ``self`` it is stored
@@ -28,6 +29,7 @@ It also records untrusted data the function produces by itself (a helper that re
 from __future__ import annotations
 
 import ast
+from collections import deque
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -38,7 +40,7 @@ from ..models import Confidence
 from .python_analyzer import FunctionInfo, ModuleInfo, Summary, Taint, dotted, resolve
 
 ClassKey = Tuple[str, str]        # (module path, class name)
-MAX_SCC_ROUNDS = 4                # passes over a group of mutually recursive functions
+MAX_SCC_ROUNDS = 4                # summary runs per member of a group of mutually recursive functions (a budget)
 MAX_FIELD_INPUTS = 12             # fields of self summarised per method
 
 
@@ -353,27 +355,42 @@ class CallGraph:
         comps = self.sccs()
         prog = progress.current()
         tick = prog.ticker("python: call summaries", sum(len(c) for c in comps), "functions")
+        self.summary_runs = 0
         for comp in comps:
-            recursive = len(comp) > 1 or comp[0] in self.edges.get(id(comp[0].node), [])
-            for rnd in range(MAX_SCC_ROUNDS if recursive else 1):
-                changed = False
-                for info in comp:
-                    if prog.active and rnd == 0:
-                        tick(f"{info.module.path}: {info.node.name}")
-                    try:
-                        new = self.summarise(info)
-                    except RecursionError:
-                        raise
-                    except Exception as exc:  # isolate: one function must not stop the project
-                        p._crash(info.module.path, f"summary of {info.node.name}()", exc)
-                        p._main_runs.pop(id(info.node), None)
-                        new = Summary()
-                    old = p.summaries.get(id(info.node))
-                    if old is None or old.signature() != new.signature():
-                        changed = True
-                    p.summaries[id(info.node)] = new
-                if not changed:
-                    break
+            # A recursive group is summarised on a worklist: a member is redone only when a
+            # member it calls changed, with a budget of MAX_SCC_ROUNDS runs per member.
+            members = {id(i.node) for i in comp}
+            callers: Dict[int, List[FunctionInfo]] = {k: [] for k in members}
+            for info in comp:
+                for c in self.edges.get(id(info.node), []):
+                    if id(c.node) in members:
+                        callers[id(c.node)].append(info)
+            queue, queued = deque(comp), set(members)
+            budget, seen = MAX_SCC_ROUNDS * len(comp), set()
+            while queue and budget > 0:
+                info = queue.popleft()
+                k = id(info.node)
+                queued.discard(k)
+                budget -= 1
+                self.summary_runs += 1
+                if prog.active and k not in seen:
+                    tick(f"{info.module.path}: {info.node.name}")
+                seen.add(k)
+                try:
+                    new = self.summarise(info)
+                except RecursionError:
+                    raise
+                except Exception as exc:  # isolate: one function must not stop the project
+                    p._crash(info.module.path, f"summary of {info.node.name}()", exc)
+                    p._main_runs.pop(k, None)
+                    new = Summary()
+                old = p.summaries.get(k)
+                p.summaries[k] = new
+                if old is None or old.signature() != new.signature():
+                    for c in callers[k]:
+                        if id(c.node) not in queued:
+                            queued.add(id(c.node))
+                            queue.append(c)
 
     def field_reads(self, info: FunctionInfo) -> List[str]:
         """Fields of ``self`` a method reads, directly or through the methods it calls on self."""
@@ -394,8 +411,10 @@ class CallGraph:
         p, s = self.p, Summary()
 
         def run(env, summary_mode: bool):
-            return p.function_analysis(info.module, info.node.body, env, summary_mode=summary_mode,
-                                       cls=info.cls, name=info.node.name).run()
+            a = p.function_analysis(info.module, info.node.body, env, summary_mode=summary_mode,
+                                    cls=info.cls, name=info.node.name)
+            a.params = tuple(info.params)
+            return a.run()
 
         inputs: List[Tuple[object, str]] = []
         if id(info.node) in self.called:         # a summary is only ever applied at a call site
@@ -418,6 +437,10 @@ class CallGraph:
                 hits.append(replace(hit, steps=t.steps, confidence=t.confidence))
             if hits:
                 s.sinks[key] = hits
+            if isinstance(key, int):
+                for ki, t in getattr(fa, "param_calls", {}).items():
+                    if t.origin == origin:
+                        s.callbacks.setdefault(ki, {})[key] = t
             if info.is_method:
                 for path, t in fa.exit_env.items():
                     if path.startswith("self.") and path != key and t is not None and t.origin == origin:
@@ -433,6 +456,9 @@ class CallGraph:
         rt = fa.return_taint
         if rt is not None and not rt.origin.startswith("param:"):
             s.source_return = rt
+        for ki, t in getattr(fa, "param_calls", {}).items():
+            if not t.origin.startswith("param:") and "coverage tier" not in t.origin:
+                s.callback_sources[ki] = t
         if info.is_method:
             for path, t in fa.exit_env.items():
                 if path.startswith("self.") and t is not None and not t.origin.startswith("param:"):

@@ -59,11 +59,11 @@ FILES = {
         def handler(cur):
             fetch(cur, request.args["id"])
     """,
-    "lib/tool.rb": """
-        def helper(x)
+    "lib/tool.rs": """
+        fn helper(x: i32) -> i32 {
           x
-        end
-        helper(1)
+        }
+        fn main() { helper(1); }
     """,
     "fixtures/Hidden.java": """
         package fixtures;
@@ -104,7 +104,7 @@ class EngineFacts(unittest.TestCase):
 
     def test_languages_and_off_by_default(self):
         self.assertTrue({"java", "javascript", "php", "python"} <= self.facts.languages)
-        self.assertNotIn("ruby", self.facts.languages)
+        self.assertNotIn("rust", self.facts.languages)
         self.assertIsNone(scan(self.root, ScanOptions()).facts)
 
     def test_symbols_and_summaries(self):
@@ -152,9 +152,9 @@ class EngineFacts(unittest.TestCase):
         self.assertIn('cur.execute("select * from t where id=" + q)', out)
 
     def test_fallback_is_labelled(self):
-        out = self.tools.callers("helper")                    # Ruby: no facts
+        out = self.tools.callers("helper")                    # Rust: no facts
         self.assertIn("name match only", out)
-        self.assertIn("lib/tool.rb:5", out)
+        self.assertIn("lib/tool.rs:5", out)
         self.assertIn("name match only", self.tools.inspect_symbol("helper"))
         self.assertIn("no engine facts", Tools(self.tools.ws).callers("run"))
 

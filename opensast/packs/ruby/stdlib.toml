@@ -1,0 +1,169 @@
+# OpenSAST model pack (Ruby): the standard library and common gems.
+# "<ruby>" is a method called without a receiver (Kernel); "<any>" a receiver of unknown type.
+
+[pack]
+name = "ruby-stdlib"
+language = "ruby"
+description = "Kernel, File, IO, Open3, Marshal, YAML, Net::HTTP, ERB and common HTTP clients."
+
+# -- commands -------------------------------------------------------------------------------------
+
+[[sink]]
+types = ["<ruby>", "Kernel"]
+methods = ["system", "exec", "spawn", "`", "syscall"]
+args = "all"
+category = "cmd"
+label = "{method}() (OS command)"
+
+[[sink]]
+types = ["IO", "Open3", "PTY", "Process"]
+methods = ["popen", "popen2", "popen2e", "popen3", "capture2", "capture2e", "capture3", "pipeline", "pipeline_r",
+           "pipeline_w", "pipeline_rw", "pipeline_start", "spawn", "exec"]
+args = "all"
+category = "cmd"
+label = "{type}.{method}() (OS command)"
+
+[[sanitizer]]
+types = ["Shellwords", "<any>"]
+methods = ["escape", "shellescape", "join", "shelljoin"]
+safe_for = ["cmd"]
+
+# -- code -----------------------------------------------------------------------------------------
+
+[[sink]]
+types = ["<ruby>", "Kernel", "<any>"]
+methods = ["eval", "instance_eval", "class_eval", "module_eval", "instance_exec", "class_exec"]
+args = [0]
+category = "code"
+label = "{method}()"
+
+[[sink]]
+types = ["<any>", "<ruby>", "Object", "Kernel", "Module"]
+methods = ["send", "public_send", "__send__", "const_get", "method", "instance_variable_get", "instance_variable_set"]
+args = [0]
+category = "reflection"
+label = "{method}() with a name from the request"
+
+# -- files ----------------------------------------------------------------------------------------
+
+[[sink]]
+types = ["File", "IO", "Dir", "FileUtils", "Pathname"]
+methods = ["open", "new", "read", "readlines", "write", "binread", "binwrite", "foreach", "delete", "unlink",
+           "rename", "readlink", "truncate", "glob", "entries", "children", "each_child", "rm", "rm_f", "rm_r",
+           "rm_rf", "remove", "remove_dir", "remove_file", "cp", "cp_r", "copy", "copy_file", "mv", "move", "mkdir",
+           "mkdir_p", "rmdir", "touch", "ln", "ln_s", "chmod", "chown", "install", "[]"]
+args = [0]
+category = "path"
+label = "{type}.{method}()"
+
+[[sink]]
+types = ["<ruby>", "Kernel", "URI"]
+methods = ["open"]
+args = [0]
+category = "path"
+label = "{method}() (a file, or a command when the name starts with |)"
+
+[[sanitizer]]
+types = ["File", "Pathname"]
+methods = ["basename"]
+safe_for = ["path"]
+
+# -- deserialisation ------------------------------------------------------------------------------
+
+[[sink]]
+types = ["Marshal", "YAML", "Psych", "Oj"]
+methods = ["load", "restore", "unsafe_load", "load_stream", "unsafe_load_file"]
+args = [0]
+category = "deser"
+label = "{type}.{method}()"
+
+# -- outbound requests ----------------------------------------------------------------------------
+
+[[sink]]
+types = ["Net::HTTP", "HTTParty", "RestClient", "Faraday", "Excon", "HTTP", "Typhoeus", "OpenURI"]
+methods = ["get", "get_response", "post", "post_form", "put", "patch", "delete", "head", "start", "new",
+           "request", "open_uri"]
+args = [0]
+category = "ssrf"
+label = "{type}.{method}() (outbound request)"
+
+# -- templates, patterns, directories -------------------------------------------------------------
+
+[[sink]]
+types = ["ERB", "Haml::Engine", "Slim::Template", "Liquid::Template", "Tilt"]
+methods = ["new", "parse"]
+args = [0]
+category = "ssti"
+label = "{type}.{method}() (a template compiled from text)"
+
+[[sink]]
+types = ["Regexp"]
+methods = ["new", "compile", "union"]
+args = [0]
+category = "regex"
+label = "Regexp.{method}()"
+
+[[sink]]
+types = ["Net::LDAP::Filter"]
+methods = ["construct", "eq", "contains", "begins", "ends"]
+args = "all"
+category = "ldap"
+label = "Net::LDAP::Filter.{method}()"
+
+[[sink]]
+types = ["<any>"]
+methods = ["xpath", "at_xpath"]
+args = [0]
+category = "xpath"
+label = "{method}() (XPath)"
+
+[[sink]]
+types = ["REXML::XPath"]
+methods = ["first", "match", "each"]
+args = [1]
+category = "xpath"
+label = "REXML::XPath.{method}()"
+
+# -- numbers and encodings ------------------------------------------------------------------------
+
+[[sanitizer]]
+types = ["<any>"]
+methods = ["to_i", "to_f", "to_r", "to_c", "size", "length", "count", "empty?", "nil?", "blank?", "present?",
+           "zero?", "positive?", "negative?", "even?", "odd?", "abs", "round", "floor", "ceil", "hash", "object_id"]
+safe_for = "all"
+numeric = true
+
+[[sanitizer]]
+types = ["<ruby>", "Kernel"]
+methods = ["Integer", "Float", "Rational", "Complex"]
+safe_for = "all"
+numeric = true
+
+[[propagator]]
+types = ["<any>"]
+methods = ["to_s", "to_str", "to_sym", "inspect", "strip", "lstrip", "rstrip", "chomp", "chop", "downcase", "upcase",
+           "capitalize", "swapcase", "gsub", "sub", "tr", "tr_s", "delete", "squeeze", "reverse", "dup", "clone",
+           "freeze", "concat", "prepend", "center", "ljust", "rjust", "encode", "force_encoding", "unicode_normalize",
+           "scrub", "b", "first", "last", "join", "split", "lines", "chars", "bytes", "flatten", "compact", "uniq",
+           "sort", "to_a", "map", "collect", "each", "select", "reject", "find", "detect", "+", "%", "*", "<<",
+           "[]", "slice", "fetch", "dig", "keys", "values", "string", "read", "gets", "readlines", "each_line"]
+
+[[propagator]]
+types = ["Base64", "URI", "CGI", "JSON", "ERB::Util"]
+methods = ["decode64", "strict_decode64", "urlsafe_decode64", "encode64", "strict_encode64", "urlsafe_encode64",
+           "decode_www_form_component", "unescape", "parse", "decode_uri_component", "url_encode"]
+
+[[returns]]
+types = ["<ruby>", "Kernel"]
+methods = ["URI"]
+returns = "URI::Generic"
+
+[[propagator]]
+types = ["File", "Pathname"]
+methods = ["join", "expand_path", "absolute_path", "realpath", "dirname", "extname", "split"]
+
+# an uploaded file (ActionDispatch::Http::UploadedFile, Rack::Multipart): its name and content
+# are the client's
+[[propagator]]
+types = ["<any>"]
+methods = ["original_filename", "tempfile", "content_type", "headers"]

@@ -953,7 +953,7 @@ class JSLowerer(JavaLowerer):
         return tuple(ops), closures
 
     def run_closures(self, closures, dst: str, receiver: Optional[Operand], method: Optional[str]):
-        for _pos, fn_node in closures:
+        for pos, fn_node in closures:
             ps = params_of(fn_node)
             values: List[Optional[Operand]] = []
             if method in ELEMENT_CALLBACKS and receiver is not None:
@@ -975,7 +975,7 @@ class JSLowerer(JavaLowerer):
                         values.append(None)
                         continue
                     tmp = self.temp()
-                    self.emit(Call(tmp, "@cbarg", (Var(dst), Const(i)), method="@cbarg"), jnode(fn_node))
+                    self.emit(Call(tmp, "@cbarg", (Var(dst), Const(i), Const(pos)), method="@cbarg"), jnode(fn_node))
                     values.append(Var(tmp))
             self.closure(fn_node, values)
 

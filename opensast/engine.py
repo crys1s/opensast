@@ -148,9 +148,11 @@ PHP_ENGINES = ("treesitter",)
 JAVASCRIPT_ENGINES = ("treesitter",)
 GO_ENGINES = ("treesitter", "pattern")
 C_ENGINES = ("treesitter", "pattern")
+RUBY_ENGINES = ("treesitter", "pattern")
+KOTLIN_ENGINES = ("treesitter", "pattern")
 ENGINES = {"python": PYTHON_ENGINES, "java": JAVA_ENGINES, "csharp": CSHARP_ENGINES,
            "php": PHP_ENGINES, "javascript": JAVASCRIPT_ENGINES, "go": GO_ENGINES,
-           "c": C_ENGINES}   # the first is the default
+           "c": C_ENGINES, "ruby": RUBY_ENGINES, "kotlin": KOTLIN_ENGINES}   # the first is the default
 # language -> the file extensions its tree-sitter engine analyses
 TREE_SITTER_LANGS = {"java": (".java",), "csharp": (".cs",), "php": (".php", ".php3", ".php4", ".php5", ".phtml",
                                                                      ".inc"),
@@ -159,10 +161,16 @@ TREE_SITTER_LANGS = {"java": (".java",), "csharp": (".cs",), "php": (".php", ".p
 # --engine go=pattern, Go stays with the regex engine
 from .ir import lower_go as _lower_go  # noqa: E402
 from .ir import lower_c as _lower_c  # noqa: E402
+from .ir import lower_ruby as _lower_ruby  # noqa: E402
+from .ir import lower_kotlin as _lower_kotlin  # noqa: E402
 if _lower_go.available():
     TREE_SITTER_LANGS["go"] = (".go",)
 if _lower_c.available():                 # pip install "opensast[c]"
     TREE_SITTER_LANGS["c"] = _lower_c.C_EXTS + _lower_c.CPP_EXTS
+if _lower_ruby.available():              # pip install "opensast[ruby]"; else Ruby stays with the regex engine
+    TREE_SITTER_LANGS["ruby"] = _lower_ruby.RUBY_EXTS
+if _lower_kotlin.available():            # pip install "opensast[kotlin]"; the Java packs apply
+    TREE_SITTER_LANGS["kotlin"] = _lower_kotlin.KOTLIN_EXTS
 EXT_LANG = {ext: lang for lang, exts in TREE_SITTER_LANGS.items() for ext in exts}
 
 
@@ -187,7 +195,8 @@ class _TreeSitterProjects:
             return js_model.load(self.opts.models, builtin=self.opts.builtin_models, codeql=self.opts.codeql_models,
                                  codeql_sources=self.opts.codeql_sources)
         from .packs import java_model
-        return java_model.load(self.opts.models, builtin=self.opts.builtin_models, language=lang,
+        return java_model.load(self.opts.models, builtin=self.opts.builtin_models,
+                               language="java" if lang == "kotlin" else lang,
                                codeql=self.opts.codeql_models, codeql_sources=self.opts.codeql_sources)
 
     def get(self, ext: str):
@@ -201,6 +210,12 @@ class _TreeSitterProjects:
             elif lang == "c":
                 from .analyzers.c_taint import CProject as P
                 from .ir.lower_c import parser
+            elif lang == "ruby":
+                from .analyzers.ruby_taint import RubyProject as P
+                from .ir.lower_ruby import parser
+            elif lang == "kotlin":
+                from .analyzers.kotlin_taint import KotlinProject as P
+                from .ir.lower_kotlin import parser
             elif lang == "java":
                 from .analyzers.java_taint import JavaProject as P
                 from .ir.lower_java import parser
@@ -522,7 +537,8 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
                     # the tree-sitter engine does the taint tracking; the regex engine keeps
                     # its pattern rules (weak crypto, java.util.Random, cookie flags, ...)
                     ts.add_file(rel, text)
-                    found = [f for f in found if f.rule.id not in ts.replaces]
+                    keep = getattr(ts, "KEEP_UNTRACED", False)  # Ruby: the regex patterns and fallbacks stay
+                    found = [f for f in found if f.rule.id not in ts.replaces or (keep and not f.trace)]
                 raw.extend(found)
             if not opts.secrets_only and os.path.splitext(full)[1].lower() in inline_scripts.EXTS:
                 js = inline_scripts.extract(text)            # DOM flows in the page's own <script> blocks

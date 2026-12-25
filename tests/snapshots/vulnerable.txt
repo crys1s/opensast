@@ -94,7 +94,7 @@ python/db_helpers.py:17 SAST-CMDI-001 CWE-78 CRITICAL/HIGH
 python/db_helpers.py:24 SAST-SECRET-001 CWE-798 HIGH/HIGH
 python/db_helpers.py:7 SAST-SQLI-001 CWE-89 CRITICAL/HIGH
 ruby/users_controller.rb:11 SAST-CMDI-001 CWE-78 CRITICAL/HIGH
-ruby/users_controller.rb:12 SAST-CMDI-002 CWE-78 MEDIUM/HIGH
+ruby/users_controller.rb:12 SAST-CMDI-001 CWE-78 CRITICAL/HIGH
 ruby/users_controller.rb:16 SAST-DESER-001 CWE-502 CRITICAL/HIGH
 ruby/users_controller.rb:17 SAST-REDIR-001 CWE-601 MEDIUM/HIGH
 ruby/users_controller.rb:2 SAST-SECRET-002 CWE-798 CRITICAL/HIGH

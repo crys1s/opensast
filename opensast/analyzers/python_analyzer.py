@@ -176,6 +176,10 @@ class Summary:
     stores: Dict[object, Dict[str, frozenset]] = field(default_factory=dict)  # input -> {attr of self: sanitized}
     source_return: Optional[Taint] = None            # returns untrusted data whatever it is given
     source_stores: Dict[str, Taint] = field(default_factory=dict)   # attr of self <- untrusted data
+    # callbacks: (k, i) -> {j: taint} when the function calls its parameter k with parameter j's
+    # data as argument i; (k, i) -> taint for untrusted data of its own
+    callbacks: Dict[Tuple[int, int], Dict[int, Taint]] = field(default_factory=dict)
+    callback_sources: Dict[Tuple[int, int], Taint] = field(default_factory=dict)
 
     def signature(self):
         return (tuple(sorted(((str(k), tuple(sorted(v))) for k, v in self.returns.items()))),
@@ -183,7 +187,10 @@ class Summary:
                 tuple(sorted(((str(k), tuple(sorted((a, tuple(sorted(c))) for a, c in v.items())))
                               for k, v in self.stores.items()))),
                 None if self.source_return is None else (self.source_return.sanitized, self.source_return.confidence),
-                tuple(sorted((a, tuple(sorted(t.sanitized)), int(t.confidence)) for a, t in self.source_stores.items())))
+                tuple(sorted((a, tuple(sorted(t.sanitized)), int(t.confidence)) for a, t in self.source_stores.items())),
+                tuple(sorted((k, tuple(sorted((j, tuple(sorted(t.sanitized))) for j, t in d.items())))
+                             for k, d in self.callbacks.items())),
+                tuple(sorted((k, tuple(sorted(t.sanitized))) for k, t in self.callback_sources.items())))
 
 
 @dataclass

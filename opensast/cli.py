@@ -850,7 +850,7 @@ def _print_engines() -> int:
     from .engine import ENGINES, TREE_SITTER_LANGS
     grammars = {"java": ["tree_sitter_java"], "csharp": ["tree_sitter_c_sharp"], "php": ["tree_sitter_php"],
                 "javascript": ["tree_sitter_javascript", "tree_sitter_typescript"], "go": ["tree_sitter_go"],
-                "c": ["tree_sitter_c", "tree_sitter_cpp"]}
+                "c": ["tree_sitter_c", "tree_sitter_cpp"], "ruby": ["tree_sitter_ruby"], "kotlin": ["tree_sitter_kotlin"]}
     print(f"{'language':<11} {'engines (default first)':<24} {'files':<36} status")
     print(f"{'python':<11} {', '.join(ENGINES['python']):<24} {'.py':<36} built in (ast)")
     for lang in TREE_SITTER_LANGS:
@@ -862,7 +862,11 @@ def _print_engines() -> int:
     if "go" not in TREE_SITTER_LANGS:
         print(f"{'go':<11} {'pattern':<24} {'.go':<36} lexer + regex; for the tree-sitter engine: "
               'pip install "opensast[go]"')
-    print(f"{'others':<11} {'pattern':<24} {'.vue .svelte .rb .kt .cshtml ...':<36} lexer + regex rule packs")
+    for lang, ext, extra in (("ruby", ".rb", "ruby"), ("kotlin", ".kt", "kotlin")):
+        if lang not in TREE_SITTER_LANGS:
+            print(f"{lang:<11} {'pattern':<24} {ext:<36} lexer + regex; for the tree-sitter engine: "
+                  f'pip install "opensast[{extra}]"')
+    print(f"{'others':<11} {'pattern':<24} {'.vue .svelte .erb .scala .cshtml ...':<36} lexer + regex rule packs")
     print()
     print("switch with --engine LANG=ENGINE, e.g. opensast scan . --engine python=v1")
     print("or in .opensast.toml:  [scan]  engine = [\"python=v1\"]")

@@ -166,6 +166,8 @@ class JavaLowerer(_Lowerer):
         self.fn.decl_types: Dict[str, str] = {}
         self.fn.temp_types: Dict[str, str] = {}
         self._nswitch = 0
+        self.ret_stack: List[Tuple[object, str]] = []        # (block after an inlined lambda, its result)
+        self._nlambda = 0
 
     # -- statements --------------------------------------------------------------------------
 
@@ -260,8 +262,14 @@ class JavaLowerer(_Lowerer):
             self.try_(s)
         elif t == "return_statement":
             value = s.named_children[0] if s.named_children else None
-            self.emit(Return(self.expr(value) if value is not None else Const(None)), jnode(s))
-            self.edge(self.cur, self.fn.exit)
+            v = self.expr(value) if value is not None else Const(None)
+            if self.ret_stack:                               # a return inside an inlined lambda
+                target, result = self.ret_stack[-1]
+                self.emit(Assign(result, v, label="lambda result", quiet=True), jnode(s))
+                self.edge(self.cur, target)
+            else:
+                self.emit(Return(v), jnode(s))
+                self.edge(self.cur, self.fn.exit)
             self.dead()
         elif t == "throw_statement":
             self.emit(Raise(self.expr(s.named_children[0]) if s.named_children else None), jnode(s))
@@ -542,11 +550,53 @@ class JavaLowerer(_Lowerer):
         name = text(e.child_by_field_name("name"))
         receiver = self.expr(obj) if obj is not None else None
         args = e.child_by_field_name("arguments")
-        ops = tuple(self.expr(a) for a in (args.named_children if args is not None else []))
+        nodes = [a for a in (args.named_children if args is not None else []) if a.type != "comment"]
+        ops = tuple(Const(None) if a.type == "lambda_expression" else self.expr(a) for a in nodes)
         base = dotted_name(obj) if obj is not None else None
         tmp = self.temp()
         self.emit(Call(tmp, f"{base}.{name}" if base else name, ops, receiver=receiver, method=name), jnode(e))
+        for k, a in enumerate(nodes):
+            if a.type == "lambda_expression":
+                self.java_lambda(a, tmp, k)
         return Var(tmp)
+
+    def java_lambda(self, e, dst: str, k: int) -> Operand:
+        """A lambda passed as argument ``k``: its body lowered after the call, as code that may
+        run, each parameter bound to ``@cbarg(dst, i, k)`` (what the callee calls it with, when a
+        summary says so), ``return`` leaving the lambda."""
+        self._nlambda += 1
+        result = f"lambda@{self._nlambda}"
+        after = self.block("after lambda")
+        body = self.block("lambda")
+        self.edge(self.cur, body)
+        self.edge(self.cur, after)                           # it may not run at all
+        self.cur = body
+        saved_loops, self.loop_stack = self.loop_stack, []
+        self.ret_stack.append((after, result))
+        try:
+            ps = e.child_by_field_name("parameters")
+            plist = [ps] if ps is not None and ps.type == "identifier" else                 [c for c in (ps.named_children if ps is not None else []) if c.type != "comment"]
+            for i, p in enumerate(plist):
+                nm = p if p.type == "identifier" else p.child_by_field_name("name")
+                if nm is None:
+                    continue
+                pname = text(nm)
+                ty = type_name(p.child_by_field_name("type")) if p.type != "identifier" else None
+                self.fn.decl_types[pname] = ty or "var"
+                tmp = self.temp()
+                self.emit(Call(tmp, "@cbarg", (Var(dst), Const(i), Const(k)), method="@cbarg"), jnode(p))
+                self.emit(Assign(pname, Var(tmp), label=pname, quiet=True), jnode(p))
+            b = e.child_by_field_name("body")
+            if b is not None and b.type == "block":
+                self.suite(self.block_of(b))
+            elif b is not None:                              # x -> expr
+                self.emit(Assign(result, self.expr(b), label="lambda result", quiet=True), jnode(b))
+            self.edge(self.cur, after)
+        finally:
+            self.ret_stack.pop()
+            self.loop_stack = saved_loops
+        self.cur = after
+        return Var(result)
 
     def assign(self, e) -> Operand:
         left, right = e.child_by_field_name("left"), e.child_by_field_name("right")

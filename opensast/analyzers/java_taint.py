@@ -139,6 +139,11 @@ class JSummary:
     static_stores: Dict[int, frozenset] = field(default_factory=dict)   # parameter -> static fields it is stored in
     # static field read (here or by a callee) -> (sanitised-for set if it reaches the return value, sink hits)
     static_reads: Dict[Tuple[str, str], Tuple[Optional[frozenset], List[SinkHit]]] = field(default_factory=dict)
+    # callbacks: (k, i) -> {j: taint} when the method calls its parameter k with parameter j's data
+    # as argument i (the taint's steps are the way inside), and (k, i) -> taint for untrusted data
+    # of its own (`wrap(fn)` returning `(req) => fn(req.query.x)`)
+    callbacks: Dict[Tuple[int, int], Dict[int, Taint]] = field(default_factory=dict)
+    callback_sources: Dict[Tuple[int, int], Taint] = field(default_factory=dict)
 
     def signature(self):
         return (tuple(sorted((k, tuple(sorted(v))) for k, v in self.returns.items())),
@@ -147,7 +152,10 @@ class JSummary:
                 self.source_object is not None,
                 tuple(sorted((k, tuple(sorted(v))) for k, v in self.static_stores.items())),
                 tuple(sorted((k, None if r is None else tuple(sorted(r)), len(h))
-                             for k, (r, h) in self.static_reads.items())))
+                             for k, (r, h) in self.static_reads.items())),
+                tuple(sorted((k, tuple(sorted((j, tuple(sorted(t.sanitized))) for j, t in d.items())))
+                             for k, d in self.callbacks.items())),
+                tuple(sorted((k, tuple(sorted(t.sanitized))) for k, t in self.callback_sources.items())))
 
 
 class _Module:
@@ -207,6 +215,8 @@ class JavaProject:
         self._static_writers: Dict[int, bool] = {}
         self._static_reads_of: Dict[int, Set[Tuple[str, str]]] = {}
         self._any_statics: Optional[bool] = None
+        self._param_index: Dict[int, Dict[str, int]] = {}
+        self._callback_calls: Dict[tuple, Optional[il.Call]] = {}   # (call, k, i) -> the call of a passed function
         self.global_statics = False                                  # the coverage pass: the project-wide store
         self.summary_runs = 0                                        # summarise() calls, for tests and timing
         self.summaries: Dict[int, JSummary] = {}                    # id(method) -> summary
@@ -783,6 +793,13 @@ class JavaProject:
             c = c.outer
         return None
 
+    def param_index(self, m: JavaMethod) -> Dict[str, int]:
+        """Parameter name -> position, cached."""
+        out = self._param_index.get(id(m))
+        if out is None:
+            out = self._param_index[id(m)] = {p[0]: i for i, p in enumerate(m.params)}
+        return out
+
     def any_statics(self) -> bool:
         if self._any_statics is None:
             self._any_statics = any(getattr(c, "statics", None) for c in self.classes.values())
@@ -932,6 +949,9 @@ class JavaProject:
             stored = getattr(fa, "param_static", {}).get(origin)
             if stored:
                 s.static_stores[i] = frozenset(stored)
+            for ki, t in fa.param_calls.items():
+                if t.origin == origin:
+                    s.callbacks.setdefault(ki, {})[i] = t
         for key in sorted(self.static_inputs(m)):
             origin = f"static:{key[0]}.{key[1]}"
             a = self.analysis(m, {}, True)
@@ -960,11 +980,18 @@ class JavaProject:
             fa = self.analysis(m, env, True).run()
             if fa.return_taint is not None and fa.return_taint.origin == origin:
                 s.returns[THIS] = fa.return_taint.sanitized
-            hits = [replace(hit, steps=t.steps, confidence=t.confidence) for t, hit in fa.hits if t.origin == origin]
+            hits, seen = [], set()
+            for t, hit in fa.hits:                       # one per sink: a recursion would add one a round
+                if t.origin == origin and (hit.category, hit.file, hit.line) not in seen:
+                    seen.add((hit.category, hit.file, hit.line))
+                    hits.append(replace(hit, steps=t.steps, confidence=t.confidence))
             if hits:
                 s.sinks[THIS] = hits
         fa = self.analysis(m, self.entry_env(m), False).run()
         self.main_runs[id(m)] = fa
+        for ki, t in fa.param_calls.items():
+            if not t.origin.startswith(("param:", "static:")) and "(any caller; coverage tier)" not in t.origin:
+                s.callback_sources[ki] = t
         if fa.return_taint is not None and not fa.return_taint.origin.startswith("param:"):
             s.source_return = fa.return_taint
         if m.is_ctor and getattr(fa, "source_stores", None) is not None:
@@ -1116,6 +1143,7 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             c = c.outer
         self.initial_consts = consts
         self.value_hits: Dict[int, Optional[Finding]] = {}
+        self.param_calls: Dict[Tuple[int, int], Taint] = {}   # (parameter k, argument i) -> what k is called with
 
     def lower(self):
         return self.method.fn
@@ -1330,7 +1358,10 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
     # -- transfer ----------------------------------------------------------------------------
 
     def transfer(self, ins: il.Instr):
-        if isinstance(ins, il.Call):
+        if isinstance(ins, il.Call) and ins.method == "@cbarg" and ins.receiver is None and len(ins.args) == 3:
+            self.consts.pop(ins.dst, None)                   # a lambda's parameter: what the callee calls it with
+            self.bind(ins.dst, self.callback_arg(ins))
+        elif isinstance(ins, il.Call):
             self.consts.pop(ins.dst, None)
             self.java_call(ins)
         elif isinstance(ins, il.LoadAttr):
@@ -1546,6 +1577,8 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
     def java_call(self, ins: il.Call):
         receiver_t = self.val(ins.receiver) if ins.receiver is not None else None
         arg_t = [self.deep(a) for a in ins.args]
+        if any(t is not None for t in arg_t) and id(ins) not in self.p._calls:
+            self.note_param_call(ins, arg_t)
         handled, result = self.container_call(ins, arg_t)
         if handled:
             self.bind(ins.dst, result)
@@ -1910,6 +1943,111 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
         rt = self.p.receiver_type(self.method, op, self.types) or self.p.static_class(self.method, op, self.types)
         return self.p.model.ancestors(rt) if rt else []
 
+    # -- callbacks: functions passed as arguments ----------------------------------------------------
+
+    FUNCTIONAL_METHODS = {"accept", "apply", "run", "call", "test", "get", "handle", "execute", "invoke", "Invoke",
+                          "DynamicInvoke", "applyAsInt", "applyAsLong", "applyAsDouble", "__invoke"}
+
+    def param_of(self, op) -> Optional[int]:
+        """The position of the method's parameter ``op`` names, if it does."""
+        if isinstance(op, il.Var) and not op.is_temp:
+            return self.p.param_index(self.method).get(op.name)
+        return None
+
+    def note_param_call(self, ins: il.Call, arg_t):
+        """``fn(v)``, ``f.accept(v)``, ``$fn($v)`` where ``fn`` is a parameter: what it is called
+        with is a summary fact (``JSummary.callbacks``)."""
+        free = ins.receiver is None or isinstance(ins.receiver, il.Var) and ins.receiver.name.startswith("::")
+        if ins.func is not None:
+            k = self.param_of(ins.func)
+        elif free and ins.method in ("?", "call_user_func") and ins.args:
+            k = self.param_of(ins.args[0])                   # PHP: $fn($v), call_user_func($fn, $v)
+            arg_t = arg_t[1:]
+        elif ins.receiver is None:
+            k = self.p.param_index(self.method).get(ins.name) if ins.name else None
+        elif ins.method in self.FUNCTIONAL_METHODS:
+            k = self.param_of(ins.receiver)
+        else:
+            k = None
+        if k is None:
+            return
+        pname = self.method.params[k][0]
+        for i, t in enumerate(arg_t):
+            if t is not None:
+                self.param_calls[(k, i)] = merge(self.param_calls.get((k, i)),
+                                                 t.step(self.ts(ins.node, f"'{pname}' called with it")))
+
+    def callback_arg(self, ins: il.Call) -> Optional[Taint]:
+        d, i, k = ins.args
+        t = self.env.get(f"@cb:{getattr(d, 'name', '')}:{getattr(i, 'value', '')}:{getattr(k, 'value', '')}")
+        return t.step(self.ts(ins.node, "callback parameter")) if t is not None else None
+
+    def apply_callbacks(self, ins: il.Call, callee: JavaMethod, s: JSummary, arg_t, fname: str):
+        """The callee calls its parameter k with data the caller passed it (or its own untrusted
+        data): that data reaches whatever the caller passed as argument k."""
+        def pname(n):
+            return callee.params[n][0] if n < len(callee.params) else f"arg{n}"
+        for (k, i), by_param in s.callbacks.items():
+            for j, rel in by_param.items():
+                t = arg_t[j] if j < len(arg_t) else None
+                if t is None:
+                    continue
+                entered = t.step(self.ts(ins.node, f"passed as '{pname(j)}' to {fname}()"))
+                self.callback_value(ins, k, i, replace(entered, steps=entered.steps + rel.steps,
+                                                       sanitized=entered.sanitized | rel.sanitized,
+                                                       confidence=min(entered.confidence, rel.confidence)))
+        if not self.summary_mode:
+            for (k, i), src in s.callback_sources.items():
+                self.callback_value(ins, k, i, src)
+
+    def callback_value(self, ins: il.Call, k: int, i: int, t: Taint):
+        args = ins.args[1:] if ins.method == "?" else ins.args
+        op = args[k] if k < len(args) else None
+        if op is None:
+            return
+        here = self.param_of(op)
+        if here is not None:                                 # passed on: a fact of this method too
+            self.param_calls[(here, i)] = merge(self.param_calls.get((here, i)), t)
+            return
+        if isinstance(op, il.Const) and op.value is None:    # a lambda or closure, lowered after the call
+            key = f"@cb:{ins.dst}:{i}:{k}"
+            self.env[key] = merge(self.env.get(key), t)
+            return
+        call = self.function_call(ins, op, k, i)
+        if call is None:
+            return
+        self.env["%cbv"] = t
+        try:
+            self.java_call(call)                             # run(exec, v): exec(v), here
+        finally:
+            self.env.pop("%cbv", None)
+            self.env.pop(call.dst, None)
+
+    def function_call(self, ins: il.Call, op, k: int, i: int) -> Optional[il.Call]:
+        """A call of the function value ``op`` with the callback's data as argument ``i``: a
+        function name, ``obj.method`` or a PHP callable string. Kept for the project's lifetime,
+        with the project functions it resolves to."""
+        key = (id(ins), k, i)
+        if key in self.p._callback_calls:
+            return self.p._callback_calls[key]
+        args = tuple(il.Var("%cbv") if n == i else il.Const(None) for n in range(i + 1))
+        d = self.fn.defs.get(op.name) if isinstance(op, il.Var) and op.is_temp else None
+        dst = f"%cb{len(self.p._callback_calls)}"
+        call = None
+        if isinstance(op, il.Var) and not op.is_temp:
+            call = il.Call(dst, op.name, args, method=op.name.split("@")[0])
+        elif isinstance(d, il.LoadAttr):
+            call = il.Call(dst, d.path or d.attr, args, receiver=d.obj, method=d.attr)
+        elif isinstance(op, il.Const) and isinstance(op.value, str) and re.fullmatch(r"[A-Za-z_][\w\\:]*", op.value):
+            call = il.Call(dst, op.value, args, method=op.value.rsplit(":", 1)[-1])
+        if call is not None:
+            call.node = ins.node
+            found = self.p.callees(self.method, call, self.types)
+            if found:
+                self.p._calls[id(call)] = found
+        self.p._callback_calls[key] = call
+        return call
+
     def apply_summaries(self, ins: il.Call, callees: List[JavaMethod], receiver_t, arg_t) -> Optional[Taint]:
         result = None
         for callee in callees:
@@ -1917,6 +2055,8 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             if s is None:
                 continue
             fname = callee.cls.name if callee.is_ctor else callee.name
+            if s.callbacks or s.callback_sources:
+                self.apply_callbacks(ins, callee, s, arg_t, fname)
             for key, (ret, hits) in s.static_reads.items():   # the static fields the callee reads
                 t = self.static_value(key)
                 if t is None:

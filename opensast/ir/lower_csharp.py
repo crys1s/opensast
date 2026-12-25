@@ -667,12 +667,14 @@ class CSharpLowerer(JavaLowerer):
             self.expr(c)
         return Const(None)
 
-    def cs_lambda(self, e) -> Operand:
+    def cs_lambda(self, e, cb: Optional[Tuple[str, int]] = None) -> Operand:
         """Lower a lambda or anonymous method here, as code that may run (``list.ForEach(x =>
         ...)``, ``Task.Run(() => ...)``), with its parameters as fresh locals and ``return``
         leaving the lambda. The lambda of an ASP.NET Core minimal API route (``app.MapGet("/u",
         (string id) => ...)``) is the request handler: its parameters are recorded in
-        ``fn.lambda_params`` so the engine can treat the request-bound ones as sources."""
+        ``fn.lambda_params`` so the engine can treat the request-bound ones as sources. ``cb``:
+        (the call's result, the argument position) of a lambda passed to a call and lowered after
+        it; each parameter is bound to ``@cbarg(dst, i, k)``, what the callee calls it with."""
         route = self._route_of(e)
         self._nlambda += 1
         result = f"lambda@{self._nlambda}"
@@ -688,17 +690,21 @@ class CSharpLowerer(JavaLowerer):
             ps = e.child_by_field_name("parameters")
             plist = ps.named_children if ps is not None and ps.type == "parameter_list" else \
                 ([ps] if ps is not None else [])
-            for p in plist:
+            for i, p in enumerate(plist):
                 if p.type == "parameter":
                     nm = p.child_by_field_name("name")
                     ty = type_name(p.child_by_field_name("type")) or "var"
-                elif p.type == "identifier":
+                elif p.type in ("identifier", "implicit_parameter"):
                     nm, ty = p, "var"
                 else:
                     continue
                 if nm is None:
                     continue
                 actual = self.bind_local(text(nm), ty)
+                if cb is not None:
+                    tmp = self.temp()
+                    self.emit(Call(tmp, "@cbarg", (Var(cb[0]), Const(i), Const(cb[1])), method="@cbarg"), jnode(p))
+                    self.emit(Assign(actual, Var(tmp), label=text(nm), quiet=True), jnode(p))
                 if route is not None:
                     self.fn.lambda_params = getattr(self.fn, "lambda_params", []) + [(actual, p, ty, route)]
             b = e.child_by_field_name("body")
@@ -804,10 +810,15 @@ class CSharpLowerer(JavaLowerer):
             name = "Invoke"
         if name == "nameof":
             return Const(text(ops_nodes[0]).rsplit(".", 1)[-1] if ops_nodes and ops_nodes[0] is not None else "")
-        ops = tuple(self.expr(a) for a in ops_nodes)
+        # a lambda argument (not a minimal API handler) runs after the call, bound to what the callee passes it
+        later = {k for k, a in enumerate(ops_nodes) if a is not None and
+                 a.type in ("lambda_expression", "anonymous_method_expression") and self._route_of(a) is None}
+        ops = tuple(Const(None) if k in later else self.expr(a) for k, a in enumerate(ops_nodes))
         tmp = self.temp()
         self.emit(Call(tmp, f"{base}.{name}" if base else (name or "?"), ops, receiver=receiver, method=name),
                   jnode(e))
+        for k in sorted(later):
+            self.cs_lambda(ops_nodes[k], (tmp, k))
         # out arguments receive the call's value: int.TryParse(s, out var n), dict.TryGetValue(k, out v)
         argl = e.child_by_field_name("arguments")
         args = [a for a in (argl.named_children if argl is not None else [])]

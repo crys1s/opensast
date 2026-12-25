@@ -93,6 +93,16 @@
    "real": true
   },
   {
+   "file": "app/models/benefits.rb",
+   "line": 7,
+   "category": "path",
+   "cwes": [
+    22
+   ],
+   "real": true,
+   "note": "File.open of the upload's original_filename (client-chosen) under public/data; added 23 Nov 2026 on the owner's word"
+  },
+  {
    "file": "app/controllers/api/v1/mobile_controller.rb",
    "line": 10,
    "category": "reflection",

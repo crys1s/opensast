@@ -88,7 +88,7 @@ python -m bench.run --only NIST-PHP-2022-full --suite NIST-PHP-2022-full=C:\path
 | OWASP BenchmarkPython | 0.927 | 0.853 |
 | DVWA / DSVW / DVPWA / PyGoat | 0.944 / 0.524 / 1.0 / 0.938 | 1.0 / 0.647 / 1.0 / 1.0 |
 | JuiceShop / DVNA / NodeGoat | 0.842 / 1.0 / 1.0 | 0.696 / 0.857 / 1.0 |
-| RailsGoat / GoVWA | 0.923 / 1.0 | 1.0 / 1.0 |
+| RailsGoat (Ruby engine, 23 Nov) / GoVWA | 0.929 / 1.0 | 1.0 / 1.0 |
 | NIST SARD C# / Juliet C# 1.3 | 0.978 / 0.947 | 0.856 / 1.0 |
 | NIST SARD PHP / PHP 2022 sample | 0.59 / 0.848 | 0.699 / 0.922 |
 | NIST Juliet Java 1.3 | score 0.62 (recall 0.645) | 0.964 |

@@ -561,7 +561,7 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
                 self._storing = False
         if isinstance(ins, il.Call) and ins.method == "@cbarg" and ins.receiver is None:
             self.consts.pop(ins.dst, None)
-            self.bind(ins.dst, self.val(ins.args[0]))
+            self.bind(ins.dst, merge(self.val(ins.args[0]), self.callback_arg(ins) if len(ins.args) == 3 else None))
             return
         if isinstance(ins, il.Call) and ins.method == "@keys" and ins.receiver is None:
             self.consts.pop(ins.dst, None)

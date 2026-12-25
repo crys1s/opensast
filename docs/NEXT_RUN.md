@@ -28,8 +28,9 @@ the callers of a method whose summary changed; recursive groups iterate to a fix
 cached runs as before). On Benchmark Java: 4,461 `summarise()` calls instead of 17,844, the
 summary phase 47 s instead of 119 s, the whole target 137 s (169 s on the previous gate). The
 default gate is unchanged. A 10-class chain written caller-first (`tests/probes/interproc`) was
-missed by six rounds and is now found; `tests/test_interproc.py`. The Python engine
-(`python_analyzer.SUMMARY_ROUNDS`) still uses rounds.
+missed by six rounds and is now found; `tests/test_interproc.py`. The Python v2 engine already
+summarised callees first by strongly connected component; since phase 4 (below) a recursive
+group is summarised on a worklist too (`python_callgraph.compute_summaries`).
 
 ### Chained calls, static fields and the serialisation round trip (18 November; phases 2 and 3)
 
@@ -72,21 +73,75 @@ missed by six rounds and is now found; `tests/test_interproc.py`. The Python eng
   timed folder by folder the new code is not slower (CWE-78 19 s against 21 s, CWE-89 303 s
   against 439 s), so that run was the machine, not the change.
 
+### Callbacks, Ruby and Kotlin, the Python worklist (18 November; phases 4 and 5)
+
+- **Functions passed as arguments** (phase 4). A summary has two new facts:
+  `JSummary.callbacks[(k, i)] = {j: taint}`, "calls its parameter k with parameter j's data as
+  argument i" (the taint's steps are the way inside), and `callback_sources[(k, i)]`, "calls it
+  with untrusted data of its own" (`wrap(fn)` returning `(req, res) => fn(req.query.cmd)`). A
+  call of a parameter is `fn(v)`, `f.accept(v)` / `f.Invoke(v)` (`FUNCTIONAL_METHODS`), `$fn($v)`,
+  `call_user_func($fn, $v)` or `yield`. At a call site the data goes to what was passed for k:
+  a parameter of the caller (the fact moves up: `twice(fn, v) { run(fn, v) }`), a lambda or
+  closure (lowered after the call, its parameters bound to `@cbarg(call, i, k)`, which reads the
+  env key `@cb:call:i:k`), or a function value, run there as a call (`run(exec, v)` is `exec(v)`
+  at the call site; a project function through its summary; a PHP callable string). Lambdas are
+  now lowered in Java (they were opaque), deferred after the call in C# (they were lowered before
+  it, with fresh parameters), lowered in PHP (closures were opaque) and in Python (`lambda` was
+  opaque, with its parameters renamed apart). Python's v2 engine has the same facts
+  (`Summary.callbacks`, `FunctionAnalysisV2.apply_callbacks`), with a synthetic call for a passed
+  function such as `os.system`.
+  Probes: `tests/probes/callbacks/` (JavaScript across files, Java `Consumer`, C# `Action`,
+  Python callback and lambda, PHP closure and callable string); `tests/test_callbacks.py`. The
+  default gate was unchanged by phase 4; JuiceShop and NodeGoat recall did not rise (0.842 and
+  1.0): their misses are not callbacks.
+- **A bug the worklist exposed** (`java_taint.summarise`): sink hits reached through `this` were
+  not de-duplicated, so a recursive pair added one hit per round and its summary never settled;
+  on Sinatra `render`/`render_ruby` ran 742 times each (47 s for the target, now 7 s).
+- **Ruby on tree-sitter** (`ir/lower_ruby.py`, `analyzers/ruby_taint.py`, `packs/ruby/`; the
+  grammar is the optional `opensast[ruby]`, `--engine ruby=pattern` keeps the regex engine).
+  Classes and modules by constant path, reopened classes joined, superclasses and included
+  modules as supertypes; a bare identifier is a local when the method assigns it, else a call
+  (`params`); implicit returns; blocks after the call (elements for `each`/`map`, else
+  `@cbarg`, `yield` calls the block); heredocs; backticks. `<ruby>` is a receiver-less call
+  (Kernel, controller helpers), `<any>` a receiver of unknown type. A SQL method given a hash,
+  a `["... ?", x]` array or `params.slice(...)` binds its values; `html_safe` and `constantize`
+  are sinks on their receiver; `render inline:` is SSTI; a record lookup (`User.find_by(...)`)
+  returns stored data; a route helper (`*_path`, `*_url`) is safe for redirects; signed and
+  encrypted cookies are trusted. The regex engine keeps its pattern and fallback findings
+  (untraced) for `.rb` files, and ERB views.
+  RailsGoat: recall 0.923 -> **0.929**, precision 1.0. The one new finding is
+  `app/models/benefits.rb:7`, `File.open("#{data_path}/#{file.original_filename}", "wb+")`, with
+  the upload traced from `params` in `benefit_forms_controller.rb:25`: a real path traversal the
+  labels did not list. On the owner's word (23 November) it is now a label in
+  `bench/labels/railsgoat.json`, and the baseline has the new RailsGoat and Healthy-sinatra
+  scores (`--write-baseline`). The command injection in `benefits.rb:15` is now a traced
+  CMDI-001 instead of the CMDI-002 fallback.
+  Healthy-sinatra 12 findings to 10, Healthy-jekyll 15 (unchanged). On semgrep-rules' Ruby
+  tests (`# ruleid:` / `# ok:` lines): 112 expected lines found against 88, 15 findings on ok
+  lines against 17.
+- **Kotlin on tree-sitter** (`ir/lower_kotlin.py`, `analyzers/kotlin_taint.py`; optional
+  `opensast[kotlin]`). Lowered to the Java structures and run with the Java packs: file classes
+  `<File>Kt` for top-level functions and properties, `object`/`companion object` as static
+  members, the primary constructor storing `val`/`var` parameters, Kotlin's types mapped to
+  Java's, `a.b` on a library type as the getter `getB()`, `Foo(x)` as `new Foo(x)`, `$x` and
+  `${...}` templates, `?:`, `!!`, `if`/`when`/`try` as values, lambdas in parentheses or trailing
+  (`forEach`/`map` elements, `let`/`also` the receiver, `it`), Kotlin's `toInt()` family as
+  numeric conversions, Spring parameter annotations as sources. No benchmark has Kotlin: probes
+  only (`tests/probes/kotlin/`), and a crash check on semgrep-rules' 14 Kotlin files.
+- **Python worklist.** Inside a recursive group (`python_callgraph.compute_summaries`) a member
+  is redone only when a member it calls changed, with a budget of `MAX_SCC_ROUNDS` runs per
+  member instead of four fixed rounds; on a ring of six functions 8 summary runs instead of 13.
+
 ### To-Do: the rest of the cross-function plan
 
-- [ ] **Callbacks, lambdas and closures** (phase 4, Part 3.1). Probes of 18 November miss all of:
-  `os.system` passed to a project function (Python), a lambda passed to a helper that calls
-  `f.accept(v)` (Java), `wrap(fn)` that calls `fn(req.query.cmd)` (JavaScript). Add a function
-  value to the IL (`FuncRef`), a summary fact "calls parameter i with parameter j", and run the
-  passed function at the call site (as a sink when it is one, else through its summary).
-  JavaScript first, then Java and C# lambdas and delegates, Python callbacks and decorators, PHP
-  closures. Done when the three probes are found and JuiceShop / NodeGoat recall rise with no
-  precision drop.
-- [ ] **Ruby and Kotlin on tree-sitter** (phase 5). Both run on the regex engine, which reports
-  `system("ls " + c)` as a pattern with no trace and follows nothing across files. A lowering of
-  a few hundred lines each, like `lower_go.py`; Ruby first (RailsGoat). After phase 4.
-- [ ] **Python engine worklist.** `python_analyzer.SUMMARY_ROUNDS` still runs fixed rounds; apply
-  the same worklist as `JavaProject.summarise_all`.
+- [x] **Callbacks, lambdas and closures** (phase 4): done, above. Left: Python decorators
+  (`@with_cmd def view(cmd)`), method references (`Runtime.getRuntime()::exec`, `::foo`),
+  functions stored in fields or containers and called later, and a callback's return value
+  flowing back into the callee.
+- [x] **Ruby and Kotlin on tree-sitter** (phase 5): done, above. Left: ERB views (`<%= raw x %>`
+  with the controller's `@x`), Rails strong-parameter mass assignment as a flow, Kotlin
+  extension functions, Ktor's request API, a Kotlin benchmark target.
+- [x] **Python engine worklist**: done, above (the v1 fallback engine keeps its rounds).
 - [ ] **Benchmark Java under 70 s.** The summary phase fell from 119 s to 47 s; most of what is
   left is the final per-method analysis (trace sharing and caps in `apply_summaries`, plan 1.6).
 - [ ] **Static fields elsewhere.** Go package variables, JavaScript module-level variables shared

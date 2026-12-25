@@ -2128,7 +2128,7 @@
      "precision": 1.0
     },
     "path": {
-     "TP": 1,
+     "TP": 2,
      "FP": 0,
      "FN": 0,
      "TN": 0,
@@ -2168,11 +2168,11 @@
      "precision": 1.0
     },
     "_overall": {
-     "TP": 12,
+     "TP": 13,
      "FP": 0,
      "FN": 1,
      "TN": 0,
-     "recall": 0.923,
+     "recall": 0.929,
      "precision": 1.0
     },
     "acl:_unlabelled_findings": {
@@ -3208,10 +3208,6 @@
      "findings": 1,
      "per10k": 1.48
     },
-    "SAST-CODE-001": {
-     "findings": 2,
-     "per10k": 2.96
-    },
     "SAST-CRYPTO-001": {
      "findings": 1,
      "per10k": 1.48
@@ -3229,8 +3225,8 @@
      "per10k": 8.89
     },
     "_overall": {
-     "findings": 12,
-     "per10k": 17.77,
+     "findings": 10,
+     "per10k": 14.81,
      "loc": 6752,
      "test_loc": 13791,
      "test_findings": 6,

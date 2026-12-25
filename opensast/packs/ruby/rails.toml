@@ -1,0 +1,112 @@
+# OpenSAST model pack (Ruby): Rails and Sinatra request data, ActiveRecord queries, responses.
+# "<ruby>" is a method called without a receiver (Kernel, or a controller's own helpers:
+# params, redirect_to); "<any>" is a receiver of unknown type (most Ruby values).
+
+[pack]
+name = "ruby-rails"
+language = "ruby"
+description = "Rails and Sinatra: params, request, cookies; ActiveRecord string queries; redirects, raw HTML."
+
+# -- request data ---------------------------------------------------------------------------------
+
+[[source]]
+types = ["<ruby>"]
+methods = ["params", "cookies"]
+label = "HTTP request data ({method})"
+
+[[returns]]
+types = ["<ruby>"]
+methods = ["request"]
+returns = "ActionDispatch::Request"
+
+[[source]]
+types = ["ActionDispatch::Request"]
+methods = ["params", "parameters", "query_parameters", "request_parameters", "path_parameters", "POST", "GET", "body",
+           "raw_post", "query_string", "headers", "cookies", "cookie_jar", "env", "url", "original_url", "fullpath",
+           "original_fullpath", "path", "referer", "referrer", "user_agent", "authorization", "host", "base_url",
+           "form_data?", "media_type", "content_type", "accept"]
+label = "HTTP request data (request.{method})"
+
+# -- ActiveRecord: SQL text -----------------------------------------------------------------------
+# A hash (where(name: x)) or a placeholder array (where(["name = ?", x])) is bound, not
+# interpolated: the engine skips those (ruby_taint.RubyFunctionAnalysis.model_sinks).
+
+[[sink]]
+types = ["ActiveRecord::Base", "ActiveRecord::Relation", "<any>"]
+methods = ["where", "rewhere", "not", "order", "reorder", "group", "having", "select", "reselect", "joins", "from",
+           "pluck", "exists?", "find_by_sql", "count_by_sql", "lock", "update_all", "delete_all", "destroy_all",
+           "find_by", "calculate", "minimum", "maximum", "sum", "average", "optimizer_hints", "in_order_of"]
+args = [0]
+category = "sql"
+label = "ActiveRecord {method}()"
+
+[[sink]]
+types = ["<any>"]
+methods = ["execute", "exec_query", "exec_update", "exec_delete", "exec_insert", "select_all", "select_one",
+           "select_value", "select_values", "select_rows", "query", "find_by_sql"]
+args = [0]
+category = "sql"
+label = "SQL {method}()"
+
+[[returns]]
+types = ["ActiveRecord::Base", "ActiveRecord::Relation"]
+methods = ["where", "rewhere", "order", "reorder", "group", "having", "select", "joins", "from", "limit", "offset",
+           "includes", "eager_load", "preload", "references", "distinct", "none", "unscoped", "all", "lock"]
+returns = "ActiveRecord::Relation"
+
+[[sanitizer]]
+types = ["ActiveRecord::Base", "<any>", "<ruby>"]
+methods = ["sanitize_sql", "sanitize_sql_array", "sanitize_sql_for_conditions", "sanitize_sql_for_order",
+           "sanitize_sql_like", "quote", "quote_string", "quote_column_name", "quote_table_name"]
+safe_for = ["sql"]
+
+[subtypes]
+"ActiveRecord::Relation" = ["<any>"]
+# the base classes a Rails app defines (app/models/application_record.rb), for a tree without them
+"ApplicationRecord" = ["ActiveRecord::Base"]
+"ApplicationController" = ["ActionController::Base"]
+
+# -- responses ------------------------------------------------------------------------------------
+
+[[sink]]
+types = ["<ruby>"]
+methods = ["redirect_to", "redirect"]
+args = [0]
+category = "redirect"
+label = "{method}()"
+
+[[sink]]
+types = ["<ruby>"]
+methods = ["raw"]
+args = [0]
+category = "xss"
+label = "raw() (unescaped HTML)"
+
+[[sink]]
+types = ["<ruby>"]
+methods = ["send_file"]
+args = [0]
+category = "path"
+label = "send_file()"
+
+[[sanitizer]]
+types = ["<ruby>", "ERB::Util", "CGI", "Rack::Utils"]
+methods = ["h", "html_escape", "html_escape_once", "escape_html", "escapeHTML", "sanitize", "strip_tags",
+           "escape_javascript", "j", "json_escape"]
+safe_for = ["xss"]
+
+# -- request values that are strings or arrays of them: the usual helpers keep the data -----------
+
+[[propagator]]
+types = ["<any>"]
+methods = ["require", "permit", "fetch", "dig", "values", "values_at", "to_h", "to_hash", "to_unsafe_h", "slice",
+           "except", "merge", "with_indifferent_access", "presence", "classify", "camelize", "underscore", "titleize",
+           "humanize", "pluralize", "singularize", "parameterize", "tableize", "demodulize", "dasherize", "squish",
+           "truncate"]
+
+# cookies.signed[:x] / cookies.encrypted[:x]: the server signed or encrypted the value, so the
+# client cannot choose it
+[[sanitizer]]
+types = ["<any>"]
+methods = ["signed", "encrypted"]
+safe_for = "all"

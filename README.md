@@ -360,14 +360,15 @@ JwtBearer, OpenID Connect), PHP (firebase/php-jwt), Go (golang-jwt) and Ruby (ru
 | **JavaScript / TypeScript** | `.js .jsx .mjs .cjs .ts .tsx .mts .cts` | tree-sitter parse lowered to the same IL; modules (`require`, `import`), TypeScript annotations, classes, callbacks lowered in place | as Java above, plus module-typed calls, project modules across files, constructor functions, NoSQL query objects |
 | Vue, Svelte | `.vue .svelte` | lexer + JavaScript regex rule pack | through assignments in source order, reset at function boundaries |
 | **Java** | `.java` | tree-sitter parse lowered to the same IL; types from declarations, imports, `new`, casts and the packs | the Python v2 solver: flow-sensitive, constants, branch pruning, per-index lists and per-key maps; type-aware models; summaries across files, through interfaces and overloads |
-| Kotlin, Scala, Groovy, JSP (best effort) | `.kt .scala .groovy .jsp` | lexer + regex rule pack | through assignments in source order |
+| **Kotlin** (with `pip install "opensast[kotlin]"`) | `.kt .kts` | tree-sitter parse lowered to the Java structures; the Java packs apply (Kotlin calls the same libraries); properties as Java getters (`req.queryString` is `getQueryString()`), top-level functions by package, `Foo(x)` as `new Foo(x)`, string templates, trailing lambdas | as Java above. Without the optional grammar (or with `--engine kotlin=pattern`): the Java regex rule pack |
+| Scala, Groovy, JSP (best effort) | `.scala .groovy .jsp` | lexer + regex rule pack | through assignments in source order |
 | **C#** | `.cs` | tree-sitter parse lowered to the same IL; namespaces, `using`, properties, ASP.NET entry points | as Java above, plus properties as sources and sinks and block-scoped locals |
 | Razor views | `.cshtml .razor` | lexer + regex rule pack | through assignments in source order |
 | ASP.NET Web Forms | `.aspx .ascx .master .asmx .ashx .asax .svc` | C# and VB.NET rules over inline code | same |
 | VB.NET / classic ASP | `.vb .asp .vbs .vbhtml` | case-insensitive VB rule pack | same |
 | **PHP** | `.php .phtml .inc ...` | tree-sitter parse lowered to the same IL; superglobals, functions, classes, includes as sinks | as Java above, plus PHP's checks (`in_array`, `preg_match`, `filter_var`, `is_numeric`), `sprintf` conversions and quoting context |
 | **Go** (with `pip install "opensast[go]"`) | `.go` | tree-sitter parse lowered to the same IL; packages by directory, struct methods and embedding, several results, inline handlers (`func(w, r) {...}`) | as Java above, across packages; net/http, gin, echo, fiber, chi, gorilla/mux, httprouter, database/sql, sqlx, GORM, pgx. Without the optional grammar (or with `--engine go=pattern`): the regex rule pack |
-| Ruby | usual extensions | lexer + regex rule pack | through assignments in source order |
+| **Ruby** (with `pip install "opensast[ruby]"`) | `.rb .rake` | tree-sitter parse lowered to the same IL; classes and modules by constant path (reopened classes joined), `include`d modules, implicit returns, blocks, `yield`, heredocs, backtick commands | as Java above, across files; Rails and Sinatra (`params`, `request.*`, `cookies`), ActiveRecord string queries (a hash or a `"... ?"` array is bound), `redirect_to`, `send_file`, `constantize`, `html_safe`, `Marshal`/`YAML`, Open3. Without the optional grammar (or with `--engine ruby=pattern`): the regex rule pack. ERB views stay with the regex rule pack |
 | **C / C++** (with `pip install "opensast[c]"`) | `.c .h .cpp .cc .hpp ...` | tree-sitter parse lowered to the same IL; object-like macros expanded, the non-Windows branch of `#ifdef _WIN32`, global and `static` functions, C++ classes and namespaces | as Java above, plus out-parameter sources (`recv`, `fgets`, `read`, `scanf`), copies (`strcpy`, `sprintf`), project functions that fill a caller's buffer, virtual calls, divisors and sizes with bounds and non-zero checks. Without the optional grammars (or with `--engine c=pattern`): the regex rule pack with its numeric-taint mode |
 | **Rust** | `.rs` | same; actix/axum extractors are sources | same |
 | Config | Dockerfile, GitHub/GitLab CI, Kubernetes/Compose YAML, HTML, `web.config`, Spring properties, `php.ini`, `AndroidManifest.xml` | per-format checks | n/a |
@@ -1065,10 +1066,12 @@ a JWT refresh token made with `RandomStringUtils`. There are no analysis errors.
 
 Cost: Benchmark Java (2,767 files) takes about 55 s against 20 s with the regex engine.
 
-Limits: no types for generics' element types, lambdas and method references are opaque,
-reflection is not followed, and an object's fields are tracked as one value (a constructor
-that stores untrusted data, or a getter that returns a field, passes on the whole object, not
-per field as in the Python engine). Kotlin, Scala, Groovy and JSP stay on the regex engine.
+Limits: no types for generics' element types, method references are opaque (lambdas are
+lowered after the call that receives them, since 0.14), reflection is not followed, and an
+object's fields are tracked as one value (a constructor that stores untrusted data, or a
+getter that returns a field, passes on the whole object, not per field as in the Python
+engine). Kotlin has its own frontend on this engine (see Languages); Scala, Groovy and JSP
+stay on the regex engine.
 
 ### The C# engine (tree-sitter)
 
@@ -1293,6 +1296,8 @@ opensast/
     lower_php.py          tree-sitter PHP -> the same IL
     lower_js.py           tree-sitter JavaScript/TypeScript -> the same IL (modules, classes, callbacks in place)
     lower_go.py           tree-sitter Go -> the same IL (per-file parts of packages, receivers, function literals)
+    lower_ruby.py         tree-sitter Ruby -> the same IL (classes and modules, blocks, implicit returns, heredocs)
+    lower_kotlin.py       tree-sitter Kotlin -> the Java structures (file classes, properties, templates, lambdas)
   analyzers/
     python_analyzer.py    Python driver, shared sink logic, pattern rules, the v1 engine (--engine python=v1)
     python_taint_v2.py    taint solver over the IL control-flow graph, with constants and checks (default)
@@ -1303,6 +1308,8 @@ opensast/
     php_taint.py          PHP engine on java_taint: superglobals, functions, PHP's checks, quoting context
     js_taint.py           JavaScript engine on java_taint: module types, project modules, <any> sinks, NoSQL checks
     go_taint.py           Go engine on java_taint: packages by directory, import paths, response writers
+    ruby_taint.py         Ruby engine on java_taint: constant paths, <ruby>/<any> calls, bound SQL, receiver sinks
+    kotlin_taint.py       Kotlin engine on java_taint with the Java packs: package functions, property getters
     lexer.py              length-preserving comment/string masking for other languages
     generic_analyzer.py   regex-driven taint + pattern engine
     languages.py          rule packs for JS/TS, Java, C#, ASPX, VB.NET, PHP, Go, Ruby, C/C++, Rust
@@ -1365,7 +1372,7 @@ python -m unittest discover -s tests -v
 | NIST PHP XSS/SQL injection suite 2022 (a 1,955-case sample of the 248,592-case suite), `--only SARD-PHP-2022` | recall 85%, precision 92%, Benchmark score 0.83 (XSS 0.81, SQL injection 0.87) |
 | NIST Juliet Java 1.3 (27 CWE folders, 12,781 bad and 12,781 good cases), `--only Juliet-Java` | recall 65%, precision 96%, Benchmark score 0.62. The injection CWEs (SQL, OS command, LDAP, XPath, XSS, path traversal, open redirect, format string, reflection, settings) score 0.92 each with no false positives; numeric-input CWEs (400, 789) and hard-coded credentials (256, 259, 321) score 0 |
 | NIST Juliet C/C++ 1.3 (28 CWE folders), `--only Juliet-C` | recall 11%, precision 53%, Benchmark score 0.01: C and C++ are on the regex engine, which finds `gets` (CWE-242, 1.00), double free (0.29) and use after free (0.31) but not taint from sockets, files or the environment |
-| OWASP RailsGoat (Ruby, hand-labelled) | 11 of 12 intended bugs found, precision 100% (regex engine) |
+| OWASP RailsGoat (Ruby, hand-labelled) | 13 of 14 labelled bugs found with the Ruby engine, precision 100%; the 14th label (23 November) is the path traversal through an upload's `original_filename` in `app/models/benefits.rb:7`, which the engine traces from the controller's `params` |
 | GoVWA (Go, hand-labelled) | 6 of 6, precision 100% with the Go engine, including the SQL injection that crosses two packages (the regex engine: 1 of 6) |
 | OWASP Benchmark Python 0.1 (1,230 cases) | recall 93%, precision 85%, Benchmark score 0.72 (0.30 in 0.4.0, 0.23 in 0.3.0) |
 | PyGoat, DVPWA, DSVW (hand-labelled, `bench/labels/`) | 15 of 16, 3 of 3 and 11 of 21 intended bugs found |
@@ -1383,10 +1390,14 @@ python -m unittest discover -s tests -v
 
 OpenSAST is meant to be readable and hackable, not to replace CodeQL or Semgrep. In Python
 it sees common checks in `if` conditions and constant branches, but not validation done in a
-loop or a helper that returns a boolean. Java, C#, PHP, JavaScript and TypeScript get the same solver (see above); in JavaScript,
-a closure passed to a project function is not run with the values that function passes it,
-and HTML contexts (template engines, JSX attributes) are not modelled. Java lambdas are not
-lowered (C# lambdas are). Minified JavaScript is skipped unless `--include-minified`. Elsewhere it tracks only simple assignments,
+loop or a helper that returns a boolean. Java, C#, PHP, JavaScript, TypeScript, Go, C/C++, Ruby and Kotlin get the same solver (see
+above). A function passed as an argument is followed: a summary records "calls its parameter
+k with parameter j's data" (or with its own untrusted data), so `run(exec, v)`,
+`withCmd(req, c => exec(c))`, a Java `Consumer`, a C# `Action`, a PHP closure or callable
+string, a Ruby block given to a method that `yield`s and a Python callback or lambda are
+analysed with what the callee passes them. HTML contexts (template engines, JSX attributes)
+are not modelled; Python decorators, method references and functions stored in fields and
+called later are not followed. Minified JavaScript is skipped unless `--include-minified`. Elsewhere it tracks only simple assignments,
 does not see checks, and treats a container as tainted as soon as any element is. It models
 a limited set of framework APIs. Treat findings as leads to review, and an empty
 report as "nothing found", not "secure".

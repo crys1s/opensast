@@ -220,8 +220,14 @@ class PHPLowerer(JavaLowerer):
             self.php_try(s)
         elif t == "return_statement":
             value = s.named_children[0] if s.named_children else None
-            self.emit(Return(self.expr(value) if value is not None else Const(None)), jnode(s))
-            self.edge(self.cur, self.fn.exit)
+            v = self.expr(value) if value is not None else Const(None)
+            if self.ret_stack:                               # a return inside a closure lowered after its call
+                target, result = self.ret_stack[-1]
+                self.emit(Assign(result, v, label="closure result", quiet=True), jnode(s))
+                self.edge(self.cur, target)
+            else:
+                self.emit(Return(v), jnode(s))
+                self.edge(self.cur, self.fn.exit)
             self.dead()
         elif t == "break_statement":
             if self.loop_stack:
@@ -403,25 +409,28 @@ class PHPLowerer(JavaLowerer):
             obj = self.expr(e.child_by_field_name("object"))
             nm = e.child_by_field_name("name")
             method = name_of(nm) if nm is not None and nm.type == "name" else "?"
-            ops = self.arguments(e.child_by_field_name("arguments"))
+            ops, later = self.arguments(e.child_by_field_name("arguments")), self._later
             tmp = self.temp()
             self.emit(Call(tmp, method, ops, receiver=obj, method=method), jnode(e))
+            self.closures_after(later, tmp)
             return Var(tmp)
         if t == "scoped_call_expression":
             scope = name_of(e.child_by_field_name("scope"))
             nm = e.child_by_field_name("name")
             method = name_of(nm) if nm is not None else "?"
-            ops = self.arguments(e.child_by_field_name("arguments"))
+            ops, later = self.arguments(e.child_by_field_name("arguments")), self._later
             tmp = self.temp()
             self.emit(Call(tmp, f"{scope}::{method}", ops, receiver=Var(f"::{scope}"), method=method), jnode(e))
+            self.closures_after(later, tmp)
             return Var(tmp)
         if t == "object_creation_expression":
             cls_node = next((c for c in e.named_children if c.type in ("name", "qualified_name")), None)
             ty = name_of(cls_node) or "?"
             args = next((c for c in e.named_children if c.type == "arguments"), None)
-            ops = self.arguments(args)
+            ops, later = self.arguments(args), self._later
             tmp = self.temp()
             self.emit(Call(tmp, ty, ops, method="<init>", new=True), jnode(e))
+            self.closures_after(later, tmp)
             self.fn.temp_types[tmp] = ty
             return Var(tmp)
         if t in CONSTRUCTS:
@@ -578,21 +587,60 @@ class PHPLowerer(JavaLowerer):
             self.emit(Build(tmp, "list", tuple(values)), jnode(e))
         return Var(tmp)
 
+    _later: list = []
+
     def arguments(self, args) -> tuple:
-        out = []
+        """Argument operands. A closure among them is a placeholder; ``self._later`` has them,
+        (position, node), for ``closures_after``."""
+        out, later = [], []
         for a in (args.named_children if args is not None else []):
             if a.type == "argument":
                 kids = [c for c in a.named_children if c.type != "name" or len(a.named_children) == 1]
-                out.append(self.expr(kids[-1]) if kids else Const(None))
+                if kids and kids[-1].type in CLOSURES:
+                    later.append((len(out), kids[-1]))
+                    out.append(Const(None))
+                else:
+                    out.append(self.expr(kids[-1]) if kids else Const(None))
             elif a.type == "variadic_placeholder":
                 continue
             else:
                 out.append(self.expr(a))
+        self._later = later
         return tuple(out)
+
+    def closures_after(self, later, dst: str):
+        """Closures passed to a call, lowered after it as code that may run: each parameter is
+        bound to ``@cbarg(dst, i, k)``, what the callee calls it with; ``return`` leaves the
+        closure. ``use ($x)`` names the caller's variables, which are this function's."""
+        for k, node in later:
+            self._nclosure = getattr(self, "_nclosure", 0) + 1
+            result = f"closure@{self._nclosure}"
+            after = self.block("after closure")
+            body = self.block("closure")
+            self.edge(self.cur, body)
+            self.edge(self.cur, after)                       # it may not run at all
+            self.cur = body
+            saved_loops, self.loop_stack = self.loop_stack, []
+            self.ret_stack.append((after, result))
+            try:
+                for i, (pname, _ty) in enumerate(_params(node)):
+                    tmp = self.temp()
+                    self.emit(Call(tmp, "@cbarg", (Var(dst), Const(i), Const(k)), method="@cbarg"), jnode(node))
+                    self.emit(Assign(pname, Var(tmp), label="$" + pname, quiet=True), jnode(node))
+                b = node.child_by_field_name("body")
+                if b is not None and b.type == "compound_statement":
+                    self.suite(self.block_of(b))
+                elif b is not None:                          # fn($x) => expr
+                    self.emit(Assign(result, self.expr(b), label="closure result", quiet=True), jnode(b))
+                self.edge(self.cur, after)
+            finally:
+                self.ret_stack.pop()
+                self.loop_stack = saved_loops
+            self.cur = after
 
     def php_call(self, e) -> Operand:
         f = e.child_by_field_name("function")
-        ops = self.arguments(e.child_by_field_name("arguments"))
+        ops, later = self.arguments(e.child_by_field_name("arguments")), self._later
         tmp = self.temp()
         if f is not None and f.type in ("name", "qualified_name"):
             nm = name_of(f).lstrip("\\")
@@ -600,6 +648,7 @@ class PHPLowerer(JavaLowerer):
             # list($a, $b) = ... and compact()/extract() are not modelled
         else:                                             # $f(...), call_user_func-like
             self.emit(Call(tmp, "?", (self.expr(f),) + ops, method="?"), jnode(e))
+        self.closures_after(later, tmp)
         return Var(tmp)
 
     def store(self, left, v: Operand, at, right=None):
@@ -652,6 +701,9 @@ def _unparen(n):
     while n is not None and n.type == "parenthesized_expression" and n.named_children:
         n = n.named_children[0]
     return n
+
+
+CLOSURES = ("anonymous_function", "arrow_function", "anonymous_function_creation_expression")
 
 
 def _var(n) -> str:
