@@ -8,12 +8,12 @@ app.get('/a', (req, res) => {
 });
 app.get('/b', (req, res) => {
   withCmd(req, c => {
-    console.log(c);
+    res.json({ c });
   });
 });
 app.get('/c', wrap(c => {
   exec("ls");
 }));
 app.get('/d', (req, res) => {
-  twice(console.log, req.query.cmd);
+  twice(parseInt, req.query.cmd);
 });

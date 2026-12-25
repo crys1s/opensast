@@ -1,4 +1,4 @@
-"""SARIF 2.1.0 output, accepted by GitHub code scanning, Azure DevOps, GitLab and most IDEs."""
+"""SARIF 2.1.0 output, accepted by most CI/CD platforms, code-scanning dashboards and IDEs."""
 from __future__ import annotations
 
 import json

@@ -158,6 +158,31 @@ class JSummary:
                 tuple(sorted((k, tuple(sorted(t.sanitized))) for k, t in self.callback_sources.items())))
 
 
+_WRAPPED_TYPE = re.compile(r"(?:[\w.]+\.)?(?:Optional|Nullable|List|MutableList|Set|Collection|Iterable|IEnumerable|Array)"
+                           r"<(.*)>$")
+_NUMBER_TYPES = {"int", "long", "short", "byte", "double", "float", "Int", "Long", "Short", "Byte", "Double", "Float",
+                 "Integer", "BigInteger", "BigDecimal", "OptionalInt", "OptionalLong", "OptionalDouble"}
+# types the framework parses the request text into, that cannot carry an injection
+_PARSED_TYPES = {"boolean", "Boolean", "char", "Character", "UUID", "Guid", "LocalDate", "LocalDateTime", "LocalTime",
+                 "Instant", "OffsetDateTime", "OffsetTime", "ZonedDateTime", "Year", "YearMonth", "MonthDay",
+                 "Duration", "Period", "DayOfWeek", "Month"}
+
+
+def element_type(written: str) -> str:
+    """``Optional<Long>``, ``List<UUID>``, ``Long?``, ``int[]`` -> the type of one value. An array of
+    bytes or characters is text, so it stays an array."""
+    t = re.sub(r"\s+", "", written or "")
+    while True:
+        t = t.rstrip("?")
+        m = _WRAPPED_TYPE.match(t)
+        if m:
+            t = m.group(1)
+        elif t.endswith("...") or (t.endswith("[]") and t[:-2].lower() not in ("byte", "char")):
+            t = t[:-3] if t.endswith("...") else t[:-2]
+        else:
+            return t
+
+
 class _Module:
     """What the shared reporting code needs of a file: its path, lines and (unused) aliases."""
     def __init__(self, unit: JavaUnit):
@@ -192,6 +217,7 @@ class JavaProject:
     LIST_TYPES = LIST_TYPES
     MAP_TYPES = MAP_TYPES
     NUMERIC_TYPES = NUMERIC_TYPES
+    LOOKUP_TYPES: frozenset = frozenset()                # map types whose slots are not tracked (JavaScript's Map)
     NORMALISING = JAVA_NORMALISING
     RECORD_LOOKUP = None                                 # a compiled pattern of ORM lookup methods
     STRING_TYPE = "java.lang.String"
@@ -246,9 +272,8 @@ class JavaProject:
         return self._replaces
 
     def _compute_replaces(self) -> Set[str]:
-        """Regex-engine rules this engine takes over in .java files: the taint rule of every
-        category the Java packs have a sink for, and the "dynamically built argument"
-        fallbacks of those categories. Categories without a modelled sink stay with regex."""
+        """Pattern rules this engine takes over in its files: those that share an id with a category
+        the packs have a sink for, which the taint analysis reports more precisely."""
         cats = {s.category for sinks in self.model.sinks.values() for s in sinks}
         out = {rules.TAINT_RULE_FOR[c] for c in cats if c in rules.TAINT_RULE_FOR}
         from .languages import BY_EXTENSION
@@ -261,6 +286,9 @@ class JavaProject:
         # this engine tracks as taint (PHP's include rule) is replaced like the taint rules
         tracked = {rules.TAINT_RULE_FOR[c] for c in cats - set(self.scoped_categories) if c in rules.TAINT_RULE_FOR}
         tracked |= fallbacks
+        # the denial-of-service patterns find other flaws than the taint rules that share their ids:
+        # a regular expression that backtracks ((a+)+), a request body without a size limit
+        tracked -= {"SAST-DOS-001", "SAST-DOS-002"}
         return out - ({pr.rule_id for pr in spec.patterns} - tracked)
 
     def add_properties(self, path: str, text: str):
@@ -720,9 +748,25 @@ class JavaProject:
                     label = self.model.param_sources.get(aname)
                     if label and pname:
                         label = label.replace("{param}", pname)
-                        env[pname] = Taint(label, (TraceStep(self.unit_of[id(m.cls)].path, p.start_point[0] + 1,
-                                                             p.start_point[1] + 1, f"source: {label}"),))
+                        ty = p.child_by_field_name("type")
+                        t = self.bound(m, ty.text.decode("utf-8", "replace") if ty is not None else "", Taint(
+                            label, (TraceStep(self.unit_of[id(m.cls)].path, p.start_point[0] + 1,
+                                              p.start_point[1] + 1, f"source: {label}"),)))
+                        if t is not None:
+                            env[pname] = t
         return env
+
+    def bound(self, m: JavaMethod, written: str, t: Taint) -> Optional[Taint]:
+        """A request value the framework converts to the parameter's declared type first: a number
+        is still an attacker-chosen size, a UUID, date, boolean or enum constant is not free text."""
+        name = element_type(written)
+        simple = name.rsplit(".", 1)[-1]
+        cls = self.class_for(self.resolve(self.unit_of[id(m.cls)], m.cls, name))
+        if cls is not None:                              # the project's own type, whatever its name
+            return None if cls.kind == "enum" else t
+        if simple in _NUMBER_TYPES:
+            return t.sanitize(set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"})
+        return None if simple in _PARSED_TYPES else t
 
     def _where(self, m: JavaMethod) -> str:
         return f"{self.unit_of[id(m.cls)].path}: {m.qualname}"
@@ -1150,6 +1194,7 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
 
     def scan_locals(self):
         super().scan_locals()
+        self.normalised = set()                          # Python's list has resolve(): Path.resolve() only joins
         assigned: Dict[str, list] = {}
         for ins in self.fn.instructions():
             if isinstance(ins, il.Assign) and isinstance(ins.src, il.Var):
@@ -1160,6 +1205,9 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
         self.loop_branches = {id(b.instrs[-1]) for b in self.fn.blocks
                               if b.note in ("loop header", "loop condition") and b.instrs and
                               isinstance(b.instrs[-1], il.Branch)}
+
+    def ends_here(self, b) -> bool:
+        return False
 
     def loop_bound(self, ins: il.Branch):
         """``for (i = 0; i < n; i++)`` with ``n`` a number the attacker chose (CWE-400)."""
@@ -1478,6 +1526,10 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
                 out.append((d.ops[0] == "!=", x, ("sanitize", set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS
                                                     | {"numeric"})))
         if isinstance(d, il.Call) and d.receiver is not None and len(d.args) == 1:
+            if d.method in ("startsWith", "StartsWith"):     # f.normalize() ... f.startsWith(base)
+                var = self.contained(d.receiver)
+                if var and self.val(d.args[0]) is None and self.cval(d.args[0]) not in ("", "/", "\\", "."):
+                    out.append((True, var, ("sanitize", {"path"})))
             if d.method in self.p.EQUALS:                    # x.equals("literal") / "literal".equals(x)
                 a, b = d.receiver, d.args[0]
                 ca, cb = self.cval(a), self.cval(b)
@@ -1493,7 +1545,44 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
                     out.append((False, var, ("sanitize", GUARD_SUBSTRINGS[v])))
         return out
 
+    PATH_VIEWS = {"toPath", "toFile", "toString", "toAbsolutePath", "getPath", "getAbsolutePath", "getAbsoluteFile"}
+
+    def contained(self, op) -> Optional[str]:
+        """The variable whose normalised path ``op`` is: ``f`` assigned from ``normalize()``, or
+        ``f.getCanonicalPath()`` / ``Path.GetFullPath(f)`` written in the check itself."""
+        normal = False
+        for _ in range(6):
+            if not isinstance(op, il.Var):
+                return None
+            if not op.is_temp:
+                return op.name if normal or op.name in self.normalised else None
+            d = self.fn.defs.get(op.name)
+            if not isinstance(d, il.Call):
+                return None
+            if d.method in self.p.NORMALISING:
+                normal = True
+                if d.args:                                   # Path.GetFullPath(f), path.resolve(f), realpath
+                    if len(d.args) > 1:
+                        return None
+                    op = d.args[0]
+                    continue
+            elif d.method not in self.PATH_VIEWS or d.args:
+                return None
+            op = d.receiver
+        return None
+
     # -- calls -------------------------------------------------------------------------------
+
+    def map_lookup(self, ins: il.Call, arg_t):
+        """``ALLOWED.get(key)`` / ``getOrDefault(key, d)``: one of the map's own values (or the
+        default), never the key."""
+        if ins.receiver is None or ins.method not in ("get", "getOrDefault") or not 1 <= len(ins.args) <= 2:
+            return False, None
+        rt = self.p.receiver_type(self.method, ins.receiver, self.types)
+        if rt not in self.p.MAP_TYPES and rt not in self.p.LOOKUP_TYPES:
+            return False, None
+        t = merge(self.deep(ins.receiver), arg_t[1] if len(arg_t) == 2 else None)
+        return True, t.step(self.ts(ins.node, f"through {ins.method}()")) if t is not None else None
 
     def container_call(self, ins: il.Call, arg_t):
         """Java collection methods mapped onto the solver's list and dict slots."""
@@ -1591,7 +1680,9 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
                 receiver_t = self.this_taint()
             self.bind(ins.dst, self.apply_summaries(ins, callees, receiver_t, arg_t))
             return
-        result = self.library_call(ins, receiver_t, arg_t)
+        looked_up, result = self.map_lookup(ins, arg_t)
+        if not looked_up:
+            result = self.library_call(ins, receiver_t, arg_t)
         self.bind(ins.dst, result)
         self.write_through(ins, arg_t)
         v = self.fold_call(ins, ins.name or "")

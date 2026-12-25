@@ -92,8 +92,12 @@ class KotlinProject(JavaProject):
                 label = self.model.param_sources.get(a)
                 if label:
                     label = label.replace("{param}", pname)
-                    env[pname] = Taint(label, (TraceStep(unit.path, p.start_point[0] + 1, p.start_point[1] + 1,
-                                                         f"source: {label}"),))
+                    ty = lower_kotlin.first(p, "user_type", "nullable_type")
+                    t = self.bound(m, ty.text.decode("utf-8", "replace") if ty is not None else "", Taint(
+                        label, (TraceStep(unit.path, p.start_point[0] + 1, p.start_point[1] + 1,
+                                          f"source: {label}"),)))
+                    if t is not None:
+                        env[pname] = t
                     break
         return env
 

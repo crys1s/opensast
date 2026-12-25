@@ -70,7 +70,7 @@ def parser():
             import tree_sitter_kotlin
             from tree_sitter import Language, Parser
         except ImportError as exc:
-            raise TreeSitterMissing('OpenSAST\'s Kotlin engine needs tree-sitter-kotlin: pip install "opensast[kotlin]"') \
+            raise TreeSitterMissing('OpenSAST\'s Kotlin engine needs tree-sitter-kotlin: pip install --force-reinstall opensast') \
                 from exc
         _PARSER = Parser(Language(tree_sitter_kotlin.language()))
     return _PARSER
@@ -746,6 +746,9 @@ def _class(n, pkg: str, outer: Optional[JavaClass], out: List[JavaClass], static
     fqn = f"{outer.fqn}.{name}" if outer is not None else (f"{pkg}.{name}" if pkg else name)
     kind = "interface" if any(not c.is_named and text(c) == "interface" for c in n.children) else \
         ("object" if n.type in ("object_declaration", "companion_object") else "class")
+    if n.type == "class_declaration" and re.search(r"\benum\b", text(first(n, "modifiers")) if first(n, "modifiers")
+                                                   is not None else text(n)[:200].split("class", 1)[0]):
+        kind = "enum"
     superclass, interfaces = None, []
     deleg = first(n, "delegation_specifiers")
     specs = [c for c in kids(deleg)] if deleg is not None else [c for c in ks if c.type == "delegation_specifier"]

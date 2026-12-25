@@ -21,8 +21,8 @@ Go reuses the Java project model (``opensast.analyzers.java_taint``), with these
 * A struct literal ``T{A: x}`` is ``new T`` followed by a store to each named field; a map or
   slice literal is a container.
 
-The grammar (``tree-sitter-go``) is an optional install (``pip install "opensast[go]"``);
-without it Go is scanned by the regex engine as before.
+The grammar (``tree-sitter-go``) is an optional install (``pip install --force-reinstall opensast``);
+without it a scan stops and says how to reinstall.
 """
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def parser():
             import tree_sitter_go
             from tree_sitter import Language, Parser
         except ImportError as exc:
-            raise TreeSitterMissing('OpenSAST\'s Go engine needs tree-sitter-go: pip install "opensast[go]"') from exc
+            raise TreeSitterMissing('OpenSAST\'s Go engine needs tree-sitter-go: pip install --force-reinstall opensast') from exc
         _PARSER = Parser(Language(tree_sitter_go.language()))
     return _PARSER
 

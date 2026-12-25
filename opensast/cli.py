@@ -140,8 +140,8 @@ def _parser() -> argparse.ArgumentParser:
     an = s.add_argument_group("analysis: engines, threat model, models")
     an.add_argument("--engine", action="append", default=[], metavar="LANG=ENGINE",
                     help="pick the engine for a language (repeatable, or comma-separated): python=v2 (default) "
-                         "or python=v1 (the 0.4 engine, kept for one release); java, csharp, php and javascript "
-                         "have one engine, treesitter. `opensast engines` lists them")
+                         "or python=v1 (the 0.4 engine, kept for one release); every other language has "
+                         "one engine. `opensast engines` lists them")
     an.add_argument("--compare", action="store_true",
                     help="with --engine: scan with the default and the selected engine and print only the "
                          "findings that differ; exits 1 if there are any")
@@ -847,7 +847,7 @@ def _print_compare(diff: dict) -> int:
 
 def _print_engines() -> int:
     from importlib import util
-    from .engine import ENGINES, TREE_SITTER_LANGS
+    from .engine import ENGINES, NO_ENGINE, TREE_SITTER_LANGS
     grammars = {"java": ["tree_sitter_java"], "csharp": ["tree_sitter_c_sharp"], "php": ["tree_sitter_php"],
                 "javascript": ["tree_sitter_javascript", "tree_sitter_typescript"], "go": ["tree_sitter_go"],
                 "c": ["tree_sitter_c", "tree_sitter_cpp"], "ruby": ["tree_sitter_ruby"], "kotlin": ["tree_sitter_kotlin"]}
@@ -859,14 +859,8 @@ def _print_engines() -> int:
         shown = " ".join(exts) if len(" ".join(exts)) <= 36 else " ".join(exts[:6]) + " ..."
         print(f"{lang:<11} {', '.join(ENGINES[lang]):<24} {shown:<36} "
               f"{'tree-sitter grammar installed' if ok else 'grammar MISSING: pip install --force-reinstall opensast'}")
-    if "go" not in TREE_SITTER_LANGS:
-        print(f"{'go':<11} {'pattern':<24} {'.go':<36} lexer + regex; for the tree-sitter engine: "
-              'pip install "opensast[go]"')
-    for lang, ext, extra in (("ruby", ".rb", "ruby"), ("kotlin", ".kt", "kotlin")):
-        if lang not in TREE_SITTER_LANGS:
-            print(f"{lang:<11} {'pattern':<24} {ext:<36} lexer + regex; for the tree-sitter engine: "
-                  f'pip install "opensast[{extra}]"')
-    print(f"{'others':<11} {'pattern':<24} {'.vue .svelte .erb .scala .cshtml ...':<36} lexer + regex rule packs")
+    print()
+    print("not analysed (secrets are still checked): " + ", ".join(sorted(set(NO_ENGINE.values()), key=str.lower)))
     print()
     print("switch with --engine LANG=ENGINE, e.g. opensast scan . --engine python=v1")
     print("or in .opensast.toml:  [scan]  engine = [\"python=v1\"]")

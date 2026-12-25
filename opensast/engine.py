@@ -140,38 +140,36 @@ class ScanResult:
         }
 
 
-# Java, C#, PHP: tree-sitter engines (the regex taint engine for these languages is retired;
-# its pattern rules still run beside them). Python: v2 by default, v1 kept for one release.
+# Every language is analysed by a parser-based engine. The regex taint engine is retired for all of
+# them (24 December 2026); its simple pattern rules (weak ciphers, cookie flags) still run beside the
+# engines. Python: v2 by default, v1 kept for one release.
 JAVA_ENGINES = ("treesitter",)
 CSHARP_ENGINES = ("treesitter",)
 PHP_ENGINES = ("treesitter",)
 JAVASCRIPT_ENGINES = ("treesitter",)
-GO_ENGINES = ("treesitter", "pattern")
-C_ENGINES = ("treesitter", "pattern")
-RUBY_ENGINES = ("treesitter", "pattern")
-KOTLIN_ENGINES = ("treesitter", "pattern")
+GO_ENGINES = ("treesitter",)
+C_ENGINES = ("treesitter",)
+RUBY_ENGINES = ("treesitter",)
+KOTLIN_ENGINES = ("treesitter",)
 ENGINES = {"python": PYTHON_ENGINES, "java": JAVA_ENGINES, "csharp": CSHARP_ENGINES,
            "php": PHP_ENGINES, "javascript": JAVASCRIPT_ENGINES, "go": GO_ENGINES,
            "c": C_ENGINES, "ruby": RUBY_ENGINES, "kotlin": KOTLIN_ENGINES}   # the first is the default
 # language -> the file extensions its tree-sitter engine analyses
-TREE_SITTER_LANGS = {"java": (".java",), "csharp": (".cs",), "php": (".php", ".php3", ".php4", ".php5", ".phtml",
-                                                                     ".inc"),
-                     "javascript": (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")}
-# Go's grammar is an optional install (pip install "opensast[go]"): without it, or with
-# --engine go=pattern, Go stays with the regex engine
-from .ir import lower_go as _lower_go  # noqa: E402
-from .ir import lower_c as _lower_c  # noqa: E402
-from .ir import lower_ruby as _lower_ruby  # noqa: E402
-from .ir import lower_kotlin as _lower_kotlin  # noqa: E402
-if _lower_go.available():
-    TREE_SITTER_LANGS["go"] = (".go",)
-if _lower_c.available():                 # pip install "opensast[c]"
-    TREE_SITTER_LANGS["c"] = _lower_c.C_EXTS + _lower_c.CPP_EXTS
-if _lower_ruby.available():              # pip install "opensast[ruby]"; else Ruby stays with the regex engine
-    TREE_SITTER_LANGS["ruby"] = _lower_ruby.RUBY_EXTS
-if _lower_kotlin.available():            # pip install "opensast[kotlin]"; the Java packs apply
-    TREE_SITTER_LANGS["kotlin"] = _lower_kotlin.KOTLIN_EXTS
+from .analyzers.lexer import without_blobs  # noqa: E402
+from .ir.lower_c import C_EXTS, CPP_EXTS  # noqa: E402
+from .ir.lower_kotlin import KOTLIN_EXTS  # noqa: E402
+from .ir.lower_ruby import RUBY_EXTS  # noqa: E402
+TREE_SITTER_LANGS = {"java": (".java",), "csharp": (".cs",),
+                     "php": (".php", ".php3", ".php4", ".php5", ".php7", ".phtml", ".inc"),
+                     "javascript": (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"),
+                     "go": (".go",), "c": C_EXTS + CPP_EXTS, "ruby": RUBY_EXTS, "kotlin": KOTLIN_EXTS}
 EXT_LANG = {ext: lang for lang, exts in TREE_SITTER_LANGS.items() for ext in exts}
+# Source files no engine analyses: only the retired regex engine read them. They are still checked for
+# secrets, page scripts and authentication patterns, and every scan says how many there were.
+NO_ENGINE = {".rs": "Rust", ".scala": "Scala", ".groovy": "Groovy", ".jsp": "JSP", ".erb": "ERB", ".vue": "Vue",
+             ".svelte": "Svelte", ".cshtml": "Razor", ".razor": "Razor", ".vb": "VB.NET", ".vbhtml": "VB.NET",
+             ".vbs": "VBScript", ".asp": "classic ASP",
+             **{e: "ASP.NET Web Forms" for e in (".aspx", ".ascx", ".master", ".asmx", ".ashx", ".asax", ".svc")}}
 
 
 class _TreeSitterProjects:
@@ -201,7 +199,7 @@ class _TreeSitterProjects:
 
     def get(self, ext: str):
         lang = EXT_LANG.get(ext)
-        if lang is None or self.opts.secrets_only or self.opts.engines.get(lang) == "pattern":
+        if lang is None or self.opts.secrets_only:
             return None
         if lang not in self.projects:
             if lang == "go":
@@ -279,8 +277,10 @@ def language_of(path: str) -> Optional[str]:
     ext = os.path.splitext(name)[1]
     if ext in (".py", ".pyw"):
         return "python"
-    if ext in BY_EXTENSION:
-        return BY_EXTENSION[ext].name
+    if ext in EXT_LANG:
+        return EXT_LANG[ext]
+    if ext in NO_ENGINE:
+        return NO_ENGINE[ext]
     if ext in SECRET_ONLY_EXT or name in SECRET_ONLY_NAMES or name.startswith(".env") or \
             config_analyzer.kind_of(path) or deps.is_manifest(path):
         return "config"
@@ -495,6 +495,7 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
     found_secrets: List[secrets.Located] = []
     route_src: Dict[str, str] = {}
     route_cfg: Dict[str, str] = {}
+    not_analysed: Dict[str, List[str]] = {}
     prog.phase("reading and parsing files", len(files), "files")
     for full in files:
         rel = os.path.relpath(full, base).replace(os.sep, "/")
@@ -517,7 +518,7 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
             elif lang == "python":
                 project.add_file(rel, text)
             elif lang == "config":
-                raw.extend(config_analyzer.analyze(rel, text))
+                raw.extend(config_analyzer.analyze(rel, without_blobs(text)))
                 if full.lower().endswith(".properties") and typed.get(".java") is not None:
                     typed.get(".java").add_properties(rel, text)   # Properties.getProperty("k") is a constant
                 if deps.is_manifest(full):
@@ -529,16 +530,18 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
             elif lang == "javascript" and not opts.include_minified and minified(rel, text):
                 errors.append({"file": rel, "error": "skipped: minified or bundled JavaScript "
                                "(secrets still checked; --include-minified to analyse it)", "kind": "skipped"})
+            elif os.path.splitext(full)[1].lower() in NO_ENGINE:
+                not_analysed.setdefault(lang, []).append(rel)
             elif lang != "other":
                 ext = os.path.splitext(full)[1].lower()
-                found = GenericAnalyzer(BY_EXTENSION[ext], opts.local_sources).analyze(rel, text)
+                found = GenericAnalyzer(BY_EXTENSION.get(ext) or BY_EXTENSION["." + lang]).analyze(rel, without_blobs(text))
                 ts = typed.get(ext) if not full.lower().endswith(".d.ts") else None
                 if ts is not None:
-                    # the tree-sitter engine does the taint tracking; the regex engine keeps
-                    # its pattern rules (weak crypto, java.util.Random, cookie flags, ...)
+                    # the engine does the taint tracking; `found` has the pattern rules (weak
+                    # crypto, java.util.Random, cookie flags, ...)
                     ts.add_file(rel, text)
-                    keep = getattr(ts, "KEEP_UNTRACED", False)  # Ruby: the regex patterns and fallbacks stay
-                    found = [f for f in found if f.rule.id not in ts.replaces or (keep and not f.trace)]
+                    keep = getattr(ts, "KEEP_PATTERNS", False)  # Ruby: even for rules the engine tracks
+                    found = [f for f in found if keep or f.rule.id not in ts.replaces]
                 raw.extend(found)
             if not opts.secrets_only and os.path.splitext(full)[1].lower() in inline_scripts.EXTS:
                 js = inline_scripts.extract(text)            # DOM flows in the page's own <script> blocks
@@ -546,7 +549,7 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
                 if jsp is not None:
                     jsp.add_file(rel, js)
             if not opts.secrets_only:                     # auth, session, CSRF and SAML checks (auth_patterns.py)
-                raw.extend(auth_patterns.findings(rel, text, sources[rel], coverage=opts.coverage_rules))
+                raw.extend(auth_patterns.findings(rel, without_blobs(text), sources[rel], coverage=opts.coverage_rules))
             if (opts.scan_secrets or opts.secrets_only) and os.path.basename(full).lower() not in SECRET_SKIP_NAMES:
                 # Python's keyword=value secrets are found more precisely on the AST
                 found_secrets.extend(secrets.scan_text(rel, text, opts.detectors,
@@ -572,6 +575,10 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
     except Exception as exc:  # keep the findings of every other analyzer
         errors.append({"file": "<python>", "error": f"Python project analysis failed: {type(exc).__name__}: {exc}",
                        "kind": "error"})
+    for name, paths in sorted(not_analysed.items()):
+        errors.append({"file": paths[0] + (f" and {len(paths) - 1} more" if len(paths) > 1 else ""), "kind": "skipped",
+                       "error": f"not analysed: OpenSAST has no engine for {name} "
+                                f"({len(paths)} file{'s' if len(paths) > 1 else ''}; secrets were still checked)"})
     inventory = None
     if route_src:
         prog.phase(f"routes: inventory and access-control checks ({len(route_src):,} files)")

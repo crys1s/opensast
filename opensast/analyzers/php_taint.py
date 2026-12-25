@@ -481,6 +481,12 @@ class PHPFunctionAnalysis(JavaFunctionAnalysis):
         self.request_read = None                     # the first request parameter this function reads
         self._origin: Dict[str, str] = {}
 
+    def ends_here(self, b) -> bool:
+        """Laravel's ``abort(403)`` / ``dd()``, WordPress' ``wp_die()``: not when the project defines its own."""
+        last = b.instrs[-1] if b.instrs else None
+        return isinstance(last, il.Call) and last.receiver is None and id(last) not in self.p._calls and \
+            (last.method or "") in ("abort", "dd", "wp_die")
+
     def stops_here(self, b) -> bool:
         last = b.instrs[-1] if b.instrs else None
         return isinstance(last, il.Call) and last.receiver is None and (last.method or "") == "exit"

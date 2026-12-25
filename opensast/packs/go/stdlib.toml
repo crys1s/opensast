@@ -251,3 +251,38 @@ methods = ["ReadAll"]
 [[propagator]]
 types = ["encoding/base64.Encoding", "encoding/hex"]
 methods = ["DecodeString", "EncodeToString"]
+
+# -- from the retired regex engine ----------------------------------------------------------------
+
+[[sink]]
+types = ["log"]
+methods = ["Print", "Printf", "Println", "Fatal", "Fatalf", "Fatalln", "Panic", "Panicf", "Panicln"]
+args = "all"
+category = "log"
+label = "log.{method}()"
+
+[[sink]]
+types = ["github.com/go-ldap/ldap/v3", "github.com/go-ldap/ldap", "gopkg.in/ldap.v3", "gopkg.in/ldap.v2"]
+methods = ["NewSearchRequest"]
+args = [0, 6]
+category = "ldap"
+label = "ldap.NewSearchRequest()"
+
+[[sanitizer]]
+types = ["github.com/go-ldap/ldap/v3", "github.com/go-ldap/ldap", "gopkg.in/ldap.v3", "gopkg.in/ldap.v2"]
+methods = ["EscapeFilter", "EscapeDN"]
+safe_for = ["ldap"]
+
+[[sink]]
+types = ["github.com/antchfx/xmlquery", "github.com/antchfx/htmlquery", "github.com/antchfx/jsonquery"]
+methods = ["Find", "FindOne", "Query", "QueryAll", "FindEach"]
+args = [1]
+category = "xpath"
+label = "{method}() (XPath)"
+
+[[sink]]
+types = ["github.com/antchfx/xpath"]
+methods = ["Compile", "MustCompile"]
+args = [0]
+category = "xpath"
+label = "xpath.{method}()"

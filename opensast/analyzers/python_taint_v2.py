@@ -88,6 +88,9 @@ GUARD_SUBSTRINGS = {"..": {"path"}, "../": {"path"}, "..\\": {"path"}, "'": {"xp
 NORMALISING_CALLS = ("resolve", "realpath", "abspath", "normpath")
 CONTAINMENT_CHECKS = ("startswith", "is_relative_to")
 NORMALISING_TEXT = ("lower", "upper", "strip", "casefold")      # x.lower() is still "about" x
+# functions that raise or exit, so code after them does not run (when they fail a check, the rest passed it)
+NEVER_RETURN = {"flask.abort", "werkzeug.exceptions.abort", "quart.abort", "bottle.abort", "flask_restful.abort",
+                "flask_restx.abort", "flask_smorest.abort", "sys.exit", "os._exit", "os.abort"}
 CHARCLASS_CHECKS = ("isalnum", "isdigit", "isdecimal", "isnumeric", "isalpha")
 # Methods that put their argument into the object they are called on.
 MUTATORS = {"append", "appendleft", "extend", "insert", "add", "update", "setdefault", "write", "writelines"}
@@ -197,6 +200,18 @@ def join_consts(cstates: Dict[int, dict], block: il.BasicBlock, out: dict) -> bo
     return False
 
 
+def dict_names(body) -> set:
+    """Names these statements bind to dict displays, and to nothing else."""
+    yes, no = set(), set()
+    for n in body:
+        if isinstance(n, (ast.Assign, ast.AnnAssign)):
+            is_dict = isinstance(n.value, (ast.Dict, ast.DictComp))
+            for t in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                if isinstance(t, ast.Name):
+                    (yes if is_dict else no).add(t.id)
+    return yes - no
+
+
 class FunctionAnalysisV2(FunctionAnalysis):
     """Taint analysis of one function body over its CFG. Same interface as FunctionAnalysis:
     ``run()`` fills ``hits`` and ``return_taint``."""
@@ -281,6 +296,14 @@ class FunctionAnalysisV2(FunctionAnalysis):
         """True when ``b`` ends the whole run, not just this function (PHP's ``exit``)."""
         return False
 
+    def ends_here(self, b: il.BasicBlock) -> bool:
+        """True when the last thing ``b`` does is a call that never returns: ``abort(400)``."""
+        last = b.instrs[-1] if b.instrs else None
+        if not isinstance(last, il.Call) or not last.name:
+            return False
+        q = resolve(last.name, self.m.aliases) or ""
+        return q in NEVER_RETURN or q in ("exit", "quit") and q not in self.m.funcs
+
     # -- edges -------------------------------------------------------------------------------
 
     def out_edges(self, b: il.BasicBlock):
@@ -288,6 +311,11 @@ class FunctionAnalysisV2(FunctionAnalysis):
         taken. A branch on a known constant takes one side only; a branch on a check refines
         the state on the side where the check passed."""
         last = b.instrs[-1] if b.instrs else None
+        if self.ends_here(b):                    # only an enclosing try sees what happens next
+            for s in b.succs:
+                if s.note in ("exception dispatch", "except", "catch"):
+                    yield s, self.env, self.consts
+            return
         if not isinstance(last, il.Branch) or (last.on_true is None and last.on_false is None):
             for s in b.succs:
                 yield s, self.env, self.consts
@@ -730,6 +758,36 @@ class FunctionAnalysisV2(FunctionAnalysis):
             return merge(whole, *slots.values()) if key is _NO else whole
         return whole
 
+    def dict_get(self, ins: il.Call, arg_t) -> Tuple[bool, Optional[Taint]]:
+        """``ALLOWED.get(key, default)`` on a dict: one of its own values or the default, never the key."""
+        if ins.method != "get" or not 1 <= len(ins.args) <= 2 or not self.is_dict(ins.receiver):
+            return False, None
+        t = merge(self.deep(ins.receiver), arg_t[1] if len(arg_t) == 2 else None)
+        return True, t.step(self.ts(ins.node, "through get()")) if t is not None else None
+
+    def is_dict(self, op) -> bool:
+        """``op`` is a dict display, or a name only ever assigned one: here, at the top of this
+        module, in the class body (``self.NAMES``), or in the project module it is imported from."""
+        if not isinstance(op, il.Var):
+            return False
+        d = self.fn.defs.get(op.name) if op.is_temp else None
+        if d is not None:
+            if isinstance(d, il.LoadAttr) and isinstance(d.obj, il.Var) and d.obj.name in ("self", "cls") and self.cls:
+                body = next((n.body for n in self.m.tree.body if isinstance(n, ast.ClassDef) and n.name == self.cls), [])
+                return d.attr in dict_names(body)
+            return isinstance(d, il.Build) and d.kind == "dict"
+        local = [i for i in self.fn.instructions() if isinstance(i, il.Assign) and i.dst == op.name]
+        if local:
+            return all(isinstance(i.src, il.Var) and isinstance(self.fn.defs.get(i.src.name), il.Build) and
+                       self.fn.defs[i.src.name].kind == "dict" for i in local)
+        if op.name in self.params or op.name in self.env:
+            return False
+        if op.name in dict_names(self.m.tree.body):
+            return True
+        mod, _, name = (self.m.aliases.get(op.name) or "").rpartition(".")
+        other = self.p.find_module(mod) if mod else None
+        return other is not None and name in dict_names(other.tree.body)
+
     def container_call(self, ins: il.Call, arg_t) -> Tuple[bool, Optional[Taint]]:
         """Methods that read or write a container slot under a constant key, and methods that
         put a value into the object they are called on. Returns (handled, result)."""
@@ -737,7 +795,7 @@ class FunctionAnalysisV2(FunctionAnalysis):
             return False, None
         method, path = ins.method, self.slot_path(ins.receiver)
         if not path or (self.p.cg is not None and id(ins) in self.p.cg.calls):
-            return False, None
+            return self.dict_get(ins, arg_t)
         consts = [self.cval(a) for a in ins.args]
         n = self.consts.get(path + "#len")
         if method == "get" and 1 <= len(ins.args) <= 2 and consts[0] is not _NO:
@@ -746,6 +804,8 @@ class FunctionAnalysisV2(FunctionAnalysis):
             if key in slots:                     # d.get("k", default) / config.get(section, option)
                 default = arg_t[1] if len(arg_t) == 2 and key == (consts[0],) else None
                 return True, merge(slots[key], default)
+        if method == "get":
+            return self.dict_get(ins, arg_t)
         if method == "set" and len(ins.args) == 3 and consts[0] is not _NO and consts[1] is not _NO:
             t = arg_t[2]
             if t is not None:

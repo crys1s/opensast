@@ -194,3 +194,33 @@ methods = ["loadxml", "appendxml", "writeraw", "xml", "__construct"]
 args = [0]
 category = "xmli"
 label = "{type}::{method}() of XML built from strings"
+
+# -- from the retired regex engine ----------------------------------------------------------------
+
+[[sink]]
+functions = ["fsockopen", "pfsockopen", "stream_socket_client"]
+args = [0]
+category = "dest"
+label = "{method}()"
+
+[[sink]]
+functions = ["sleep", "usleep"]
+args = [0]
+category = "dos"
+label = "{method}()"
+
+[[sink]]
+functions = ["preg_match", "preg_match_all", "preg_replace", "preg_replace_callback", "preg_split", "preg_grep"]
+args = [0]
+category = "regex"
+label = "{method}() pattern"
+
+[[sanitizer]]
+functions = ["preg_quote"]
+safe_for = ["regex"]
+
+[[sink]]
+functions = ["mail", "mb_send_mail"]
+args = [0, 1, 3]
+category = "mail"
+label = "{method}()"

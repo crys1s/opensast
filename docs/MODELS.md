@@ -325,7 +325,7 @@ outputs (`exec`, `preg_match`, `parse_str`) itself.
 
 ## Go packs
 
-The Go engine (installed with `pip install "opensast[go]"`) reads packs with `language = "go"`,
+The Go engine reads packs with `language = "go"`,
 in `opensast/packs/go/` (`stdlib`, `web`, `databases`). The format is the Java one. Types are
 named by **import path**: a package's functions are methods of the package (`Command` on
 `os/exec`, `Vars` on `github.com/gorilla/mux`), and its types are `<import path>.<Type>`

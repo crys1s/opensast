@@ -165,3 +165,13 @@ def split_args(args: str) -> list:
             cur.append(ch)
     parts.append("".join(cur))
     return parts
+
+
+_BLOB = re.compile(r"[\w.\-+/=]{1000,}")
+
+
+def without_blobs(text: str) -> str:
+    """``text`` with runs of 1,000 or more word characters (embedded data, minified names) blanked
+    after their first 100, at the same length: no rule needs them, and patterns that start with
+    ``\\w*`` take quadratic time on them."""
+    return _BLOB.sub(lambda m: m.group(0)[:100] + " " * (len(m.group(0)) - 100), text)

@@ -1,0 +1,15 @@
+on: pull_request
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ github.event.pull_request.title }}"   # expect: SAST-CMDI-001
+      - name: nested
+        run: |
+          if true; then
+            title: "${{ github.event.pull_request.title }}"   # expect: SAST-CMDI-001
+          fi
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            console.log("${{ github.head_ref }}")   # expect: SAST-CMDI-001

@@ -25,6 +25,22 @@ detectors_mod = detectors
 _LOCALE_PATH = re.compile(r"(?:^|/)(?:locales?|i18n|l10n|lang|langs|translations?)/", re.I)
 
 
+# translation files: data under a locale directory, or named for one (messages_fr.properties, fi.po)
+_LOCALE_FILE = re.compile(
+    r"(?:^|/)(?:locales?|i18n|l10n|lang|langs|languages|translations?)/(?:[^/]+/)*[^/]+\.(?:ini|json|ya?ml|properties|toml|php|js|ts|xml)$|"
+    r"(?:^|/)(?:locales?|messages|strings|translations?)(?:[_.-][a-z]{2,3}(?:[_-][a-z0-9]{2,4})?)?\.(?:ini|json|ya?ml|properties|toml)$|"
+    r"\.(?:po|pot|arb|strings|xliff|xlf)$", re.I)
+
+
+def _ui_text(path: str, h: SecretHit) -> bool:
+    """``password=Salasana`` in a translation file: a label, not a credential. A long value of
+    letters and digits without spaces is still reported, and so is every provider's token."""
+    if h.detector.name != "Generic secret" or not _LOCALE_FILE.search(path.replace("\\", "/")):
+        return False
+    v = h.secret
+    return not (len(v) >= 16 and " " not in v and re.search(r"\d", v) and re.search(r"[A-Za-z]", v))
+
+
 @dataclass
 class Located:
     """A hit plus where it was found."""
@@ -47,6 +63,8 @@ def scan_text(path: str, text: str, detectors: Optional[List[Detector]] = None, 
         if h.detector.rule_id == detectors_mod.DEFAULT and (NON_PRODUCTION_PATH.search(unix) or
                                                             _LOCALE_PATH.search(unix)):
             continue   # documentation, tests and translations name defaults without using them
+        if _ui_text(path, h):
+            continue
         line = text.count("\n", 0, h.offset) + 1
         start = text.rfind("\n", 0, h.offset) + 1
         end = text.find("\n", h.offset)
@@ -70,6 +88,8 @@ def scan_git(target: str, detectors: Optional[List[Detector]] = None, branch: Op
             bare = chunk.path.rsplit("/", 1)[-1].lower().startswith(".env") or \
                 chunk.path.lower().endswith((".env", ".ini", ".cfg", ".conf", ".properties", ".toml", ".yml", ".yaml"))
             for h in find_secrets(chunk.text, detectors, generic=generic, bare_values=bare):
+                if _ui_text(chunk.path, h):
+                    continue
                 key = (h.detector.name, h.secret, chunk.path)
                 if key in seen:
                     # git log lists newest first: keep walking back to the commit that introduced it

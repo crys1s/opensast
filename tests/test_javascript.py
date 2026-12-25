@@ -66,7 +66,8 @@ app.get('/a', async (req, res) => {
   if (['a', 'b'].includes(mode)) { exec('run ' + mode); }
 });
 """
-        self.assertEqual(hits({"app.js": src}), set())
+        # " ".repeat(n) is no XSS, but the request does choose how much memory it takes
+        self.assertEqual(hits({"app.js": src}), {("app.js", 15, "SAST-DOS-001")})
 
     def test_callback_gets_the_call_result(self):
         src = EXPRESS + """const { exec } = require('child_process');

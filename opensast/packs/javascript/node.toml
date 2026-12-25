@@ -220,3 +220,49 @@ methods = ["recursive"]
 args = [0, 1, 2, 3]
 category = "proto"
 label = "merge.recursive()"
+
+# -- from the retired regex engine ----------------------------------------------------------------
+
+[[global]]
+names = ["console"]
+type = "console"
+
+[[sink]]
+types = ["console"]
+methods = ["log", "info", "warn", "error", "debug", "trace"]
+args = "all"
+category = "log"
+label = "console.{method}()"
+
+[[sink]]
+types = ["util"]
+methods = ["format"]
+args = [0]
+category = "fmt"
+label = "util.format()"
+
+[[sink]]
+functions = ["setTimeout", "setInterval"]
+args = [1]
+category = "dos"
+label = "{method}() delay"
+
+[[sink]]
+types = ["string", "<any>"]
+methods = ["repeat"]
+args = [0]
+category = "dos"
+label = "repeat() count"
+
+[[sink]]
+types = ["RegExp"]
+methods = ["<init>"]
+args = [0]
+category = "regex"
+label = "new RegExp()"
+
+[[sink]]
+functions = ["RegExp"]
+args = [0]
+category = "regex"
+label = "RegExp()"

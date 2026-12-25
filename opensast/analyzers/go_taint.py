@@ -235,4 +235,6 @@ class GoFunctionAnalysis(JavaFunctionAnalysis):
                             self.accepts("xss", t):
                         self.sink_reached(t, "xss", f"{pkg}.{ins.method}() to the HTTP response", ins.node)
                         break
-        return super().library_call(ins, receiver_t, arg_t)
+        t = super().library_call(ins, receiver_t, arg_t)
+        # log.Println(err.Error()): an error's text at most quotes the request
+        return t.sanitize({"log"}) if t is not None and ins.method == "Error" and not ins.args else t

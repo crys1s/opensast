@@ -362,9 +362,9 @@ tool that reports nothing has not proven the code safe.
 **Formats.**
 - *Text* for developers at a terminal.
 - *JSON* for scripts and dashboards.
-- *SARIF 2.1.0*, the OASIS standard that GitHub code scanning, Azure DevOps, GitLab,
-  SonarQube and the VS Code SARIF viewer all read. A good SARIF file carries rule metadata
-  (CWE tags, `security-severity` for GitHub's severity column), `codeFlows` (the taint trace,
+- *SARIF 2.1.0*, the OASIS standard that code-scanning dashboards, CI/CD platforms and IDE
+  viewers read. A good SARIF file carries rule metadata
+  (CWE tags, `security-severity` for a numeric severity), `codeFlows` (the taint trace,
   shown step by step in the UI), `partialFingerprints` (so the platform tracks an alert
   across commits) and suppressions. OpenSAST's SARIF is validated against the official schema
   in the test suite.
@@ -387,7 +387,7 @@ tool that reports nothing has not proven the code safe.
 - Treat SAST as one layer. Pair it with SCA (vulnerable dependencies), secrets scanning
   across git history, DAST (testing the running app), and code review.
 
-A ready-to-use GitHub Actions workflow is in `.github/workflows/sast.yml`. It runs the
+This repository's own pipeline, as an example, is in `.github/workflows/sast.yml`. It runs the
 scan, fails the build on high-severity findings, and uploads SARIF so findings appear as PR
 annotations and in the repository's Security tab.
 

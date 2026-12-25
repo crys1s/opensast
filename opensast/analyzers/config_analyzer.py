@@ -216,6 +216,31 @@ def kind_of(path: str) -> Optional[str]:
     return None
 
 
+_YAML_KEY = re.compile(r"^(?P<in>[ \t]*(?:-[ \t]+)*)[\"']?(?P<key>[\w.-]+)[\"']?[ \t]*:(?:[ \t]|$)")
+_CODE_KEYS = {"run", "script", "inlinescript", "args", "command", "cmd", "commands"}
+
+
+def expands_into_code(text: str, at: int) -> bool:
+    """Whether the workflow expression at ``at`` is under ``run:``, a ``script:`` input or the like,
+    where the runner pastes it into code. Under ``env:`` it reaches the script as data, and in
+    ``if:``, ``name:``, ``concurrency:`` or ``ref:`` it is a value of the workflow itself."""
+    lines = text[:text.find("\n", at) if "\n" in text[at:] else len(text)].split("\n")
+    m = _YAML_KEY.match(lines[-1])
+    if m and m.group("key").lower() in _CODE_KEYS:
+        return True
+    indent = len(m.group("in")) if m else len(lines[-1]) - len(lines[-1].lstrip())
+    for line in reversed(lines[:-1]):
+        if not line.strip():
+            continue
+        k = _YAML_KEY.match(line)
+        n = len(k.group("in")) if k else len(line) - len(line.lstrip())
+        if n < indent:
+            if k and k.group("key").lower() in _CODE_KEYS:
+                return True
+            indent = n
+    return False
+
+
 CHECKS = {
     "dockerfile": DOCKERFILE + SHELL,
     "workflow": WORKFLOW + SHELL,
@@ -257,6 +282,9 @@ def analyze(path: str, text: str) -> List[Finding]:
 
     for rx_, rule_id, message, conf, sev in CHECKS[kind]:
         for m in rx_.finditer(view):
+            if kind == "workflow" and rule_id == "SAST-CMDI-001" and "${{" in m.group(0) and \
+                    not expands_into_code(view, m.start()):
+                continue
             add(rule_id, m.start(), message, conf, sev)
 
     if kind == "dockerfile" and re.search(r"(?im)^\s*FROM\b", view) and not re.search(r"(?im)^\s*USER\s+\S+", view):

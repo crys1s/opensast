@@ -112,6 +112,7 @@ class JSProject(JavaProject):
     MAP_TYPES: set = set()
     NUMERIC_TYPES = {"number", "boolean", "bigint", "Number", "Boolean"}
     NORMALISING = ("resolve", "normalize", "realpathSync", "realpath")
+    LOOKUP_TYPES = frozenset({"Map", "WeakMap"})
     STRING_TYPE = "string"
     OBJECT_TYPE = "any"
     PROPERTIES_TYPE = "<none>"
@@ -624,6 +625,8 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
         self._sink_receiver = None
         if method in NOSQL_METHODS and ins.receiver is not None:
             self.nosql_objects(ins, rt)
+        if method == "search" and ins.receiver is not None and len(ins.args) > 1:
+            self.ldap_filter(ins)
         if ins.new and (rt or "").rsplit(".", 1)[-1].split("$")[0] in ("Response", "NextResponse") and len(arg_t) > 1:
             self.html_response(ins, arg_t)
         src = self.model_source(ancestors, method, node)
@@ -633,7 +636,8 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
             return None                                      # rows a query object selected: stored data
         static = ins.new or ins.receiver is None or (isinstance(ins.receiver, il.Var) and
                                                        ins.receiver.name.startswith("::"))
-        if not static and method in TEXT_ARGS and not any((a, method) in model.sinks for a in ancestors):
+        if not static and method in TEXT_ARGS and not any(
+                k.category != "dos" for a in ancestors for k in model.sinks.get((a, method), [])):
             # " ".repeat(n), s.slice(i, j): numbers pick from the string; only some arguments are text
             keep = TEXT_ARGS[method]
             everything = merge(receiver_t, *[t for i, t in enumerate(arg_t) if i in keep])
@@ -670,6 +674,23 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
                for anc in ancestors for s in model.sinks.get((anc, method), [])):
             result = result.sanitize({"xss"})
         return result.step(self.ts(node, f"through {name}()"))
+
+    def model_source(self, ancestors, member: str, node) -> Optional[Taint]:
+        """What a browser reads (``location``, ``window.name``) cannot forge a server's log."""
+        t = super().model_source(ancestors, member, node)
+        return t.sanitize({"log"}) if t is not None and not t.origin.startswith("HTTP request") else t
+
+    def ldap_filter(self, ins: il.Call):
+        """``client.search(base, {filter: `(uid=${x})`})``: ldapjs and its kin, whatever the client's type."""
+        op = ins.args[1]
+        d = self.fn.defs.get(op.name) if isinstance(op, il.Var) and op.is_temp else None
+        if not isinstance(d, il.Build) or d.kind != "dict":
+            return
+        n = self.fn.dict_sizes.get(op.name, 0)
+        for k, v in zip(d.parts[:n], d.parts[n:]):
+            t = self.deep(v) if isinstance(k, il.Const) and k.value == "filter" else None
+            if t is not None and not {"ldap", "numeric"} & t.sanitized:
+                self.sink_reached(t, "ldap", "an LDAP search filter", ins.node)
 
     def model_sinks(self, ancestors, member: str, arg_t, node, rt, ops=None):
         storing = getattr(self, "_storing", False)

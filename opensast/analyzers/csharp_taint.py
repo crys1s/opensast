@@ -245,7 +245,8 @@ class CSharpProject(JavaProject):
             if label is None and is_action:
                 ptype = self.resolve(self.unit_of[id(m.cls)], m.cls,
                                      lower_csharp.type_name(p.child_by_field_name("type")))
-                if ptype not in self.NUMERIC_TYPES and not _not_bound(ptype):
+                own = self.class_for((ptype or "").rstrip("?"))
+                if ptype not in self.NUMERIC_TYPES and not _not_bound(ptype) and (own is None or own.kind != "enum"):
                     label = f"HTTP request data (action parameter '{pname}')"
             if label:
                 env[pname] = Taint(label, (TraceStep(path, p.start_point[0] + 1, p.start_point[1] + 1,

@@ -1,6 +1,6 @@
 """The C/C++ tree-sitter engine (opensast/analyzers/c_taint.py): every `expect:` comment under
 tests/probes/c/vulnerable is reported on its line, the safe twins under tests/probes/c/safe
-produce no injection-class finding, and C falls back to the regex engine when asked to."""
+produce no injection-class finding."""
 import os
 import re
 import unittest
@@ -51,11 +51,6 @@ class CEngine(unittest.TestCase):
             unit = parse_unit("server.c", fh.read())
         self.assertEqual(unit.macros["RUN"], "system")      # the non-Windows branch
 
-    def test_pattern_engine_on_request(self):
-        r = scan(os.path.join(HERE, "vulnerable"), ScanOptions(engines={"c": "pattern"}, **OPTS))
-        found = {(f.file, f.line, f.rule.id) for f in r.findings}
-        self.assertNotIn(("handler.cpp", 16, "SAST-CMDI-001"), found)   # the virtual call needs the engine
-        self.assertIn(("server.c", 56, "SAST-CMDI-001"), found)         # the regex engine still runs
 
 
 if __name__ == "__main__":

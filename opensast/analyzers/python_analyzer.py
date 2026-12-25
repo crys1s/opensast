@@ -335,6 +335,58 @@ def is_route_handler(fn, aliases, model=None) -> bool:
     return False
 
 
+NUMBER_ANNOTATIONS = {"int", "float", "Decimal", "PositiveInt", "NonNegativeInt", "PositiveFloat", "conint"}
+PARSED_ANNOTATIONS = {"bool", "UUID", "UUID1", "UUID3", "UUID4", "UUID5", "date", "datetime", "time", "timedelta"}
+_WRAPPERS = {"Optional", "Annotated", "List", "list", "Set", "set", "Sequence", "Tuple", "tuple"}
+
+
+def route_value_kind(fn, param: str, m: "ModuleInfo") -> str:
+    """What the framework makes of a route parameter before the handler sees it: "number",
+    "parsed" (a UUID, a date, an enum constant: no free text) or "text".
+
+    Flask converts by the URL rule (``<int:n>``) and ignores annotations. FastAPI and its like
+    validate the annotation, so it counts only when no rule names the parameter in ``<>``."""
+    for dec in fn.decorator_list:
+        for a in (list(dec.args) + [k.value for k in dec.keywords] if isinstance(dec, ast.Call) else []):
+            if isinstance(a, ast.Constant) and isinstance(a.value, str):
+                rule = re.search(r"<(?:(\w+)(?:\([^)]*\))?:)?" + re.escape(param) + r">", a.value)
+                if rule:
+                    return {"int": "number", "float": "number", "uuid": "parsed"}.get(rule.group(1) or "", "text")
+    arg = next((a for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs if a.arg == param), None)
+    return _annotation_kind(arg.annotation, m) if arg is not None and arg.annotation is not None else "text"
+
+
+def _annotation_kind(ann, m: "ModuleInfo") -> str:
+    if isinstance(ann, ast.Constant):                    # "int", or the None of `int | None`
+        try:
+            return _annotation_kind(ast.parse(ann.value, mode="eval").body, m) if isinstance(ann.value, str) else "none"
+        except SyntaxError:
+            return "text"
+    if isinstance(ann, ast.BinOp):                       # int | None
+        return _join_kinds(_annotation_kind(ann.left, m), _annotation_kind(ann.right, m))
+    if isinstance(ann, ast.Subscript):
+        name = (dotted(ann.value) or "").rsplit(".", 1)[-1]
+        inner = ann.slice.value if type(ann.slice).__name__ == "Index" else ann.slice    # Python 3.8
+        parts = list(inner.elts) if isinstance(inner, ast.Tuple) else [inner]
+        if name == "Literal":
+            return "parsed"
+        if name == "Union":
+            return _join_kinds(*[_annotation_kind(p, m) for p in parts])
+        return _annotation_kind(parts[0], m) if name in _WRAPPERS and parts else "text"
+    name = dotted(ann) or ""
+    simple = name.rsplit(".", 1)[-1]
+    for c in m.tree.body:
+        if isinstance(c, ast.ClassDef) and c.name == name:
+            return "parsed" if any((dotted(b) or "").rsplit(".", 1)[-1] in ("Enum", "IntEnum", "StrEnum")
+                                   for b in c.bases) else "text"
+    return "number" if simple in NUMBER_ANNOTATIONS else "parsed" if simple in PARSED_ANNOTATIONS else "text"
+
+
+def _join_kinds(*kinds: str) -> str:
+    kinds = [k for k in kinds if k != "none"]
+    return "text" if not kinds or "text" in kinds else "number" if "number" in kinds else "parsed"
+
+
 SECRET_NAME = re.compile(
     r"(?:(?:^|[_.\-])(?i:pass(?:word|wd)?|pwd|secret|token|api_?key|apikey|access_?key|private_?key|"
     r"auth_?key|client_?secret|credentials?)(?i:_?(?:key|value|str|hash))?"
@@ -1063,8 +1115,12 @@ class PythonProject:
                     if p in ("self", "cls", "request", "req"):
                         continue
                     label = f"route parameter '{p}'"
-                    env[p] = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1,
-                                                     f"source: {label}"),))
+                    kind = route_value_kind(node, p, m)
+                    if kind == "parsed":
+                        continue
+                    t = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1, f"source: {label}"),))
+                    env[p] = t if kind != "number" else \
+                        t.sanitize(set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"})
             elif self.param_sources and not node.name.startswith("_"):
                 # the coverage pass: any caller may pass anything (low confidence; triage decides)
                 for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:

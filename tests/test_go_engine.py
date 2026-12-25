@@ -1,11 +1,9 @@
 """The Go tree-sitter engine (opensast/analyzers/go_taint.py): every `expect:` comment under
 tests/probes/go/vulnerable is reported on its line, the safe twins under tests/probes/go/safe
-produce no injection-class finding, and Go falls back to the regex engine when asked to or
-when the optional grammar is missing."""
+produce no injection-class finding."""
 import os
 import re
 import unittest
-from unittest import mock
 
 from opensast import engine, rules
 from opensast.engine import ScanOptions, scan
@@ -52,20 +50,6 @@ class GoEngine(unittest.TestCase):
     def test_no_engine_errors(self):
         self.assertFalse([e for e in self.vuln.errors + self.safe.errors if e["kind"] == "error"])
 
-    def test_pattern_engine_on_request(self):
-        r = scan(os.path.join(HERE, "vulnerable"), ScanOptions(scan_secrets=False, engines={"go": "pattern"}))
-        self.assertTrue(any(f.rule.id == "SAST-SQLI-001" for f in r.findings))      # the regex engine still runs
-        self.assertNotIn(("store/store.go", 14, "SAST-SQLI-001"),                     # but not across packages
-                         {(f.file, f.line, f.rule.id) for f in r.findings})
-
-
-class GoFallback(unittest.TestCase):
-    def test_without_the_grammar_go_uses_the_regex_engine(self):
-        langs = {k: v for k, v in engine.TREE_SITTER_LANGS.items() if k != "go"}
-        with mock.patch.object(engine, "EXT_LANG", {e: l for l, es in langs.items() for e in es}):
-            r = scan(os.path.join(HERE, "vulnerable"), ScanOptions(scan_secrets=False))
-        self.assertTrue(any(f.rule.id == "SAST-SQLI-001" for f in r.findings))
-        self.assertFalse([e for e in r.errors if e["kind"] == "error"])
 
 
 if __name__ == "__main__":

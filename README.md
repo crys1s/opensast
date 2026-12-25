@@ -10,7 +10,7 @@ model on Amazon Bedrock or the Anthropic API explains findings and suggests fixe
 summarises the report (`--ai-summary`), or reviews the findings against the code as an agent
 (`--review`).
 
-It covers 12 languages and 141 rules, including every CWE on the
+It covers 10 languages and 141 rules, including every CWE on the
 [Mend SAST CWE list](https://docs.mend.io/platform/latest/sast-cwe-list) for each language
 Mend lists. [docs/CWE_COVERAGE.md](docs/CWE_COVERAGE.md) has the full matrix.
 
@@ -175,9 +175,8 @@ pip install .                                        # from your checkout of Ope
 opensast scan . -f sarif -o opensast.sarif --fail-on high
 ```
 
-Upload `opensast.sarif` to GitHub code scanning (`github/codeql-action/upload-sarif`) to see
-findings on pull requests; `.github/workflows/sast.yml` in this repository does this. With a
-baseline, only new findings fail the build (`--baseline baseline.json`).
+Give `opensast.sarif` to your platform's code-scanning view to see findings on pull requests
+([CI/CD integration](#cicd-integration)). With a baseline, only new findings fail the build (`--baseline baseline.json`).
 
 ### 8. Optional: AI features on Amazon Bedrock
 
@@ -358,25 +357,27 @@ JwtBearer, OpenID Connect), PHP (firebase/php-jwt), Go (golang-jwt) and Ruby (ru
 |---|---|---|---|
 | **Python** | `.py` | real AST (`ast`) lowered to an IL with a control-flow graph; call graph with local types | flow- and field-sensitive, summaries across files, constant propagation, checks in `if` conditions, per-key containers |
 | **JavaScript / TypeScript** | `.js .jsx .mjs .cjs .ts .tsx .mts .cts` | tree-sitter parse lowered to the same IL; modules (`require`, `import`), TypeScript annotations, classes, callbacks lowered in place | as Java above, plus module-typed calls, project modules across files, constructor functions, NoSQL query objects |
-| Vue, Svelte | `.vue .svelte` | lexer + JavaScript regex rule pack | through assignments in source order, reset at function boundaries |
 | **Java** | `.java` | tree-sitter parse lowered to the same IL; types from declarations, imports, `new`, casts and the packs | the Python v2 solver: flow-sensitive, constants, branch pruning, per-index lists and per-key maps; type-aware models; summaries across files, through interfaces and overloads |
-| **Kotlin** (with `pip install "opensast[kotlin]"`) | `.kt .kts` | tree-sitter parse lowered to the Java structures; the Java packs apply (Kotlin calls the same libraries); properties as Java getters (`req.queryString` is `getQueryString()`), top-level functions by package, `Foo(x)` as `new Foo(x)`, string templates, trailing lambdas | as Java above. Without the optional grammar (or with `--engine kotlin=pattern`): the Java regex rule pack |
-| Scala, Groovy, JSP (best effort) | `.scala .groovy .jsp` | lexer + regex rule pack | through assignments in source order |
+| **Kotlin** | `.kt .kts` | tree-sitter parse lowered to the Java structures; the Java packs apply (Kotlin calls the same libraries); properties as Java getters (`req.queryString` is `getQueryString()`), top-level functions by package, `Foo(x)` as `new Foo(x)`, string templates, trailing lambdas | as Java above |
 | **C#** | `.cs` | tree-sitter parse lowered to the same IL; namespaces, `using`, properties, ASP.NET entry points | as Java above, plus properties as sources and sinks and block-scoped locals |
-| Razor views | `.cshtml .razor` | lexer + regex rule pack | through assignments in source order |
-| ASP.NET Web Forms | `.aspx .ascx .master .asmx .ashx .asax .svc` | C# and VB.NET rules over inline code | same |
-| VB.NET / classic ASP | `.vb .asp .vbs .vbhtml` | case-insensitive VB rule pack | same |
 | **PHP** | `.php .phtml .inc ...` | tree-sitter parse lowered to the same IL; superglobals, functions, classes, includes as sinks | as Java above, plus PHP's checks (`in_array`, `preg_match`, `filter_var`, `is_numeric`), `sprintf` conversions and quoting context |
-| **Go** (with `pip install "opensast[go]"`) | `.go` | tree-sitter parse lowered to the same IL; packages by directory, struct methods and embedding, several results, inline handlers (`func(w, r) {...}`) | as Java above, across packages; net/http, gin, echo, fiber, chi, gorilla/mux, httprouter, database/sql, sqlx, GORM, pgx. Without the optional grammar (or with `--engine go=pattern`): the regex rule pack |
-| **Ruby** (with `pip install "opensast[ruby]"`) | `.rb .rake` | tree-sitter parse lowered to the same IL; classes and modules by constant path (reopened classes joined), `include`d modules, implicit returns, blocks, `yield`, heredocs, backtick commands | as Java above, across files; Rails and Sinatra (`params`, `request.*`, `cookies`), ActiveRecord string queries (a hash or a `"... ?"` array is bound), `redirect_to`, `send_file`, `constantize`, `html_safe`, `Marshal`/`YAML`, Open3. Without the optional grammar (or with `--engine ruby=pattern`): the regex rule pack. ERB views stay with the regex rule pack |
-| **C / C++** (with `pip install "opensast[c]"`) | `.c .h .cpp .cc .hpp ...` | tree-sitter parse lowered to the same IL; object-like macros expanded, the non-Windows branch of `#ifdef _WIN32`, global and `static` functions, C++ classes and namespaces | as Java above, plus out-parameter sources (`recv`, `fgets`, `read`, `scanf`), copies (`strcpy`, `sprintf`), project functions that fill a caller's buffer, virtual calls, divisors and sizes with bounds and non-zero checks. Without the optional grammars (or with `--engine c=pattern`): the regex rule pack with its numeric-taint mode |
-| **Rust** | `.rs` | same; actix/axum extractors are sources | same |
+| **Go** | `.go` | tree-sitter parse lowered to the same IL; packages by directory, struct methods and embedding, several results, inline handlers (`func(w, r) {...}`) | as Java above, across packages; net/http, gin, echo, fiber, chi, gorilla/mux, httprouter, database/sql, sqlx, GORM, pgx |
+| **Ruby** | `.rb .rake` | tree-sitter parse lowered to the same IL; classes and modules by constant path (reopened classes joined), `include`d modules, implicit returns, blocks, `yield`, heredocs, backtick commands | as Java above, across files; Rails and Sinatra (`params`, `request.*`, `cookies`), ActiveRecord string queries (a hash or a `"... ?"` array is bound), `redirect_to`, `send_file`, `constantize`, `html_safe`, `Marshal`/`YAML`, Open3 |
+| **C / C++** | `.c .h .cpp .cc .hpp ...` | tree-sitter parse lowered to the same IL; object-like macros expanded, the non-Windows branch of `#ifdef _WIN32`, global and `static` functions, C++ classes and namespaces | as Java above, plus out-parameter sources (`recv`, `fgets`, `read`, `scanf`), copies (`strcpy`, `sprintf`), project functions that fill a caller's buffer, virtual calls, divisors and sizes with bounds and non-zero checks |
 | Config | Dockerfile, GitHub/GitLab CI, Kubernetes/Compose YAML, HTML, `web.config`, Spring properties, `php.ini`, `AndroidManifest.xml` | per-format checks | n/a |
 | Dependencies | `requirements*.txt`, `poetry.lock`, `Pipfile.lock`, `package.json`, `package-lock.json`, `yarn.lock`, `go.mod`, `pom.xml`, `build.gradle`, `Gemfile.lock`, `composer.json/.lock`, `Cargo.toml/.lock`, `packages.config`, `*.csproj` | built-in advisory list, optional OSV.dev lookup | n/a |
 | Any text file (`.env`, YAML, JSON, Terraform, shell, ...) | | secrets | n/a |
 
+**Not analysed:** Rust, VB.NET, VBScript and classic ASP, ASP.NET Web Forms, Razor, JSP, Scala, Groovy, ERB,
+Vue and Svelte. Only the regex engine read them, and it is retired (24 December 2026); they come back as the
+main engine learns them. Such files are still checked for secrets, and a scan ends with a warning that names
+each language it did not analyse, so an empty report is not mistaken for a clean one.
+
+Simple pattern rules (weak ciphers, cookie flags, disabled certificate checks) run beside the engine of
+every supported language.
+
 Modelled frameworks: Flask, Django, FastAPI, Express/Koa, Node's http, the browser DOM, jQuery, React, Angular, Spring (`@RequestParam` etc.),
-servlets, ASP.NET (`[FromQuery]` etc.), Laravel, Rails, net/http, gin/echo/mux, actix-web, axum.
+servlets, ASP.NET (`[FromQuery]` etc.), Laravel, Rails, net/http, gin/echo/mux.
 
 ## Dependency checks
 
@@ -510,14 +511,20 @@ language    engines (default first)  files                                status
 python      v2, v1                   .py                                  built in (ast)
 java        treesitter               .java                                tree-sitter grammar installed
 csharp      treesitter               .cs                                  tree-sitter grammar installed
-php         treesitter               .php .php3 .php4 .php5 .phtml .inc   tree-sitter grammar installed
+php         treesitter               .php .php3 .php4 .php5 .php7 .phtml ... tree-sitter grammar installed
 javascript  treesitter               .js .jsx .mjs .cjs .ts .tsx ...      tree-sitter grammar installed
-go          treesitter, pattern      .go                                  tree-sitter grammar installed
-others      pattern                  .vue .svelte .rb .kt .cshtml ...     lexer + regex rule packs
+go          treesitter               .go                                  tree-sitter grammar installed
+c           treesitter               .c .h .cc .cpp .cxx .hpp ...         tree-sitter grammar installed
+ruby        treesitter               .rb .rake                            tree-sitter grammar installed
+kotlin      treesitter               .kt .kts                             tree-sitter grammar installed
+
+not analysed (secrets are still checked): ASP.NET Web Forms, classic ASP, ERB, Groovy, JSP, Razor, Rust, Scala, Svelte, VB.NET, VBScript, Vue
+
+switch with --engine LANG=ENGINE, e.g. opensast scan . --engine python=v1
+or in .opensast.toml:  [scan]  engine = ["python=v1"]
+pattern rules (weak crypto, cookie flags, ...) run beside every engine
 ```
 
-Go's grammar is optional: `pip install "opensast[go]"` adds it; without it the `go` line says how to
-install it and `.go` files are scanned by the regex rule pack, as before.
 
 ## Agentic review (optional)
 
@@ -821,12 +828,44 @@ opensast compare report.html --semgrep semgrep.json --triage-delta --triage-budg
 
 It uses the `[triage]` settings and the triage cache, so a re-run on unchanged code costs nothing.
 
-## CI integration
+## CI/CD integration
 
-`.github/workflows/sast.yml` runs the tests and the scan, fails the build on high-severity
-findings, and uploads SARIF to GitHub code scanning. Findings then appear as pull request
-annotations with the step-by-step data flow, and in the Security tab. `.pre-commit-hooks.yaml`
-provides a pre-commit hook.
+OpenSAST is a command that reads files, writes reports and sets an exit code, so it runs on any
+CI/CD system that can start Python 3.9+ or a container. It needs no plugin, server, account or
+token, and no network once it is installed.
+
+```sh
+pip install ./opensast                   # your checkout or wheel; every language's engine comes with it
+opensast scan . -f sarif -o opensast.sarif -f json -o opensast.json -f html -o opensast.html \
+    --baseline .opensast-baseline.json --fail-on high
+```
+
+| The pipeline needs | OpenSAST gives |
+|---|---|
+| Pass or fail | exit code `0`: nothing at or above `--fail-on`; `1`: at least one such finding; `2`: the scan could not run |
+| Results in the platform's UI | `-f sarif`: SARIF 2.1.0, with the data flow and stable fingerprints |
+| A page to keep as a build artifact | `-f html`, or `-f markdown` for a merge-request comment |
+| Data for a script or dashboard | `-f json` |
+| Readable logs | `--progress log`, `--log-file FILE` |
+
+Reports are written before the exit code is set. Keep them when the step fails (most systems have
+an "always" or "even on failure" setting), because that is when they are needed.
+
+**Rolling it out.**
+1. Report only: `--fail-on never`. Read the findings, suppress or fix them.
+2. Accept today's backlog: `opensast scan . --write-baseline .opensast-baseline.json`, and commit
+   the file.
+3. Gate on new findings: `--baseline .opensast-baseline.json --fail-on critical`, then `high`.
+
+**In a container.** The image has every engine: `docker build -t opensast .`, then
+`docker run --rm -v "$PWD:/src" opensast scan /src -f sarif -o /src/opensast.sarif`. It runs as an
+unprivileged user (uid 10001), which must be able to write to the mounted folder.
+
+**Secrets in new commits.** `opensast secrets . --git --since-commit BASE_SHA` checks what a branch
+adds; it needs the history, so turn off shallow cloning for that step.
+
+**Before the pipeline.** `.pre-commit-hooks.yaml` provides hooks for the pre-commit framework.
+`.github/workflows/` is this repository's own pipeline, not something OpenSAST depends on.
 
 ## Docker
 
@@ -1027,9 +1066,8 @@ for a browser), unless the mapping `produces` JSON, XML or plain text.
    in a cookie is not mistaken for weak randomness. `new java.util.Random()` stays a pattern
    rule.
 
-The regex engine keeps its pattern rules (weak ciphers and hashes written as literals,
-`java.util.Random`, cookie flags), whose findings are merged per line with the engine's, and
-the taint rules of categories the Java packs have no sink for.
+Pattern rules run beside the engine (weak ciphers and hashes written as literals,
+`java.util.Random`, cookie flags), and their findings are merged per line with the engine's.
 
 OWASP Benchmark Java 1.2, Benchmark score (true-positive rate minus false-positive rate) per
 category:
@@ -1071,7 +1109,7 @@ lowered after the call that receives them, since 0.14), reflection is not follow
 object's fields are tracked as one value (a constructor that stores untrusted data, or a
 getter that returns a field, passes on the whole object, not per field as in the Python
 engine). Kotlin has its own frontend on this engine (see Languages); Scala, Groovy and JSP
-stay on the regex engine.
+are not analysed.
 
 ### The C# engine (tree-sitter)
 
@@ -1352,8 +1390,7 @@ change is needed.
 
 **Adding a rule.** Add the `Rule` to `opensast/rules.py` and a category for it in
 `TAINT_RULE_FOR`. Then either add sinks with that category to a pack, a pattern check to
-`python_analyzer.py`, or a `Sink`, `Sanitizer` or `PatternRule` to the language pack in
-`languages.py`. Finally, add a vulnerable line and a safe line to `samples/` and an
+`python_analyzer.py`, or a `PatternRule` to the language's rules in `languages.py`. Finally, add a vulnerable line and a safe line to `samples/` and an
 assertion to `tests/test_scanner.py`.
 
 ## Testing and measured accuracy
@@ -1371,14 +1408,14 @@ python -m unittest discover -s tests -v
 | NIST Juliet C# 1.3 (19 CWE folders, 7,206 bad and 7,206 good cases), `--only Juliet-CSharp` | recall 95%, precision 100% (no false positives), Benchmark score 0.95; the misses are flow variants 68 (static field shared between classes) and 75 (serialised data) |
 | NIST PHP XSS/SQL injection suite 2022 (a 1,955-case sample of the 248,592-case suite), `--only SARD-PHP-2022` | recall 85%, precision 92%, Benchmark score 0.83 (XSS 0.81, SQL injection 0.87) |
 | NIST Juliet Java 1.3 (27 CWE folders, 12,781 bad and 12,781 good cases), `--only Juliet-Java` | recall 65%, precision 96%, Benchmark score 0.62. The injection CWEs (SQL, OS command, LDAP, XPath, XSS, path traversal, open redirect, format string, reflection, settings) score 0.92 each with no false positives; numeric-input CWEs (400, 789) and hard-coded credentials (256, 259, 321) score 0 |
-| NIST Juliet C/C++ 1.3 (28 CWE folders), `--only Juliet-C` | recall 11%, precision 53%, Benchmark score 0.01: C and C++ are on the regex engine, which finds `gets` (CWE-242, 1.00), double free (0.29) and use after free (0.31) but not taint from sockets, files or the environment |
+| NIST Juliet C/C++ 1.3 (28 CWE folders), `--only Juliet-C` | recall 31%, precision 83%, Benchmark score 0.24 with the C engine (15 November; 0.01 with the retired regex engine) |
 | OWASP RailsGoat (Ruby, hand-labelled) | 13 of 14 labelled bugs found with the Ruby engine, precision 100%; the 14th label (23 November) is the path traversal through an upload's `original_filename` in `app/models/benefits.rb:7`, which the engine traces from the controller's `params` |
 | GoVWA (Go, hand-labelled) | 6 of 6, precision 100% with the Go engine, including the SQL injection that crosses two packages (the regex engine: 1 of 6) |
 | OWASP Benchmark Python 0.1 (1,230 cases) | recall 93%, precision 85%, Benchmark score 0.72 (0.30 in 0.4.0, 0.23 in 0.3.0) |
 | PyGoat, DVPWA, DSVW (hand-labelled, `bench/labels/`) | 15 of 16, 3 of 3 and 11 of 21 intended bugs found |
 | `samples/vulnerable` (8 languages, 14 files) | every planted bug found, including cross-file Python flows and C out-parameter flows |
 | `samples/safe` | 0 findings (2 intentionally suppressed) |
-| `samples/cwe/*` (12 languages) | every CWE the Mend list requires for that language is reported (`tests/test_cwe_owasp.py`) |
+| `samples/cwe/*` (9 languages) | every CWE the Mend list requires for that language is reported (`tests/test_cwe_owasp.py`) |
 | Go `net/http` sources (stdlib, 200+ files) | 80 findings, mostly test handlers that echo the request; no crashes |
 | DVWA PHP sources (36 files) | finds command injection, SQLi, open redirect and upload bugs at the low/medium/high levels. Known misses: XSS and file inclusion, whose sink is in a different file, and sessions as a source. Known false positives: allow-list validation in `exec/impossible.php` and `upload/impossible.php` |
 | OWASP Juice Shop, DVNA, OWASP NodeGoat (hand-labelled) | 16 of 19, 6 of 6 and 9 of 9 intended injection bugs found; precision 70%, 86% and 100% |

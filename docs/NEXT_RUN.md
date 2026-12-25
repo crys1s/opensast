@@ -4,6 +4,47 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## 24 December 2026: external review, and the regex engine retired
+
+Not committed yet; on top of phases 4 and 5 below. Tested on 38 real applications instead of the benchmark
+gate, on the owner's word; **the gate has not been run on this work.**
+
+**Safe code no longer reported** (a review of `a4eaf59` found these; probes in `tests/probes/idioms`, each
+with vulnerable look-alikes):
+- A request parameter's declared type counts: numbers, UUIDs, dates, booleans, enums (`JavaProject.bound`;
+  Java, Kotlin, C# enums) and, in Python, Flask's `<int:n>` and FastAPI's annotations (`route_value_kind`).
+- `normalize()` / `getCanonicalPath()` / `GetFullPath()` then `startsWith(base)`: the shared guard only knew
+  Python's `startswith` (`JavaFunctionAnalysis.contained`).
+- `abort()`, `sys.exit()`, Laravel's `abort()` end the function (`ends_here`), unless a `try` catches it or
+  the project defines its own.
+- `ALLOWED.get(x, default)` on a dict, a Java `Map` or a JavaScript `Map` gives one of its values, not `x`.
+- A GitHub expression is reported only where it becomes code (`run:`, `script:`), not under `env:`.
+- Text in translation files is not a secret; provider tokens and long random values there still are.
+
+**Hangs.** Patterns starting with `[\w.-]*` took quadratic time on long unbroken text: httpie did not finish
+in 170 s and now takes 15 s. The secret patterns are anchored and bounded, and `lexer.without_blobs` blanks
+runs of 1,000 or more characters for the regular-expression rules.
+
+**The regex taint engine is retired** on the owner's word. `GenericAnalyzer.analyze` runs pattern rules only;
+`analyze_taint` is deprecated and nothing calls it. Go, C/C++, Ruby and Kotlin grammars are normal
+dependencies, and `--engine X=pattern` is gone. Sinks only the regex rules had were added to the packs (logs,
+delays, LDAP, XPath, regular expressions, mail, sockets); no CWE is lost in a supported language. Known
+losses: request data stored in a PHP or Ruby session (SAST-TRUST-001, LOW), and "dynamically built" fallbacks
+without a traced source.
+
+To-Do, in the main engine: Vue and Svelte (`<script>` blocks through the JavaScript engine), ERB, Razor and
+JSP, Rust, VB.NET, Web Forms, Scala, Groovy. Then delete `analyze_taint` and the sinks in `languages.py`.
+
+**Workflows fixed.** `ci.yml` installs the package and tests on Linux (3.9, 3.13), Windows and macOS (3.13);
+the NIST job runs only by hand. `sast.yml` excludes `tests` and the baselines, and its secrets step no longer
+fails on two commit hashes. The self-scan baseline is regenerated with 8 reviewed false positives. Checked
+from a fresh clone with a clean install on Windows; the Linux, macOS and Docker jobs have not run yet.
+**The benchmark job will fail until `bench/baseline.json` is refreshed:** RailsGoat's XSS label is in an ERB view,
+which is no longer analysed.
+
+Still open from the review: Go routes guarded by an argument after the closure, and a **holdout set** of real
+repositories that are never tuned on.
+
 ## Version 0.14.0 (18 November 2026, `autonomous` branch)
 
 0.14.0 is 0.13.0 plus the work dated 16 to 18 November below: `opensast compare` against Semgrep
@@ -855,7 +896,7 @@ Do this on a real Windows machine or CI runner, not by reasoning:
   encoding for the text report (`→`, `·` on cp1252), and long paths in the bench cache.
 Done when the suite is green on Windows in CI.
 
-### 1.4 CI workflow is out of date (high, needs the owner)
+### 1.4 CI workflow is out of date (done 24 December 2026, see the top; the stale baseline files remain)
 
 `.github/workflows/ci.yml` could not be edited from the session that made 0.8/0.9. It still
 needs: `pip install . jsonschema` in the tests job (tree-sitter is required now); removal of

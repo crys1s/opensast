@@ -220,3 +220,45 @@ methods = ["WriteRaw"]
 args = [0]
 category = "xmli"
 label = "{type}.WriteRaw()"
+
+# -- from the retired regex engine ----------------------------------------------------------------
+
+[[sink]]
+types = ["System.Net.Sockets.TcpClient"]
+methods = ["<init>", "Connect", "ConnectAsync"]
+args = [0]
+category = "dest"
+label = "TcpClient"
+
+[[sink]]
+types = ["System.Threading.Thread"]
+methods = ["Sleep"]
+args = [0]
+category = "dos"
+label = "Thread.Sleep()"
+
+[[sink]]
+types = ["System.Threading.Tasks.Task"]
+methods = ["Delay"]
+args = [0]
+category = "dos"
+label = "Task.Delay()"
+
+[[sink]]
+types = ["System.Text.RegularExpressions.Regex"]
+methods = ["<init>"]
+args = [0]
+category = "regex"
+label = "new Regex()"
+
+[[sink]]
+types = ["System.Text.RegularExpressions.Regex"]
+methods = ["IsMatch", "Match", "Matches"]
+args = [1]
+category = "regex"
+label = "Regex.{method}() pattern"
+
+[[sanitizer]]
+types = ["System.Text.RegularExpressions.Regex"]
+methods = ["Escape"]
+safe_for = ["regex"]

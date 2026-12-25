@@ -20,10 +20,12 @@ from .detectors import DEFAULT, FALSE_POSITIVE_WORDS, GENERIC, Detector
 # Generic "keyword = value" detection (no provider prefix to anchor on)
 # ---------------------------------------------------------------------------------------------
 
+# A key starts where its run of word characters starts, and has a bounded length: unanchored, the
+# search retries from every character of a long blob, which takes minutes (httpie, 24 Dec 2026).
 KEYWORD = re.compile(
     r"""(?ix)
-    (?P<key>[\w.\-]*(?:password|passwd|pwd|secret|api[_\-]?key|apikey|access[_\-]?key|auth[_\-]?token|
-        access[_\-]?token|client[_\-]?secret|private[_\-]?key|token|credentials?)[\w.\-]*)
+    (?<![\w.\-])(?P<key>[\w.\-]{0,200}(?:password|passwd|pwd|secret|api[_\-]?key|apikey|access[_\-]?key|auth[_\-]?token|
+        access[_\-]?token|client[_\-]?secret|private[_\-]?key|token|credentials?)[\w.\-]{0,100})
     ["']?\s*(?::=|=>|=|:)\s*
     (?:(?P<q>["'])(?P<qval>[^"'\n]{4,}?)(?P=q)|(?P<bare>[^\s"'#;,]{8,}))
     """)
@@ -75,7 +77,7 @@ GENERIC_DETECTOR = Detector("Generic secret", (), KEYWORD, GENERIC)
 # spring.security.user.password=admin, 'password' => 'changeme'.
 DEFAULT_PASSWORD = re.compile(
     r"""(?imx)
-    (?P<key>[\w.\-]*(?:password|passwd|pwd)[\w.\-]*)["']?\s*(?::=|=>|=|:)\s*
+    (?<![\w.\-])(?P<key>[\w.\-]{0,200}(?:password|passwd|pwd)[\w.\-]{0,100})["']?\s*(?::=|=>|=|:)\s*
     (?P<q>["']?)(?P<val>admin|administrator|admin123|password|password1|passw0rd|root|toor|postgres|mysql|
         changeme|change_me|changeit|guest|letmein|qwerty|123456|12345678|oracle|tomcat|manager|s3cr3t)(?P=q)
     (?=\s*(?:$|[,;#)}\]]))""")

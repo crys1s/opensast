@@ -232,11 +232,9 @@ class RubyProject(JavaProject):
     def analysis(self, m: JavaMethod, env, summary_mode: bool) -> "RubyFunctionAnalysis":
         return RubyFunctionAnalysis(self, m, env, summary_mode)
 
-    # The regex engine's taint findings (those with a trace) of these rules are replaced; its
-    # pattern findings with the same rule id (SAST-DOS-002 for (a+)+, SAST-XSS-001 for
-    # .html_safe) and its "dynamically built argument" fallbacks (SAST-SQLI-002, SAST-CMDI-002)
-    # stay: this engine reports taint only.
-    KEEP_UNTRACED = True
+    # pattern rules stay even when they share an id with a rule this engine tracks: SAST-DOS-002 for
+    # (a+)+, SAST-XSS-001 for .html_safe
+    KEEP_PATTERNS = True
 
     def _compute_replaces(self):
         """The taint rules of the categories the packs have a sink for."""
@@ -251,6 +249,17 @@ class RubyFunctionAnalysis(JavaFunctionAnalysis):
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
         self._shims: Dict[int, il.Call] = {}
+
+    def transfer(self, ins: il.Instr):
+        if isinstance(ins, il.StoreSub) and isinstance(ins.obj, il.Var):     # response.headers["X"] = v
+            d = self.fn.defs.get(ins.obj.name)
+            owner = self.fn.defs.get(d.receiver.name) if isinstance(d, il.Call) and isinstance(d.receiver, il.Var) else None
+            if isinstance(d, il.Call) and d.method in ("headers", "header") and (
+                    d.receiver is None or isinstance(owner, il.Call) and owner.method == "response"):
+                t = self.val(ins.src)
+                if t is not None and "header" not in t.sanitized and "numeric" not in t.sanitized:
+                    self.sink_reached(t, "header", "response.headers[...]=", ins.node)
+        super().transfer(ins)
 
     def container_call(self, ins: il.Call, arg_t):
         return False, None

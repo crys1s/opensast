@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from opensast import rules
-from opensast.engine import TREE_SITTER_LANGS, ScanOptions, scan
+from opensast.engine import ScanOptions, scan
 
 PROBES = os.path.join(os.path.dirname(__file__), "probes")
 EXPECT = re.compile(r"expect:\s*([A-Z0-9\-, ]+)")
@@ -55,7 +55,6 @@ class Callbacks(_Twins, unittest.TestCase):
         self.assertTrue(any(os.path.basename(s.file) == "lib.js" for s in f.trace))
 
 
-@unittest.skipUnless("ruby" in TREE_SITTER_LANGS, "tree-sitter-ruby is not installed")
 class Ruby(_Twins, unittest.TestCase):
     folder = "ruby"
 
@@ -63,19 +62,44 @@ class Ruby(_Twins, unittest.TestCase):
         f = next(f for f in self.vuln.findings if os.path.basename(f.file) == "report.rb")
         self.assertEqual(os.path.basename(f.trace[0].file), "users_controller.rb")
 
-    def test_pattern_engine_still_selectable(self):
-        r = scan(os.path.join(PROBES, "ruby", "vulnerable"), ScanOptions(scan_secrets=False, engines={"ruby": "pattern"}))
-        self.assertFalse(any(os.path.basename(f.file) == "report.rb" and f.rule.id == "SAST-SQLI-001" for f in r.findings),
-                         "the regex engine follows nothing across files")
 
-
-@unittest.skipUnless("kotlin" in TREE_SITTER_LANGS, "tree-sitter-kotlin is not installed")
 class Kotlin(_Twins, unittest.TestCase):
     folder = "kotlin"
 
     def test_property_is_the_java_getter(self):
         f = next(f for f in self.vuln.findings if f.line == 30)
         self.assertIn("getQueryString", f.message + " ".join(s.message for s in f.trace))
+
+
+class SafeIdioms(_Twins, unittest.TestCase):
+    """Common safe code a review of 12 November reported as CRITICAL or HIGH: typed handler
+    parameters, normalize() + startsWith(), abort() after an allow-list, a lookup in a dict or map,
+    workflow expressions passed through env, labels in translation files. The vulnerable twins are
+    the look-alikes that must still be reported."""
+    folder = "idioms"
+
+    @classmethod
+    def files(cls, side):
+        base = os.path.join(PROBES, cls.folder, side)
+        return [(os.path.relpath(os.path.join(d, n), base).replace(os.sep, "/"), os.path.join(d, n))
+                for d, _dirs, names in os.walk(base) for n in names]
+
+    @classmethod
+    def setUpClass(cls):
+        base = os.path.join(PROBES, cls.folder)
+        cls.vuln, cls.safe = (scan(os.path.join(base, side), ScanOptions()) for side in ("vulnerable", "safe"))
+
+    def test_every_expected_finding(self):
+        found = {(f.file.replace(os.sep, "/"), f.line, f.rule.id) for f in self.vuln.findings}
+        expected = set()
+        for rel, full in self.files("vulnerable"):
+            with open(full, encoding="utf-8") as fh:
+                expected |= {(rel, n, m.group(1).strip()) for n, line in enumerate(fh, 1) for m in [EXPECT.search(line)] if m}
+        self.assertEqual(len(expected), 17)
+        self.assertEqual(expected - found, set())
+
+    def test_safe_twins_have_no_secret(self):
+        self.assertEqual([f.file for f in self.safe.findings if f.rule.id.startswith("SAST-SECRET")], [])
 
 
 class PythonRecursiveGroups(unittest.TestCase):
@@ -97,6 +121,34 @@ class PythonRecursiveGroups(unittest.TestCase):
             found = p.analyze()
         self.assertTrue(any(f.rule.id == "SAST-CMDI-001" for f in found))
         self.assertLessEqual(p.cg.summary_runs, 12, p.cg.summary_runs)
+
+
+class NoRegexEngine(unittest.TestCase):
+    """The regex taint engine is retired: a language without a parser-based engine is not analysed,
+    and the scan says so. No input makes the pattern rules or the secret scan take quadratic time."""
+
+    def scan_file(self, name, text, **kw):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, name), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            return scan(d, ScanOptions(**kw))
+
+    def test_unsupported_language_is_reported_as_not_analysed(self):
+        r = self.scan_file("main.rs", 'fn main() { let password = "Zq81kfLw02mXv7Tb"; Command::new("sh").arg(q.cmd); }\n')
+        self.assertEqual({f.rule.id for f in r.findings}, {"SAST-SECRET-001"})
+        self.assertEqual([(e["kind"], "no engine for Rust" in e["error"]) for e in r.errors], [("skipped", True)])
+
+    def test_pattern_engine_is_gone(self):
+        from opensast.engine import parse_engines
+        with self.assertRaises(ValueError):
+            parse_engines(["go=pattern"])
+
+    def test_long_runs_are_linear(self):
+        import time
+        for name in ("a.txt", "a.js", "a.java", "a.json"):
+            t = time.monotonic()
+            self.scan_file(name, "x = " + "a" * 60000 + "\n")
+            self.assertLess(time.monotonic() - t, 10, name)      # minutes before 24 December 2026
 
 
 if __name__ == "__main__":

@@ -45,3 +45,12 @@ methods = ["copyOf"]
 args = [1]
 category = "alloc"
 label = "Arrays.copyOf() length"
+
+# -- from the retired regex engine ----------------------------------------------------------------
+
+[[sink]]
+types = ["java.net.Socket"]
+methods = ["<init>"]
+args = [0]
+category = "dest"
+label = "new Socket()"

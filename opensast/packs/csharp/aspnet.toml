@@ -253,3 +253,29 @@ methods = ["GetAsync", "GetStringAsync", "GetStreamAsync", "GetByteArrayAsync", 
 args = [0]
 category = "ssrf"
 label = "HttpClient.{method}()"
+
+# -- from the retired regex engine ----------------------------------------------------------------
+
+[[returns]]
+types = ["Microsoft.AspNetCore.Http.HttpContext"]
+method = "Session"
+returns = "Microsoft.AspNetCore.Http.ISession"
+
+[[sink]]
+types = ["Microsoft.AspNetCore.Http.ISession"]
+methods = ["SetString", "Set"]
+args = [1]
+category = "session"
+label = "ISession.{method}()"
+
+[[returns]]
+types = ["RazorEngine.Engine"]
+method = "Razor"
+returns = "RazorEngine.Templating.IRazorEngineService"
+
+[[sink]]
+types = ["RazorEngine.Templating.IRazorEngineService"]
+methods = ["RunCompile", "Compile", "AddTemplate"]
+args = [0]
+category = "ssti"
+label = "RazorEngine {method}()"

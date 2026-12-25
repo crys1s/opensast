@@ -10,7 +10,7 @@ the real folder, git, and the full NIST downloads, none of which the earlier ses
 
 OpenSAST is Lionel's static application security testing (SAST) scanner, written in Python
 (repository `crys1s/opensast`, branch `main`, version 0.14.0). It does taint tracking and pattern
-rules for 12 languages, secret scanning, dependency and config checks, a route inventory with
+rules for 10 languages, secret scanning, dependency and config checks, a route inventory with
 access-control checks, and HTML/Markdown/JSON/SARIF reports. An optional AI layer (Amazon Bedrock
 or the Anthropic API) explains and reviews findings, and AI triage (`--triage`, `--triage-code`)
 annotates findings with cited verdicts using read-only tools backed by the engine's own facts.
@@ -31,10 +31,12 @@ It has 141 rules, each mapped to a CWE, OWASP Top 10 2021 and 2025, and OWASP WS
   Keep `bench/.cache`, `bench/results` and `.venv` out (`.gitignore` already does), and leave the
   owner's untracked notes (`EngineWork.md`, `HANDOVER.md`, `REFACTORING.md`, the `*.html` exports)
   out of commits.
-- `.github/workflows/ci.yml` is out of date on purpose: the proposed replacement is
-  `docs/ci-proposed.yml` (adds Windows). The owner applies CI changes; propose them, don't push them.
-- `tree-sitter` is a hard dependency. The old regex taint engines for Java, C#, PHP and
-  JavaScript are retired; their pattern rules still run beside the tree-sitter engines.
+- `.github/workflows/` was brought up to date on 24 December 2026 at the owner's request. Ask before
+  changing it again. `.opensast-baseline.json` lists reviewed false positives of the self-scan, HIGH and
+  CRITICAL only; look at a finding before adding it.
+- `tree-sitter` is a hard dependency. The regex taint engine is retired for every
+  language (24 December 2026); its pattern rules still run beside the tree-sitter engines, and languages
+  only it covered (Rust, VB.NET, Web Forms, Razor, JSP, Scala, Groovy, ERB, Vue, Svelte) are not analysed.
 - Every detection change ships with a vulnerable and a safe probe (`tests/probes/...`) and a test.
   Precision matters more than recall: a rule that is noisy on the benchmark apps does not ship.
 - That precision rule is for the **default tier**. A rule or pack entry that is too noisy for it may
@@ -104,8 +106,8 @@ live model.
 opensast/engine.py          scan orchestration: discovery, analyzers, triage, baselines
 opensast/rules.py           the rule catalogue (CWE, OWASP 2021/2025, checklist ids via checklists.py)
 opensast/ir/                IL + CFG; lowering from Python ast and tree-sitter (Java, C#, PHP, JS)
-opensast/analyzers/         Python v2 engine, java_taint (shared by C#, PHP, JS), regex engine
-                            (generic_analyzer + languages.py) for Go, Ruby, C/C++, Rust, ...
+opensast/analyzers/         Python v2 engine, java_taint (shared by every other language); pattern rules
+                            (generic_analyzer + languages.py). The regex taint engine is retired
 opensast/packs/             TOML model packs per language
 opensast/routes/            route inventory + SAST-ACL-001..004, SAST-RATE-001 (new in 0.11)
 opensast/checklists.py      WSTG / API Top 10 2023 ids per rule (new in 0.11)

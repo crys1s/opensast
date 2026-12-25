@@ -63,7 +63,7 @@ def parser():
             import tree_sitter_ruby
             from tree_sitter import Language, Parser
         except ImportError as exc:
-            raise TreeSitterMissing('OpenSAST\'s Ruby engine needs tree-sitter-ruby: pip install "opensast[ruby]"') from exc
+            raise TreeSitterMissing('OpenSAST\'s Ruby engine needs tree-sitter-ruby: pip install --force-reinstall opensast') from exc
         _PARSER = Parser(Language(tree_sitter_ruby.language()))
     return _PARSER
 

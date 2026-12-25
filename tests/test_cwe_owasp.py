@@ -19,8 +19,8 @@ VULN_CONFIG = os.path.join(ROOT, "samples", "vulnerable", "config")
 
 # coverage column -> sample directory under samples/cwe
 COLUMNS = {
-    "python": "python", "c/c++": "c", "java": "java", "csharp": "csharp", "aspx": "aspx", "vb.net": "vb",
-    "javascript": "javascript", "typescript": "typescript", "go": "go", "php": "php", "ruby": "ruby", "rust": "rust",
+    "python": "python", "c/c++": "c", "java": "java", "csharp": "csharp", 
+    "javascript": "javascript", "typescript": "typescript", "go": "go", "php": "php", "ruby": "ruby",
 }
 
 
@@ -52,7 +52,7 @@ class MendCoverage(unittest.TestCase):
     def test_markdown_renders(self):
         md = coverage.render_markdown()
         self.assertIn("| CWE", md)
-        self.assertIn("rust", md.lower())
+        self.assertIn("ruby", md.lower())
 
 
 class OwaspMapping(unittest.TestCase):
@@ -81,7 +81,7 @@ class CliFilters(unittest.TestCase):
         self.assertEqual(len(data), 10)
 
     def test_cwe_command(self):
-        code, out = run_cli("cwe", "--language", "rust")
+        code, out = run_cli("cwe", "--language", "ruby")
         self.assertEqual(code, 0)
         self.assertIn("CWE-89", out)
         code, out = run_cli("cwe", "-f", "json")
@@ -106,7 +106,7 @@ class CliFilters(unittest.TestCase):
         self.assertTrue(all(f["owasp"].startswith("A02") for f in found))
 
     def test_text_shows_owasp(self):
-        _, out = run_cli("scan", os.path.join(CWE_SAMPLES, "rust"), "--fail-on", "never")
+        _, out = run_cli("scan", os.path.join(CWE_SAMPLES, "ruby"), "--fail-on", "never")
         self.assertIn("OWASP A03", out)
         self.assertIn("OWASP Top 10:", out)
 
@@ -213,22 +213,6 @@ class NewLanguages(unittest.TestCase):
             return {(f.rule.id, f.line) for f in scan(d, ScanOptions()).findings}
         finally:
             shutil.rmtree(d)
-
-    def test_rust_safe_code_is_quiet(self):
-        found = self.scan_snippet("ok.rs", 'async fn h(q: web::Query<P>) -> HttpResponse {\n'
-                                  '    let rows = sqlx::query("SELECT * FROM t WHERE id = $1").bind(&q.id).fetch_all(&pool).await;\n'
-                                  '    HttpResponse::Ok().finish()\n}\n')
-        self.assertEqual(found, set())
-
-    def test_aspx_inline_code(self):
-        found = self.scan_snippet("p.aspx", '<%@ Page Language="C#" %>\n<script runat="server">\n'
-                                  'void Page_Load() {\n  Response.Write(Request.QueryString["q"]);\n}\n</script>\n')
-        self.assertIn(("SAST-XSS-001", 4), found)
-
-    def test_vb_case_insensitive(self):
-        found = self.scan_snippet("a.vb", 'Sub Run()\n    Dim h = Request.QueryString("h")\n'
-                                  '    PROCESS.START("cmd.exe", "/c ping " & h)\nEnd Sub\n')
-        self.assertIn("SAST-CMDI-001", {r for r, _ in found})
 
     def test_index_argument_offset(self):
         # an argument picked by position must be evaluated at its own offset, and commas inside

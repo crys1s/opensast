@@ -1,4 +1,10 @@
-"""Lightweight taint + pattern analysis for non-Python languages.
+"""Pattern rules for non-Python languages, and the retired regex taint engine.
+
+The scanner runs only the pattern rules (``analyze``): weak ciphers, cookie flags and the like, beside
+the parser-based engines. The taint tracking below (``analyze_taint``) is **deprecated and no scan
+calls it** (24 December 2026). It stays with the rule tables in ``languages.py`` as the reference for
+porting Rust, VB.NET, Web Forms, Scala, Groovy, JSP, Razor, ERB, Vue and Svelte to the main engine;
+remove both when that is done.
 
 There is no full parser here; instead each language gets a :class:`LangSpec` of regular
 expressions, applied to a comment-free, string-masked view of the file (see ``lexer``).
@@ -178,13 +184,20 @@ class GenericAnalyzer:
         if local_sources or spec.local_by_default:
             self.sources += spec.local_sources
 
-    def analyze(self, path: str, src: str) -> List[Finding]:
+    def views(self, src: str) -> Tuple[str, str]:
+        """The code without comments, and the same with string contents masked."""
         spec = self.spec
         code, masked = prepare(src, spec.lex)
         if spec.qualified_prefix is not None:
             spans = [m.span() for m in spec.qualified_prefix.finditer(masked)]
             if spans:
                 code, masked = _blank_ranges(code, spans), _blank_ranges(masked, spans)
+        return code, masked
+
+    def analyze_taint(self, path: str, src: str) -> List[Finding]:
+        """Deprecated: the regex taint engine. Not called by any scan."""
+        spec = self.spec
+        code, masked = self.views(src)
         idx = LineIndex(src)
         findings: List[Finding] = []
 
@@ -322,6 +335,14 @@ class GenericAnalyzer:
                         f"{sink.label} is called with a dynamically built argument.",
                         snippet, rule.severity, Confidence.LOW if sink.category != "sql" else Confidence.MEDIUM))
 
+        return findings
+
+    def analyze(self, path: str, src: str) -> List[Finding]:
+        """The language's pattern rules."""
+        spec = self.spec
+        code, masked = self.views(src)
+        idx = LineIndex(src)
+        findings: List[Finding] = []
         for pr in spec.patterns:
             if pr.unless is not None and pr.unless.search(code):
                 continue

@@ -20,7 +20,7 @@ C reuses the Java project model (``opensast.analyzers.c_taint`` resolves the nam
   out-parameters (``recv(s, buf, ...)``, ``strcpy(dst, src)``) are the analysis's business.
 
 The grammars (``tree-sitter-c``, ``tree-sitter-cpp``) are an optional install
-(``pip install "opensast[c]"``); without them C and C++ are scanned by the regex engine.
+(``pip install --force-reinstall opensast``); without them a scan stops and says how to reinstall.
 """
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ def parser(cpp: bool = False):
                 import tree_sitter_c as g
         except ImportError as exc:
             raise TreeSitterMissing('OpenSAST\'s C/C++ engine needs tree-sitter-c and tree-sitter-cpp: '
-                                    'pip install "opensast[c]"') from exc
+                                    'pip install --force-reinstall opensast') from exc
         _PARSERS[key] = Parser(Language(g.language()))
     return _PARSERS[key]
 

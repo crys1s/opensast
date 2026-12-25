@@ -1,7 +1,7 @@
 """CWE and OWASP coverage: which CWEs each language pack can report, compared with the
 Mend SAST CWE list (https://docs.mend.io/platform/latest/sast-cwe-list, fetched 2026-11-10).
 
-The coverage is computed from the rule packs themselves, so it stays true as rules change:
+The coverage is computed from the model packs and pattern rules themselves, so it stays true as rules change:
 a CWE counts as covered for a language when at least one sink, pattern or check of that
 language (or a cross-language check such as secrets, dependencies or config files) reports
 a rule whose CWE list contains it.
@@ -13,13 +13,16 @@ import re
 from typing import Dict, List, Set
 
 from . import rules
-from .analyzers import config_analyzer, languages, python_analyzer, python_rules
+from .analyzers import (c_taint, config_analyzer, csharp_taint, go_taint, js_taint, languages, php_taint,
+                        python_analyzer, python_rules, ruby_taint)
+from .packs import java_model, js_model, php_model
 
 # Mend language names -> our report columns.
 #   J  Java/Groovy/Kotlin (incl. Android)   CS C#/Xamarin   VB VB.Net   ASP ASP Classic/VBScript
 _COLUMN_OF = {"P": "python", "C": "c/c++", "J": "java", "CS": "csharp", "X": "xamarin", "VB": "vb.net", "ASP": "aspx",
               "JS": "javascript", "TS": "typescript", "GO": "go", "PHP": "php", "RB": "ruby", "RS": "rust"}
-COLUMNS = ["python", "c/c++", "java", "csharp", "aspx", "vb.net", "javascript", "typescript", "go", "php", "ruby", "rust"]
+# Rust, VB.NET and ASP.NET pages have no column: only the retired regex engine analysed them
+COLUMNS = ["python", "c/c++", "java", "csharp", "javascript", "typescript", "go", "php", "ruby"]
 
 # CWE -> (name, Mend languages). Kotlin, Groovy and Android Java are folded into J; X is
 # Xamarin (C# on mobile), which counts for the csharp column only. Languages OpenSAST does not parse (ABAP, Apex, COBOL, ColdFusion, PL/SQL, R, Swift,
@@ -120,9 +123,7 @@ def required(column: str) -> Set[int]:
     out = set()
     for cwe, (_, langs) in MEND.items():
         cols = {_COLUMN_OF[x] for x in langs.split()}
-        if column == "aspx" and cols & {"aspx", "csharp", "vb.net"}:
-            out.add(cwe)
-        elif column == "csharp" and cols & {"csharp", "xamarin"}:
+        if column == "csharp" and cols & {"csharp", "xamarin"}:
             out.add(cwe)
         elif column in cols:
             out.add(cwe)
@@ -131,14 +132,16 @@ def required(column: str) -> Set[int]:
 
 # ----------------------------------------------------------------------------------------------
 
-def _spec_rules(spec) -> Set[str]:
+def _spec_rules(spec, model, *engines) -> Set[str]:
+    """Pattern rules, the rules of the packs' sinks and value checks, and those the engine's code names."""
     ids = {p.rule_id for p in spec.patterns}
-    for s in spec.sinks:
-        if s.category in rules.TAINT_RULE_FOR:
-            ids.add(rules.TAINT_RULE_FOR[s.category])
-        if s.fallback:
-            ids.add(s.fallback)
-    return ids
+    cats = {s.category for sinks in model.sinks.values() for s in sinks} | {s.category for s in model.name_sinks}
+    ids |= {c.rule for checks in model.value_checks.values() for c in checks}
+    for m in engines:
+        src = inspect.getsource(m)
+        ids |= {i for i in re.findall(r'"(SAST-[A-Z]+-\d{3})"', src) if i in {r.id for r in rules._RULES}}
+        cats |= set(re.findall(r'sink_reached\(\w+, "(\w+)"', src))
+    return ids | {rules.TAINT_RULE_FOR[c] for c in cats if c in rules.TAINT_RULE_FOR}
 
 
 def _python_rules() -> Set[str]:
@@ -162,21 +165,19 @@ _GLOBAL = {"SAST-SECRET-001", "SAST-SECRET-002", "SAST-SECRET-003", "SAST-DEP-00
 def rules_for(column: str) -> Set[str]:
     g = _GLOBAL | _config_rules("html")
     web = _config_rules("webconfig")
+    java, js = java_model.default, js_model.default()
     by_col = {
-        "python": _python_rules(),
-        "c/c++": _spec_rules(languages.C_CPP),
-        "java": _spec_rules(languages.JAVA) | _config_rules("spring", "android"),
-        "csharp": _spec_rules(languages.CSHARP) | web | _config_rules("android"),
-        "aspx": _spec_rules(languages.ASPX) | _spec_rules(languages.VBNET) | web,
-        "vb.net": _spec_rules(languages.VBNET) | web,
-        "javascript": _spec_rules(languages.JAVASCRIPT),
-        "typescript": _spec_rules(languages.JAVASCRIPT),
-        "go": _spec_rules(languages.GO),
-        "php": _spec_rules(languages.PHP) | _config_rules("phpini"),
-        "ruby": _spec_rules(languages.RUBY),
-        "rust": _spec_rules(languages.RUST),
+        "python": lambda: _python_rules(),
+        "c/c++": lambda: _spec_rules(languages.C_CPP, java("c"), c_taint),
+        "java": lambda: _spec_rules(languages.JAVA, java("java")) | _config_rules("spring", "android"),
+        "csharp": lambda: _spec_rules(languages.CSHARP, java("csharp"), csharp_taint) | web | _config_rules("android"),
+        "javascript": lambda: _spec_rules(languages.JAVASCRIPT, js, js_taint),
+        "typescript": lambda: _spec_rules(languages.JAVASCRIPT, js, js_taint),
+        "go": lambda: _spec_rules(languages.GO, java("go"), go_taint),
+        "php": lambda: _spec_rules(languages.PHP, php_model.default(), php_taint) | _config_rules("phpini"),
+        "ruby": lambda: _spec_rules(languages.RUBY, java("ruby"), ruby_taint),
     }
-    return by_col[column] | g
+    return by_col[column]() | g
 
 
 def cwes_for(column: str) -> Set[int]:
@@ -209,8 +210,8 @@ def report() -> dict:
 
 def render_markdown() -> str:
     rep = report()
-    short = {"python": "Py", "c/c++": "C/C++", "java": "Java", "csharp": "C#", "aspx": "ASPX", "vb.net": "VB",
-             "javascript": "JS", "typescript": "TS", "go": "Go", "php": "PHP", "ruby": "Ruby", "rust": "Rust"}
+    short = {"python": "Py", "c/c++": "C/C++", "java": "Java", "csharp": "C#",
+             "javascript": "JS", "typescript": "TS", "go": "Go", "php": "PHP", "ruby": "Ruby"}
     mark = {"yes": "✅", "no": "❌", "-": "", "yes*": "➕"}
     out = ["# CWE coverage", "",
            f"Generated by `opensast cwe -f markdown` against the [Mend SAST CWE list]({rep['source']}).", "",
