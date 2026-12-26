@@ -29,6 +29,7 @@ from typing import Dict, List, Optional, Pattern, Tuple
 from .. import rules
 from ..models import Confidence, Finding, Severity, TraceStep
 from .lexer import LexConfig, LineIndex, balanced_args, prepare, split_args, statement_from
+from .prefilter import lowered, possible
 
 
 SQL_KEYWORDS = re.compile(r"\b(select|insert|update|delete|where|from|values|drop|union)\b", re.I)
@@ -343,13 +344,15 @@ class GenericAnalyzer:
         code, masked = self.views(src)
         idx = LineIndex(src)
         findings: List[Finding] = []
+        low = {"code": lowered(code), "masked": lowered(masked)}
         for pr in spec.patterns:
-            if pr.unless is not None and pr.unless.search(code):
-                continue
             # A rule that mentions a quote needs to see string contents; every other rule runs
             # on the masked view so that e.g. "never call eval()" in a string is not a hit.
             needs_strings = any(q in pr.pattern.pattern for q in "\"'`")
-            view = {"code": code, "masked": masked}.get(pr.view) or (code if needs_strings else masked)
+            name = pr.view if pr.view in low else "code" if needs_strings else "masked"
+            if not possible(pr.pattern, low[name]) or pr.unless is not None and pr.unless.search(code):
+                continue
+            view = code if name == "code" else masked
             for m in pr.pattern.finditer(view):
                 at = m.start("at") if "at" in pr.pattern.groupindex and m.group("at") is not None else m.start()
                 line = idx.line_of(at)

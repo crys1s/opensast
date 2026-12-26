@@ -497,7 +497,9 @@ def analyze(path: str, text: str, use_osv: bool = False, errors: Optional[list] 
         why = UNMAINTAINED.get((d.ecosystem, d.name.lower()))
         if why:
             add("SAST-DEP-003", d, f"{d.name} is {why}.")
-        if not d.pinned and not lockfile and d.ecosystem in ("PyPI", "npm", "Packagist", "Maven", "NuGet"):
+        own = (d.spec or "").strip().startswith(("workspace:", "file:", "link:", "portal:", "catalog:"))
+        # "workspace:*" is the copy in this repository, "catalog:" the version in the workspace file
+        if not d.pinned and not own and not lockfile and d.ecosystem in ("PyPI", "npm", "Packagist", "Maven", "NuGet"):
             add("SAST-DEP-002", d, f"{d.name} is not pinned ({d.spec or 'no version'}); commit a lock file or pin it.",
                 C.MEDIUM, extra={"range": (d.ecosystem, d.name.lower(), d.version)})
     if use_osv and deps:

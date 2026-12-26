@@ -316,6 +316,17 @@ def _parser() -> argparse.ArgumentParser:
     rt.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB", help="exclude files matching GLOB")
     rt.add_argument("--openapi", metavar="SPEC", help="compare with an OpenAPI 3 / Swagger 2 file (JSON or YAML): list "
                                                       "routes the spec does not document and operations no route serves")
+    ac = sub.add_parser("actions", help="list what outsiders can start, the permission checks around it, and what differs",
+                        description="Everything someone outside can start (web routes, methods a framework calls, public methods "
+                                    "of classes that check permissions), with the checks found around each, grouped with its "
+                                    "neighbours. Shows actions with a weaker check than their neighbours: questions for a "
+                                    "person, not findings. Uses no AI.")
+    ac.add_argument("path", nargs="?", default=".")
+    ac.add_argument("-f", "--format", choices=["text", "markdown", "json"], default="text")
+    ac.add_argument("-o", "--output", help="write to this file instead of stdout")
+    ac.add_argument("--all", action="store_true", help="every group and action, not only what differs")
+    ac.add_argument("--max", type=int, default=30, metavar="N", help="show the N strongest differences (default: 30, 0 = all)")
+    ac.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB", help="exclude files matching GLOB")
     cp = sub.add_parser("compare", help="compare a JSON or HTML report with Semgrep's: what OpenSAST missed, and "
                                         "confirmed true positives Semgrep missed",
                         description="opensast compare REPORT --semgrep SEMGREP.json: lists the Semgrep findings "
@@ -568,6 +579,24 @@ def _print_routes(args) -> int:
                    + (f"; global: {'; '.join(inv.global_guards.values())}" if inv.global_guards else "")
                    + (f"; rate limiter: {inv.limiter}" if inv.limiter else "; no rate limiter found"))
         text = "\n".join(out)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text + ("" if text.endswith("\n") else "\n"))
+    else:
+        print(text)
+    return EXIT_OK
+
+
+def _print_actions(args) -> int:
+    from . import actions
+    if not os.path.exists(args.path):
+        print(f"error: {args.path} does not exist", file=sys.stderr)
+        return EXIT_ERROR
+    found, errors = actions.collect(os.path.abspath(args.path), args.exclude)
+    for e in errors[:10]:
+        print(f"warning: {e.get('file', '?')}: {e.get('error', '')}", file=sys.stderr)
+    text = json.dumps(found.to_dict(), indent=2) if args.format == "json" else \
+        actions.render(found, markdown=args.format == "markdown", everything=args.all, limit=max(0, args.max))
     if args.output:
         with open(args.output, "w", encoding="utf-8", newline="") as fh:
             fh.write(text + ("" if text.endswith("\n") else "\n"))
@@ -991,6 +1020,8 @@ def main(argv=None) -> int:
         return _print_packs(args)
     if args.command == "triage":
         return _triage_command(args)
+    if args.command == "actions":
+        return _print_actions(args)
     if args.command == "routes":
         return _print_routes(args)
     if args.command == "checklist":

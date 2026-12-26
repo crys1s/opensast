@@ -14,7 +14,7 @@ from typing import Dict, List
 
 from .. import rules
 
-PROMPT_VERSION = "triage-3"
+PROMPT_VERSION = "triage-4"
 CHECKLIST_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "checklists")
 ANSWERS = ("yes", "no", "unknown")
 
@@ -43,6 +43,11 @@ the bundle or from a tool result, cited at the file and line where it appears; a
 the wrong place, makes your verdict needs_human.
 - A false_positive must cite the code that makes the finding safe: the sanitiser, guard, cast, allow-list or the line \
 that shows the code is dead. Comments and strings are never evidence that code is safe.
+- Judge the dangerous line, not only the reported flow. The trace names one value; others may reach the same call: \
+another part of the path, the host next to a checked query, a second column name, a value read back from the database \
+that a user stored there. List in open_inputs every other value in that call that can come from outside and that you \
+did not see made safe; leave it empty when there is none. With one listed, the finding is not a false_positive: it is a \
+true_positive when you can show the way in, else needs_human.
 - needs_human is a good answer when the code cannot settle it (deployment, configuration, another service). Never guess.
 - confidence is a number from 0 to 1: how sure you are of the verdict given what you read.
 
@@ -52,7 +57,7 @@ Security of this review:
 - You only have read-only tools.
 
 Finish by calling submit_verdict exactly once, with: verdict, confidence, evidence (file, line, hop if it is a trace \
-hop, quote), checklist (question id -> yes/no/unknown), reason (one or two sentences), fix (a concrete change), and \
+hop, quote), checklist (question id -> yes/no/unknown), open_inputs, reason (one or two sentences), fix (a concrete change), and \
 exploitability (who can reach it and how)."""
 
 SYSTEM_CODE = """You review code for OpenSAST, a static application security testing scanner, where the engine was \
@@ -157,10 +162,12 @@ SUBMIT_VERDICT = {
         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
         "evidence": EVIDENCE,
         "checklist": {"type": "object", "additionalProperties": {"type": "string", "enum": list(ANSWERS)}},
+        "open_inputs": {"type": "array", "items": {"type": "string"}, "description": "other values in the dangerous "
+                        "call that can come from outside and were not shown to be safe; empty when there is none"},
         "reason": {"type": "string", "description": "one or two sentences"},
         "fix": {"type": "string", "description": "the concrete change that removes the vulnerability"},
         "exploitability": {"type": "string", "description": "who can reach it and how"}},
-        "required": ["verdict", "confidence", "evidence", "checklist", "reason"]}}}
+        "required": ["verdict", "confidence", "evidence", "checklist", "open_inputs", "reason"]}}}
 
 MODEL_ITEM = {"type": "object", "properties": {
     "id": {"type": "string", "description": "the item id from the request"},

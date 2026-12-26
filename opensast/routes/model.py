@@ -24,6 +24,9 @@ class Route:
     body_line: int = 0
     mutates: bool = False       # an ANY route whose handler changes state (POST check, save, delete)
     var: str = ""               # router/app variable or controller class the route hangs off
+    wrappers: List[str] = field(default_factory=list)   # functions the handler is passed through, and unnamed middleware
+    limited: bool = False       # a rate limiter among the route's own middleware
+    scoped: bool = False        # a wrapper hands the handler an object it looked up for the caller: (capture, req, res) => ...
     offset: int = 0             # position in the file, for "applies to routes registered after" rules
     app: str = ""               # the application's root folder (nearest manifest), set by routes.build
 
@@ -44,6 +47,8 @@ class Route:
 @dataclass
 class Inventory:
     routes: List[Route] = field(default_factory=list)
+    # routes read in ways not yet measured against the access-control rules: only ``opensast actions`` uses them
+    unjudged: List[Route] = field(default_factory=list)
     # language -> description of a guard that applies to every route of that language
     # (Spring anyRequest().authenticated(), ASP.NET FallbackPolicy, Django LoginRequiredMiddleware)
     global_guards: Dict[str, str] = field(default_factory=dict)
@@ -66,7 +71,7 @@ GUARD_NAME = re.compile(
     r"auth(?!or(?:s|ed|ing)?\b)|login|logged|signed_?in|jwt|passport|protect|permission|perm_|\broles?\b|roles?_?required|"
     r"req(?:uire)?_?sign_?in|has_?(?:any_?)?role|require\w*role|admin|staff|superuser|is_?(?:user|member|owner)\b|requir\w*user|current_?user|"
     r"ensure\w*(?:auth|log|user|sign)|verify_?(?:token|jwt|user|session|auth|id_?token)|check_?(?:token|jwt|auth|log|session|user|perm|role)|"
-    r"require_?token|token_?required|bearer|api_?key|guard|\bacl\b|authori[sz]|secured|\bcan:|sanctum|is_?authenticated|"
+    r"(?:require|verify|check|validate)_?(?:\w+_)?(?:api|access|admin|auth|service|bearer)_?(?:token|key)|require_?token|token_?required|bearer|api_?key|guard|\bacl\b|authori[sz]|secured|\bcan:|sanctum|is_?authenticated|"
     r"validate_?token|must_?be|only_?admin|PreAuthorize|PostAuthorize|RolesAllowed|IsGranted|Authorize\b|"
     r"user_passes_test|staff_member_required|LoginRequired|PermissionRequired|UserPassesTest|IsAuthenticated|IsAdminUser|"
     r"DjangoModelPermissions|HasRole|session_?required|require_?session|require_?login|logged_?in", re.I)
@@ -76,7 +81,64 @@ NOT_GUARD = re.compile(
     r"permitAll|PUBLIC_ACCESS|IS_AUTHENTICATED_ANONYMOUSLY|authorization_?code|authorize_?url|oauth_?callback", re.I)
 
 
+# require_api_token_no_rate_limit is a guard whose name also says what it leaves out
+_LIMIT_NOTE = re.compile(r"(?<=[a-z0-9])_?(?:no|without|with|and|skip)_?rate_?limit\w*", re.I)
+# A function that turns callers away: the check itself, whatever the function is called.
+TURNS_AWAY = re.compile(r"\.status\(\s*40[13]\b|sendStatus\(\s*40[13]\b|status\s*:\s*40[13]\b|\bstatus(?:Code)?\s*=\s*40[13]\b|"
+                        r"throw\(\s*40[13]\b|HTTPException\(\s*(?:status_code\s*=\s*)?(?:status\.HTTP_)?40[13]|abort\(\s*40[13]|"
+                        r"\bPermissionDenied\b|\bNotAuthenticated\b|new\s+(?:Unauthori[sz]ed|Forbidden)\w*\(|"
+                        # the project's own reply: fail(c, "forbidden"), .status(auth.status || 401)
+                        r"\.status\([^()\n]{0,60}\|\|\s*40[13]\s*\)|"
+                        r"(?:return|\?|:|=>)\s*(?:await\s+)?[\w$.]+\([^()\n]{0,80}['\"](?:un-?authori[sz]ed|unauthenticated|not_?authenticated|forbidden|"
+                        r"access_?denied|not_?logged_?in|login_?required)['\"]")
+# ... for a reason other than who is calling
+NOT_ABOUT_CALLER = re.compile(r"csrf|xsrf|cors|origin|referer|content_?type|captcha|user_?agent|geo|country|maintenance|feature", re.I)
+
+
+ABOUT_CALLER = re.compile(r"session|token|\bme\b|auth|\brole|jwt|log(?:ged)?_?in|account|\buser|\bcan\(|permission|principal|identity|admin|"
+                          r"api_?key", re.I)
+
+
+def turns_away(name: str, body: Optional[str]) -> bool:
+    return bool(body and TURNS_AWAY.search(body)) and not NOT_ABOUT_CALLER.search(name)
+
+
+def refuses_strangers(body: Optional[str]) -> bool:
+    """An unnamed middleware that answers 401 or 403 because of who is calling (not a CSRF, origin or blocklist check)."""
+    if not body:
+        return False
+    for m in TURNS_AWAY.finditer(body):
+        near = body[max(0, m.start() - 400):m.end() + 80]
+        if ABOUT_CALLER.search(near) and not (NOT_ABOUT_CALLER.search(near) and "401" not in m.group(0) and
+                                              not re.search(r"(?i)unauthenticated|not_?logged", m.group(0))):
+            return True
+    return False
+
+
+_HANDED = re.compile(r"(?:(?:const|let|var)\s+(?:\{[^{}]*\}|([\w$]+))\s*=\s*|(if)\s*\(\s*(!?)\s*|(return)\s+)?(?:await\s+)?"
+                     r"((?:[\w$]+\.)*)([A-Za-z_$][\w$]*)\s*\(\s*(?:req|request|ctx|context|c|event)\b")
+
+
+def asked_helpers(body: str) -> List[str]:
+    """Functions the handler hands the request to and whose answer decides whether it goes on: ``const no = need(c, "x"); if (no)
+    return no;`` and ``if (!isStaff(req, res)) return;``. An answer nobody looks at does not count."""
+    out = []
+    for m in _HANDED.finditer(body):
+        var, cond, _, _, _, name = m.groups()
+        if name in ("if", "for", "while", "switch", "function", "return", "catch", "next"):
+            continue
+        rest = body[m.end():m.end() + 700]
+        handed_on = re.search(r"(?:const|let|var)\s+([\w$]+)\s*=\s*" + re.escape(var) + r"\s*&&", rest) if var else None
+        if handed_on:                                        # const entry = user && find(user); if (!entry) return;
+            var = handed_on.group(1)
+        if cond and re.search(r"\)\s*(?:\{\s*)?(?:return|throw)\b", rest[:200]) or \
+                var and re.search(r"\bif\s*\([^\n]{0,60}(?<![\w$.])" + re.escape(var) + r"\b[^\n]*\)\s*(?:\{\s*)?(?:return|throw)\b", rest):
+            out.append(name)
+    return out
+
+
 def is_guard(text: str) -> bool:
+    text = _LIMIT_NOTE.sub("", text)
     return bool(GUARD_NAME.search(text)) and not NOT_GUARD.search(text)
 
 
@@ -85,24 +147,27 @@ BODY_AUTH = re.compile(
     r"is_authenticated|current_user|request\.user\b|\bg\.user\b|session\[\s*['\"](?:user|logged|uid|username|auth|account)|"
     r"session\.get\(\s*['\"](?:user|logged|uid|username|auth|account)|['\"]user_?id['\"]\s+(?:not\s+)?in\s+session|"
     r"\breq\.user\b|req\.session\.\w*(?:user|auth|logged|uid)|\.isAuthenticated\(\)|res\.locals\.user|getServerSession|"
+    r"auth\.api\.getSession\(|!\s*session\??\.user\b|session\?\.user\b|"
     r"\bauth\(\)|currentUser|getCurrentUser|get_current_user|User\.Identity|HttpContext\.User|ClaimsPrincipal|"
     r"\bUser\.(?:IsInRole|FindFirst\w*|Claims)|GetUserAsync\(|AuthorizeAsync\(|Auth::(?:check|user|id|guard)|auth\(\)->|"
     r"\$request->user\(|Gate::|\$this->authorize\(|denyAccessUnlessGranted|isGranted\(|->getUser\(\)|"
     r"SecurityContextHolder|@AuthenticationPrincipal|\bPrincipal\b|getUserPrincipal\(|isUserInRole\(|getRemoteUser\(|"
     r"getSession\(\)\.getAttribute\(\s*\"(?:user|login|auth|account)|\$_SESSION\[\s*['\"](?:user|logged|uid|auth|admin|login)|"
-    r"abort\(\s*40[13]|\.status\(\s*40[13]\)|sendStatus\(\s*40[13]|HttpStatus\.(?:UNAUTHORIZED|FORBIDDEN)|"
+    r"abort\(\s*40[13]|\.status\(\s*40[13]\)|\.status\([^()\n]{0,60}\|\|\s*40[13]\s*\)|sendStatus\(\s*40[13]|HttpStatus\.(?:UNAUTHORIZED|FORBIDDEN)|"
     r"\b(?:Unauthorized|Forbid|Challenge)\(|HttpServletResponse\.SC_(?:UNAUTHORIZED|FORBIDDEN)|"
     r"\bcurrent_user\b|\blogged_in\?|\bauthenticate\w*!?|verify_?(?:jwt|token)|jwt\.verify\(|decode_?token|getToken\(|"
     r"c\.Get\(\s*\"user|r\.Context\(\)\.Value\(|session\.Values\[\s*\"(?:user|auth|logged)|authenticatedUsers|"
     r"loggedInUser|isLoggedIn|requireLogin|ensureLoggedIn|"
+    r"^[ \t]*authorize!?[ (]\s*[:@\w]|"                       # CanCan, Pundit, Action Policy: authorize! :update, @team
     # the project's own helper: _check_auth(request), self.require_permission("x"), verifyApiKey(req)
     r"(?<![\w$])_*(?:check|require|verify|ensure|assert|enforce|validate)\w*?(?:auth(?!ors?\s*\()|log(?:ged_?)?in|sign_?in|"
     r"permission|admin|access|api_?key|role|session)\w*!?\s*\(|"
     r"HTTPException\(\s*(?:status_code\s*=\s*)?(?:status\.HTTP_)?40[13]|\bPermissionDenied\b|\bNotAuthenticated\b|"
-    r"\bAuthenticationFailed\b", re.I)
+    r"\bAuthenticationFailed\b", re.I | re.M)
 # The handler checks a role or permission, not only that someone is logged in.
 BODY_ROLE = re.compile(
     r"is_?admin|\brole|hasRole|IsInRole|is_staff|is_superuser|has_perm|permission|authori[sz]e|\bcan\(|Gate::|isGranted|"
+    r"(?:require|ensure|assert|verify|check|must|only)\w*admin|admin_(?:emails|users|ids)\b|"
     r"admin\?|superuser|\.admin\b|\[\s*['\"]admin['\"]\s*\]", re.I)
 # The lookup is tied to the caller: an owner, tenant or user constraint, or an authorisation call.
 BODY_OWNER = re.compile(
@@ -111,6 +176,7 @@ BODY_OWNER = re.compile(
     r"And(?:Owner|User|Tenant|Account|Customer)|"
     r"request\.user|req\.user|current_user|currentUser|User\.Identity|GetUserId|Auth::|auth\(\)|->user\(\)|"
     r"[pP]rincipal|authori[sz]e|\bcan\(|[pP]olicy|has_?perm|has_object_permission|check_object_permissions|get_queryset|"
+    r"\bsession\??\.(?:user\b|userId)|(?:For|By|Of)(?:User|Owner|Account|Tenant)\(|"
     r"res\.locals\.user|\bclaims?\b|[cC]laims|session(?:\[|\.get\()\s*['\"](?:user|uid|account|login)|req\.session\.\w+|"
     r"\bauthenticated[A-Z_]\w*|"
     r"\$_SESSION\[\s*['\"](?:user|uid|id|account|login)|getSession\(\)\.getAttribute|\bg\.user\b|GetString\(\s*\"user")
@@ -137,7 +203,7 @@ PUBLIC_PATH = re.compile(
     r"feedback|search|\bhome\b|about|faq|terms|privacy|\bdocs?\b|swagger|openapi|graphql|\blogin|session[s]?$|^/?$|"
     r"index$|welcome|landing|signup|join|invite|accept|\.well-known|manifest|service-worker", re.I)
 AUTH_PATH = re.compile(
-    r"log-?in|sign-?in|sign_in|authenticate|\bsessions?\b|\btoken|\botp\b|\bmfa\b|2fa|two-?factor|verify-?code|"
+    r"log-?in|sign-?in|sign_in|authenticate|\bsessions?\b/?$|\btoken|\botp\b|\bmfa\b|2fa|two-?factor|verify-?code|"
     r"forgot|reset|recover|passw", re.I)
 ID_PARAM = re.compile(r"(?:^|_)(?:id|pk|uuid|guid|key|slug|no|number|num)$|[a-z0-9](?:Id|ID|Uuid|Key|No)$")
 PATH_PARAMS = re.compile(r":(\w+)|\{(\w+)(?::[^}]*)?\??\}|<(?:\w+:)?(\w+)>|\(\?P<(\w+)>|\[\.{0,3}(\w+)\]")

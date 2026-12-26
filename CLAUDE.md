@@ -36,7 +36,8 @@ It has 141 rules, each mapped to a CWE, OWASP Top 10 2021 and 2025, and OWASP WS
   CRITICAL only; look at a finding before adding it.
 - `tree-sitter` is a hard dependency. The regex taint engine is retired for every
   language (24 December 2026); its pattern rules still run beside the tree-sitter engines, and languages
-  only it covered (Rust, VB.NET, Web Forms, Razor, JSP, Scala, Groovy, ERB, Vue, Svelte) are not analysed.
+  only it covered (Rust, VB.NET, Web Forms, Razor, Scala, Groovy, ERB) are not analysed. Vue, Svelte and JSP are turned
+  into JavaScript and Java first (`opensast/components.py`).
 - Every detection change ships with a vulnerable and a safe probe (`tests/probes/...`) and a test.
   Precision matters more than recall: a rule that is noisy on the benchmark apps does not ship.
 - That precision rule is for the **default tier**. A rule or pack entry that is too noisy for it may

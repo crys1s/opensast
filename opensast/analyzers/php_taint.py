@@ -30,6 +30,7 @@ from ..ir.lower_java import JavaClass, JavaMethod, JavaUnit
 from ..models import Confidence, Finding, Severity, TraceStep
 from ..packs import php_model
 from .java_taint import JavaFunctionAnalysis, JavaProject
+from .checks import SUPER
 from .python_analyzer import Taint, merge
 from .python_taint_v2 import _NO, _sig, join_consts, join_into, key_name
 
@@ -445,9 +446,31 @@ UNTYPED_SQL = {"whereraw", "orwhereraw", "havingraw", "orhavingraw", "orderbyraw
 
 
 class PHPFunctionAnalysis(JavaFunctionAnalysis):
+    ONE_PASS = False                             # included files go on from the state at the end of the second pass
     pure_methods: dict = {}
 
+    def is_json_page(self) -> bool:
+        """The page says it answers JSON: ``header('Content-Type: application/json')`` and nothing says HTML."""
+        cache = self.p.__dict__.setdefault("_json_pages", {})
+        if self.m.path not in cache:
+            text = "\n".join(self.m.lines)
+            types = {x.lower() for x in re.findall(r"content-type\s*:\s*([\w/+.-]+)", text, re.I)}
+            cache[self.m.path] = bool(types) and all(x.endswith("json") for x in types)
+        return cache[self.m.path]
+
+    def from_json(self, op) -> bool:
+        src = self.single(op)
+        d = self.fn.defs.get(src.name) if isinstance(src, il.Var) and src.is_temp else None
+        return isinstance(d, il.Call) and (d.method or "").lower() == "json_encode"
+
     def library_call(self, ins: il.Call, receiver_t, arg_t):
+        m = (ins.method or "").lower().lstrip("\\")
+        if (ins.receiver is None or getattr(ins.receiver, "name", "") == f"::{FUNCTIONS}") and arg_t and arg_t[0] is not None:
+            if m in ("var_export", "print_r") and len(ins.args) > 1 and self.cval(ins.args[1]) not in (_NO, False, None, 0):
+                t = arg_t[0].step(self.ts(ins.node, f"through {m}()"))       # returned, not printed; var_export() quotes strings
+                return t.sanitize({"code"}, ("var_export() writes a PHP literal", self.m.path, ins.line)) if m == "var_export" else t
+            if m in ("echo", "print", "exit", "die") and self.is_json_page() and self.from_json(ins.args[0]):
+                return None
         if (ins.method or "").lower() in UNTYPED_SQL and arg_t and arg_t[0] is not None and \
                 ins.receiver is not None and not self.p.receiver_type(self.method, ins.receiver, self.types):
             t = arg_t[0]
@@ -492,6 +515,16 @@ class PHPFunctionAnalysis(JavaFunctionAnalysis):
     def stops_here(self, b) -> bool:
         last = b.instrs[-1] if b.instrs else None
         return isinstance(last, il.Call) and last.receiver is None and (last.method or "") == "exit"
+
+    def entry_of(self, op):
+        d = self.fn.defs.get(op.name) if isinstance(op, il.Var) and op.is_temp else None
+        if isinstance(d, il.Build) and d.kind == "cast" and len(d.parts) == 1:
+            return self.entry_of(d.parts[0])
+        if isinstance(d, il.LoadSub) and isinstance(d.obj, il.Var) and d.obj.name in self.p.model.superglobals:
+            key = self.cval(d.index)
+            if isinstance(key, str):
+                return f"{SUPER}{d.obj.name}[{key}]"
+        return None
 
     def val(self, op):
         t = super().val(op)
@@ -574,8 +607,8 @@ class PHPFunctionAnalysis(JavaFunctionAnalysis):
             return
         if m != "move_uploaded_file" or len(ins.args) < 2 or not self.reporting or self.summary_mode:
             return
-        src, dest = ins.args[0], ins.args[1]
-        if self.val(src) is None or self.ext_checked:
+        dest = ins.args[1]                       # the function accepts nothing but an upload as its first argument
+        if self.ext_checked:
             return
         pieces = self.pieces(dest, 0) or []
         named = next((p for p in pieces if not isinstance(p, str) and p is not None), None)
@@ -1038,6 +1071,11 @@ class PHPFunctionAnalysis(JavaFunctionAnalysis):
                 if len(r) <= 10_000:
                     self.set_const(ins.dst, r)
             return
+        if isinstance(ins, il.LoadSub) and self.cval(ins.index) in ("tmp_name", "error", "size"):
+            t = self.val(ins.obj)
+            if t is not None and "$_FILES" in t.origin + (t.steps[0].message if t.steps else ""):
+                self.bind(ins.dst, None)                     # PHP names the temporary file, not the client
+                return
         if isinstance(ins, il.LoadSub) and isinstance(ins.obj, il.Var) and ins.obj.name in self.p.model.superglobals:
             sg = self.p.model.superglobals[ins.obj.name]
             self.consts.pop(ins.dst, None)
@@ -1051,8 +1089,16 @@ class PHPFunctionAnalysis(JavaFunctionAnalysis):
                     where = f"[{key!r}]" if key is not _NO else "[...]"
                     t = Taint(t.origin, (self.ts(ins.node, f"source: {t.origin.replace(')', where + ')', 1)}"),),
                               t.sanitized, t.confidence)
+                    entry = f"{SUPER}{ins.obj.name}[{key}]"
+                    if entry in self.env:                    # this entry was checked on the way here
+                        t = self.env[entry]
+                    else:
+                        self.super_taint[entry] = t
             self.bind(ins.dst, t)
             return
+        if isinstance(ins, il.StoreSub) and isinstance(ins.obj, il.Var) and ins.obj.name in self.p.model.superglobals:
+            for k in [k for k in self.env if k.startswith(f"{SUPER}{ins.obj.name}[")]:
+                del self.env[k]
         if isinstance(ins, il.Assign) and isinstance(ins.src, il.Var) and ins.src.name in self.p.model.superglobals:
             sg = self.p.model.superglobals[ins.src.name]
             t = self.env.get(ins.src.name)               # $x = $_GET: the whole array

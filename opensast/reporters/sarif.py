@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import uuid
 
 from .. import __version__, record, rules
+from ..grouping import cause
 
 SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 
@@ -74,6 +76,8 @@ def render(result, **_) -> str:
             "level": f.severity.sarif_level(),
             "message": {"text": f.message},
             "locations": [_location(f.file, f.line, f.column)],
+            # the same id on every place of one problem; each place stays a result, so that a new one raises an alert
+            "correlationGuid": str(uuid.uuid5(uuid.NAMESPACE_OID, cause(f))),
             "partialFingerprints": {"primaryLocationLineHash": f.fingerprint(),
                                     "opensastLegacy/v1": f.legacy_fingerprint()},
             "properties": {"severity": f.severity.name, "impact": f.potential.name, "confidence": f.confidence.name,

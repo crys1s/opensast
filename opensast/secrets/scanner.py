@@ -54,7 +54,7 @@ _NOT_CREDENTIAL_WORDS = frozenset(
     "factory generator store storage cookie icon button link status state rule rules requirements scope issuer algorithm "
     "min max lifetime interface event action controller view page route screen dialog modal description help tooltip "
     "schema model entity dto request response alphabet charset chars characters wordlist env success succeeded failed failure "
-    "changed source".split())
+    "changed source method root dir directory folder".split())
 _FIRST_WORDS = frozenset("kind type field input label".split())       # KindPassword = "password": a member of an enumeration
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 
@@ -70,9 +70,20 @@ def names_something_else(key: str) -> bool:
     return bool(words) and (words[-1] in _NOT_CREDENTIAL_WORDS or len(words) > 1 and words[0] in _FIRST_WORDS)
 
 
+# where a credential is kept: /srv/app/legacy-secrets, ./data/secrets:/run/secrets:ro. Every part reads as a name; base64 does not
+_PATH = re.compile(r"^(?:\.{1,2}|~)?(?:/\.?(?:[a-z][a-z0-9]*(?:[_.\-][a-z0-9]+)*|[A-Z]?[a-z]+)){2,}/?(?::[/a-z][\w./\-]*)*(?::r[ow])?$")
+_BROWSER_HINTS = frozenset("new-password current-password one-time-code".split())       # <input autocomplete="...">
+
+
+def is_path(value: str) -> bool:
+    return bool(_PATH.match(value.strip()))
+
+
 def not_a_literal(key: str, value: str) -> bool:
     """The value is a reference, code, a label for people or a rule, not a credential."""
     v = value.strip()
+    if is_path(v) or v in _BROWSER_HINTS:
+        return True
     if COMPUTED_VALUE.match(v) or FIELD_RULE.match(v) or v.lower() in ("true", "false", "null", "none"):
         return True
     if re.search(r"\s", v) and _KW.search(v):
@@ -83,8 +94,38 @@ def not_a_literal(key: str, value: str) -> bool:
         return True                                          # where a credential comes from: sources["api_key"] = "default"
     if "_" in v and re.sub(r"[\W_]", "", v).lower() == re.sub(r"[\W_]", "", key.split(".")[-1]).lower():
         return True                                          # RESET_PASSWORD_DONE = "RESET_PASSWORD_DONE": a constant's own name
+    if re.search(r"(?i)(?:^|_)no_?password$", key) and re.match(r"[!*x]", v):
+        return True                                          # NO_PASSWORD = "!bot": what no hash can ever equal
+    if re.fullmatch(r"[a-z]\w*(?:\.\w+)+", v) and re.fullmatch(r"[a-z]+(?:[_-][a-z]+)+|[a-z]+(?:[A-Z][a-z]+)+", v.rsplit(".", 1)[1]):
+        return True                                          # 'auth.aria.show_password': the key of a translated text
     # the name a token is stored under: TOKEN_KEY = 'app-authenticationToken'
     return bool(re.search(r"token[_\-.]?key$", key, re.I) and re.search(r"token", v, re.I) and not re.search(r"\d", v))
+
+
+_PAIR = re.compile(r"""^[ \t]*["']?[\w.\-]+["']?[ \t]*(?:=>|[:=])[ \t]*(["'])((?:(?!\1)[^\\\n]|\\.)*)\1[ \t]*[,;]?[ \t\r]*$""", re.M)
+
+
+def among_labels(text: str, start: int, end: int, value: str) -> bool:
+    """``"showPassword": "Mostrar"`` in a list of texts for people: the value has only letters and spaces, and most of the
+    entries around it are phrases or words of another alphabet. Judged by the entries, not by the file's name."""
+    if not re.fullmatch(r"[^\W\d_]+(?:[ \-'\u2019/()\uff08\uff09.]+[^\W\d_]+)*[ .!:()\uff09\u2026]*", value):
+        return False
+    around = [m.group(2) for m in _PAIR.finditer(text, max(0, text.rfind("\n", 0, max(0, start - 1200)) + 1), end + 1200)
+              if not m.start() <= start <= m.end()]
+    texts = sum(1 for v in around if re.search(r"[^\W\d_]{2,}[,;:]? [^\W\d_]", v) or any(ord(c) > 127 for c in v))
+    return len(around) >= 8 and texts * 5 >= len(around) * 2
+
+
+_NAMES_ITSELF = re.compile(r"""\b_?([A-Z][A-Z0-9_]*)\s*=\s*["']([a-z][\w-]*)["']""")
+
+
+def field_names_around(text: str, start: int, end: int) -> bool:
+    """``PASSWORD = "password"`` beside ``EMAIL = "email"``: constants that hold the names of fields."""
+    same = 0
+    for m in _NAMES_ITSELF.finditer(text, max(0, start - 600), end + 600):
+        if not m.start() <= end or not m.end() >= start:
+            same += re.sub(r"[_-]", "", m.group(1)).lower() == re.sub(r"[_-]", "", m.group(2)).lower()
+    return same >= 1
 
 
 _COMMENTED = re.compile(r"^\s*(?://|#|\*|/\*|<!--|;|--\s|REM\s)", re.I)
@@ -155,6 +196,8 @@ def _default_hits(text: str, bare_values: bool) -> List[SecretHit]:
                 continue   # userPassword = password; is a variable in source code
         if m.group("val") == "Password":
             continue                                         # a label
+        if keyname.lstrip("_") == m.group("val").upper() and field_names_around(text, m.start("key"), m.end()):
+            continue
         if is_credential_name(keyname) and "/" not in keyname and not names_something_else(keyname) and \
                 not commented_out(text, m.start("key")):
             out.append(SecretHit(DEFAULT_DETECTOR, m.group("val"), m.start("key"), Confidence.MEDIUM,
@@ -244,8 +287,13 @@ def _generic_hits(text: str, bare_values: bool) -> List[SecretHit]:
             continue  # 'token': 'token#module-token' style documentation strings
         if not v or PLACEHOLDER.match(v) or (m.group("bare") and REFERENCE_VALUE.match(v)):
             continue
-        if " " in v and not m.group("q") or not_a_literal(keyname, v):
+        if " " in v and not m.group("q") or not_a_literal(keyname, v) or among_labels(text, m.start("key"), m.end(), v):
             continue
+        if m.group("bare") and re.fullmatch(r"[&*][A-Za-z][\w\-]*", v):
+            continue                                         # secrets: *shared-secrets (a YAML anchor)
+        if m.group("bare") and (re.match(r"\w+(?:\.\w+)*\[|\[\w+:?$", v) or text[line_start:m.start()].count("[") > text[line_start:m.start()].count("]")
+                                and re.fullmatch(r"[A-Za-z_]\w*\W*", v)):
+            continue                                         # {"password": sys.argv[1]}, tokens: [version: version]
         around = text[max(0, m.start() - 300):m.end() + 300]
         if re.search(r"api_?key", key) and re.search(r"docsearch|algolia|\bindexName\b", around, re.I):
             continue                                         # a search-only key, made to be in the page
@@ -290,9 +338,14 @@ def _decoded_views(text: str):
                 yield "base64", dec, m.start(1)
                 break
     if "\\u" in text:
-        for m in re.finditer(r"[^\n]*\\u[0-9a-fA-F]{4}[^\n]*", text):
-            dec = _UNICODE_ESC.sub(lambda u: chr(int(u.group(1), 16)), m.group(0))
-            yield "escaped-unicode", dec, m.start()
+        end = -1
+        for m in _UNICODE_ESC.finditer(text):                # line by line; a pattern for the line itself is quadratic
+            if m.start() < end:
+                continue
+            start = text.rfind("\n", 0, m.start()) + 1
+            end = text.find("\n", m.end())
+            end = len(text) if end == -1 else end
+            yield "escaped-unicode", _UNICODE_ESC.sub(lambda u: chr(int(u.group(1), 16)), text[start:end]), start
 
 
 def find_secrets(text: str, detectors: List[Detector], generic: bool = True, bare_values: bool = False,

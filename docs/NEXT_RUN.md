@@ -4,6 +4,30 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## 26 December 2026: roadmap steps 2 to 12
+
+Numbers: `docs/PRECISION.md` (set 4) and `docs/RECALL.md`. Status per step: `docs/ROADMAP.md`.
+
+- **Triage judges the whole dangerous line** (`open_inputs`, downgrade `other_input_open`, prompt `triage-4`). Proposal for
+  raising findings and finding missed flaws with AI: `docs/AI_FINDING_PLAN.md`.
+- **`opensast actions`** (`opensast/actions.py`): actions, their permission checks, what differs. On fresh published flaws 3 or 4 of
+  14, target 3 of 10 missed, so the AI comparison on top of it is not built. `Inventory.unjudged` holds routes only this list reads.
+- **Checks in the project's own code** (`analyzers/checks.py`, used by every engine on the shared analysis), routes, values an attacker
+  does not choose, secrets, grouping (`opensast/grouping.py`, one entry with `places`).
+- **Compared on 79 judged projects after every step:** 79 of 80 real findings are still reported (lost: one path
+  flaw at MEDIUM, whose cause is still reported 64 lines earlier); 565 of 587 wrong findings of high impact are gone. That shows
+  the fixes work, not that new code gets the same: set 4 was unseen and had 6% real.
+- **Vue, Svelte and JSP** (`opensast/components.py`) become JavaScript and Java, and findings are mapped back to the file. Razor is not done.
+- **Speed:** `analyzers/prefilter.py` skips patterns whose required text is absent (92% of checks); tables over
+  400 elements are one value; generated files are skipped; assignments are indexed. Findings identical;
+  16 to 34% less CPU time on the three slowest projects. A comparison on real projects did not replace the unit tests, see below.
+- **Rails** (`SAST-ACL-002`): a permission filter on `new` without `create`. **`SAST-ACL-003`** is in the coverage tier.
+- **Tried and dropped:** stopping the type rounds of `js_taint.method_types` early, and pre-checking the CSRF patterns (no gain in CPU time);
+  letting the solver forget temporaries at the end of a block (8 to 18% faster on the slowest projects, but the first version lost two real
+  findings that only the unit tests noticed, because checks look back at how a value was made).
+- **Open:** a person re-judging 30 findings; triage through a paid API (a first sample ran in helper agents, `docs/AI_TRIAGE_NOTES.md`); several processes per scan; signing; `rules-internal/semgrep/`;
+  `sast.yml` fails only on `high`, so it is nearly always green.
+
 ## 25 December 2026: roadmap step 1, HIGH is earned
 
 - **The cap.** `opensast/record.py` reads `opensast/rule_record.toml` (built by `python -m bench.rule_record` from the
@@ -103,8 +127,7 @@ delays, LDAP, XPath, regular expressions, mail, sockets); no CWE is lost in a su
 losses: request data stored in a PHP or Ruby session (SAST-TRUST-001, LOW), and "dynamically built" fallbacks
 without a traced source.
 
-To-Do, in the main engine: Vue and Svelte (`<script>` blocks through the JavaScript engine), ERB, Razor and
-JSP, Rust, VB.NET, Web Forms, Scala, Groovy. Then delete `analyze_taint` and the sinks in `languages.py`.
+To-Do, in the main engine (Vue, Svelte and JSP were added on 26 December): ERB, Razor, Rust, VB.NET, Web Forms, Scala, Groovy. Then delete `analyze_taint` and the sinks in `languages.py`.
 
 **Workflows fixed.** `ci.yml` installs the package and tests on Linux (3.9, 3.13), Windows and macOS (3.13);
 the NIST job runs only by hand. `sast.yml` excludes `tests` and the baselines, and its secrets step no longer

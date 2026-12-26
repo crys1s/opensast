@@ -149,6 +149,7 @@ opensast rules                        # every rule with the severity it has earn
 opensast packs --language java        # the model packs (also python, csharp, php, javascript)
 opensast owasp                        # rules and CWEs per OWASP Top 10 category
 opensast routes .                     # HTTP routes and the guards that protect them
+opensast actions .                    # what outsiders can start, the permission checks around it, what differs
 opensast checklist                    # rules per OWASP WSTG test and API Top 10 2023 risk
 opensast scan . --checklist API1      # only findings for one checklist item (or wstg, api2023)
 opensast scan . --progress log --log-file scan.log   # live progress lines, full log with timings
@@ -344,6 +345,16 @@ decision, not a forgotten check), and each folder with its own manifest (`packag
 an unusual name, or an ownership check inside a service the handler calls, is not seen. Silence a
 route with `// sast-ignore SAST-ACL-003` on its line, or turn the checks off with `--no-routes`.
 
+### Which action lacks a check its neighbours have
+
+`opensast actions .` lists what someone outside can start (routes, and methods that a framework calls, such as Jenkins
+`do...` methods, GraphQL resolvers or WordPress hooks) with the checks around it: none, signed in, a permission, or a test
+of the record itself. It groups neighbours (same file, class, path or kind of record) and prints the actions with a
+weaker check than the rest, most striking first; `--all` prints the whole list.
+
+These are questions, not findings: a missing check can be intended. The scan's results and exit code do not depend on it.
+On published flaws of this kind that it was not tuned on, it showed 3 or 4 of 14, so an empty list proves nothing.
+
 ### JWT and OAuth
 
 SAST-JWT-001 (no algorithm list, or HMAC and RSA mixed), SAST-JWT-002 (literal signing key or a
@@ -371,10 +382,18 @@ JwtBearer, OpenID Connect), PHP (firebase/php-jwt), Go (golang-jwt) and Ruby (ru
 | Dependencies | `requirements*.txt`, `poetry.lock`, `Pipfile.lock`, `package.json`, `package-lock.json`, `yarn.lock`, `go.mod`, `pom.xml`, `build.gradle`, `Gemfile.lock`, `composer.json/.lock`, `Cargo.toml/.lock`, `packages.config`, `*.csproj` | built-in advisory list, optional OSV.dev lookup | n/a |
 | Any text file (`.env`, YAML, JSON, Terraform, shell, ...) | | secrets | n/a |
 
-**Not analysed:** Rust, VB.NET, VBScript and classic ASP, ASP.NET Web Forms, Razor, JSP, Scala, Groovy, ERB,
-Vue and Svelte. Only the regex engine read them, and it is retired (24 December 2026); they come back as the
-main engine learns them. Such files are still checked for secrets, and a scan ends with a warning that names
-each language it did not analyse, so an empty report is not mistaken for a clean one.
+**Pages with code in them:** the scripts of Vue and Svelte files go through the JavaScript engine, the Java in JSP pages through
+the Java engine. Values the markup writes unescaped count as output: `v-html`, `{@html ...}`, `<%= ... %>` and
+`${param.name}` outside a tag that escapes it. Not followed: Vue's options API (`data()` and `this.note`), props handed to another
+component, and in JSP beans, attributes set by a servlet and values stored with `<c:set>`.
+
+**Tools of MCP servers** (`server.tool`, `registerTool`, `@mcp.tool()`) are entry points: their arguments count when they reach a
+command, code or a query. A file path a tool is meant to open does not count.
+
+**Not analysed:** Rust, VB.NET, VBScript and classic ASP, ASP.NET Web Forms, Razor, Scala, Groovy and ERB. Such files are still
+checked for secrets, and a scan ends with a warning that names each language it did not analyse, so an empty report
+is not mistaken for a clean one. Large files written by a generator (parser tables, protocol code, webpack bundles) are skipped
+like minified ones, and named in the same way; `--include-minified` analyses them.
 
 Simple pattern rules (weak ciphers, cookie flags, disabled certificate checks) run beside the engine of
 every supported language.
@@ -492,6 +511,7 @@ opensast triage review REPORT.json FINDING_ID true_positive|false_positive [--no
 
 opensast rules [--owasp CODES] [--cwe IDS] [--checklist IDS]
 opensast routes [PATH] [-f text|json|csv] [--unguarded] [--openapi SPEC]   HTTP routes and their guards
+opensast actions [PATH] [-f text|markdown|json] [--all] [--max N]   actions, their permission checks and what differs
 opensast checklist [--family wstg|api2023] [-f text|json|markdown] [--all]   rules per checklist item
 opensast owasp [-f json]                       OWASP Top 10 coverage
 opensast cwe [-f text|json|markdown] [--language X]   coverage of the Mend CWE list
@@ -668,6 +688,7 @@ flag, and paths in `send_paths_exclude`.
 - a false positive rests on comments or strings (`comment_only_evidence`), or on a wrong-context
   sanitiser (`contradicts_engine`);
 - a deciding checklist question is left unknown (`critical_unknown`);
+- a false positive names another outside value in the same call that was not shown to be safe (`other_input_open`);
 - confidence is below 0.7.
 
 With two passes, the strong model is shown the first verdict and told to challenge it; both answers
@@ -837,7 +858,8 @@ an "always" or "even on failure" setting), because that is when they are needed.
 
 **Rolling it out.**
 1. Report only: `--fail-on never`. Read the findings, suppress or fix them. **Stay here for now:** on projects
-   it had never seen, 6 of 146 HIGH and CRITICAL findings were worth acting on ([docs/PRECISION.md](docs/PRECISION.md)).
+   it had never seen, 21 of 355 findings of high impact were worth acting on ([docs/PRECISION.md](docs/PRECISION.md)), and most
+   published flaws are missed ([docs/RECALL.md](docs/RECALL.md)).
 2. Accept today's backlog: `opensast scan . --write-baseline .opensast-baseline.json`, and commit
    the file.
 3. Gate on new findings: `--baseline .opensast-baseline.json --fail-on high`. That fails on [proven rules](#high-is-earned)
@@ -1306,6 +1328,7 @@ opensast/
   checklists.py           OWASP WSTG test ids and API Top 10 2023 risks per rule (--checklist, opensast checklist)
   compare.py              opensast compare: the delta between a report and Semgrep's JSON or SARIF output
   routes/                 route inventory and access-control checks (SAST-ACL-*, SAST-RATE-001, opensast routes)
+  actions.py              actions, the permission checks around them and what differs (opensast actions)
     model.py              Route, Inventory, the guard/owner/lookup patterns, bracket and string helpers
     extract_py.py         Flask, Flask-RESTful, FastAPI, Django, DRF, aiohttp (on the AST)
     extract_js.py         Express-style routers, NestJS, Next.js

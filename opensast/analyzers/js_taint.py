@@ -38,6 +38,7 @@ from ..ir import lower_js
 from ..ir.lower_java import JavaClass, JavaMethod, JavaUnit
 from ..models import Confidence
 from ..packs import js_model
+from .checks import ALL_SAFE
 from .java_taint import QUOTED_CATEGORIES, JavaFunctionAnalysis, JavaProject
 from .python_analyzer import Taint, merge
 from .python_taint_v2 import _NO, PASS_THROUGH_SINKS
@@ -67,11 +68,15 @@ TEXT_ARGS = {"repeat": (), "slice": (), "substring": (), "substr": (), "charAt":
 ANY_PROPERTIES = {"innerHTML", "outerHTML", "srcdoc"}
 _HOST_FIXED = re.compile(r"^\s*(?:https?:)?//[^/?#]+[/?#]", re.I)
 _HOST_ONLY = re.compile(r"^\s*https?://[^/?#\s]+/?$", re.I)
+_SIGNED_URL = re.compile(r"(?i)^(?:get|create|generate|build|make)?_?(?:pre)?_?signed\w*url|presign|^get\w*downloadurl$")
 _ORIGIN_PATTERN = re.compile(r"^/\^https?\??:")                 # a regex literal anchored at the scheme
 _WHOLE_PAGE_URL = {"the page URL (location.href)", "the page URL (document.URL)",
                    "the page URL (document.documentURI)"}  # not .hash or .search: no origin to swap
 _PRIMS = {"string", "number", "boolean", "any", "unknown", "void", "never", "object", "undefined", "null", "bigint",
           "symbol", "String", "Number", "Boolean", "Object"}
+
+
+UPLOAD_OWN = frozenset({"path", "destination", "size", "filename", "tempFilePath", "filepath", "fieldname"})
 
 
 def js_str(v) -> str:
@@ -277,6 +282,10 @@ class JSProject(JavaProject):
                     if it:
                         types[ins.dst] = it
                 elif isinstance(ins, il.Build) and ins.kind in ("select", "or"):
+                    callees = self.callees(m, ins.inlined, types) if ins.inlined is not None else ()
+                    if callees:                              # its body ran in place; what it proves still counts
+                        self._calls[id(ins)] = self._calls[id(ins.inlined)] = callees
+                        self.called.update(id(c) for c in callees)
                     pts = {types.get(p.name) for p in ins.parts if isinstance(p, il.Var)}
                     pts.discard(None)
                     if len(pts) == 1:
@@ -385,6 +394,10 @@ class JSProject(JavaProject):
                 return self.model.returns.get((mod, member))
             if t and self.is_module_type(t):
                 return self.model.returns.get((t, "()"))
+            imported = getattr(self.unit_of[id(m.cls)], "js_imports", {}).get(ins.name or "")
+            if t and imported and imported[1] and (m.name == "{main}" or ins.name not in m.fn.declared):
+                # import { createPool } from "mysql2": the name already has the type that calling it gives
+                return self.model.returns.get((lower_js.package_name(imported[0]), imported[1]))
             if ins.name and ins.name not in m.fn.declared and ins.name not in types:
                 return self.model.returns.get((FUNCTIONS, ins.method or ""))
             return None
@@ -476,6 +489,17 @@ class JSProject(JavaProject):
                         self.model.supertypes.setdefault(c.fqn, set()).add(sup)
                         self._impls.setdefault(sup, []).append(c)
 
+    def only_own_path(self, m: JavaMethod, i: int) -> bool:
+        """Does ``m`` read nothing of its i-th parameter but what the upload library decided?"""
+        if m.node is None or i >= len(m.params):
+            return False
+        text = m.node.text.decode("utf-8", "replace") if isinstance(m.node.text, bytes) else str(m.node.text)
+        name = re.escape(m.params[i][0])
+        read = re.findall(rf"(?<![\w$.]){name}\b(?:\?)?\.(\w+)", text)
+        text = re.sub(rf"!\s*{name}\b(?!\s*[.\w?(\[])|\bif\s*\(\s*{name}\s*(?=\)|&&)|\btypeof\s+{name}\b", "", text)     # is there a file at all?
+        bare = re.findall(rf"(?<![\w$.]){name}\b(?!\s*\??\.\s*\w)", text)
+        return bool(read) and set(read) <= UPLOAD_OWN | {"mimetype", "buffer"} and len(bare) <= 1      # once, as the parameter itself
+
     def param_env(self, m: JavaMethod) -> Dict[str, Taint]:
         return {}
 
@@ -542,6 +566,26 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
             self.consts.pop(ins.dst, None)
             self.bind(ins.dst, None)
             return
+        if isinstance(ins, il.LoadSub):
+            super().transfer(ins)
+            t = self.env.get(ins.dst)
+            cats = self.matched_part(ins.obj, self.cval(ins.index)) if t is not None else None
+            if cats:
+                self.env[ins.dst] = t.sanitize(cats, ("the part of a pattern it matched", self.m.path, ins.line))
+            return
+        if isinstance(ins, il.LoadAttr) and self.fn.__dict__.get("tool_fields", {}).get(ins.attr, "text") != "text":
+            t = self.val(ins.obj)
+            if t is not None and t.origin.startswith("MCP"):  # the schema lets only a number, or one of its own values, through
+                self.consts.pop(ins.dst, None)
+                self.bind(ins.dst, t.sanitize(set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"})
+                          if self.fn.tool_fields[ins.attr] == "number" else None)
+                return
+        if isinstance(ins, il.LoadAttr) and ins.attr in UPLOAD_OWN:
+            t = self.val(ins.obj)
+            if t is not None and "@upload" in t.sanitized:
+                self.consts.pop(ins.dst, None)               # where the upload library put the file, not what the client called it
+                self.bind(ins.dst, t.sanitize({"path"}) if ins.attr == "filename" else None)
+                return
         if isinstance(ins, il.LoadAttr):
             if ins.attr == "length":
                 self.consts.pop(ins.dst, None)
@@ -627,6 +671,14 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
         rt, ancestors = self.receiver_types(ins)
         method = "<init>" if ins.new else ins.method
         node = ins.node
+        if method in ("end", "send") and ins.receiver is not None and ins.args and self.passed_on(ins.args[0]):
+            return None                                      # another handler's reply, sent with its own status and headers
+        if _SIGNED_URL.search(method or ""):
+            return None                                      # the storage service's own address for the object
+        if method in ("toString", "digest") and receiver_t is not None and ins.args and \
+                self.cval(ins.args[0]) in ("hex", "base64url"):
+            return receiver_t.sanitize(ALL_SAFE, (f"{method}() as {self.cval(ins.args[0])}: letters, digits, - and _",
+                                                  self.m.path, ins.line)).step(self.ts(node, f"through {method}()"))
         self.check_values(ins, ancestors, method)
         self._sink_receiver = self.root(ins.receiver) if ins.receiver is not None else None
         self.model_sinks(ancestors, method, arg_t, node, rt, ins.args)
@@ -686,9 +738,31 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
     def model_source(self, ancestors, member: str, node) -> Optional[Taint]:
         """What a browser reads (``location``, ``window.name``) cannot forge a server's log."""
         t = super().model_source(ancestors, member, node)
+        if t is not None and t.origin.startswith("HTTP request") and self.service_worker():
+            return t.sanitize({"ssrf", "log"})               # the page's own requests, passed on by the visitor's browser
+        if t is not None and member in ("file", "files") and t.origin.startswith("HTTP request"):
+            t = t.sanitize({"@upload"})
         if t is not None and t.origin.startswith("MCP"):     # reading the file or address it is given is a tool's job
             return t.sanitize(set(rules.TAINT_RULE_FOR) - {"cmd", "code", "sql", "nosql"})
+        if t is not None and member == "pathname" and "location" in t.origin:
+            return t.sanitize({"log", "redirect", "ssrf"})   # this site's own path: assign(pathFor(location.pathname, "fr"))
         return t.sanitize({"log"}) if t is not None and not t.origin.startswith("HTTP request") else t
+
+    def apply_summaries(self, ins: il.Call, callees, receiver_t, arg_t):
+        """``discard(req.file)``: a helper that only uses the upload's own path."""
+        out = list(arg_t)
+        for i, t in enumerate(arg_t):
+            if t is not None and "@upload" in t.sanitized and callees and all(self.p.only_own_path(c, i) for c in callees):
+                out[i] = t.sanitize({"path"}, ("the path the upload library chose", self.m.path, ins.line))
+        return super().apply_summaries(ins, callees, receiver_t, out)
+
+    def service_worker(self) -> bool:
+        known = self.m.__dict__.get("_worker")
+        if known is None:
+            text = "\n".join(self.m.lines)
+            known = self.m.__dict__["_worker"] = bool(re.search(r"\bself\.addEventListener\(\s*['\"](?:install|activate|fetch)['\"]", text)
+                                                      and re.search(r"\bcaches\.", text))
+        return known
 
     def ldap_filter(self, ins: il.Call):
         """``client.search(base, {filter: `(uid=${x})`})``: ldapjs and its kin, whatever the client's type."""
@@ -774,7 +848,7 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
 
     def path_joined(self, name: str) -> bool:
         """``const file = path.join(ROOT, rel)``: Node's join also removes ``..``."""
-        defs = [i for i in self.fn.instructions() if isinstance(i, il.Assign) and i.dst == name]
+        defs = self.fn.assigns(name)
         for a in defs:
             d = self.fn.defs.get(a.src.name) if isinstance(a.src, il.Var) else None
             if not (isinstance(d, il.Call) and d.method == "join" and isinstance(d.receiver, il.Var) and
@@ -803,6 +877,17 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
             cache[response] = found and not html
         return cache[response]
 
+    def passed_on(self, op) -> bool:
+        """``res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer()))``"""
+        d = self.made_by(op)
+        if d is not None and d.method == "from" and d.args:
+            d = self.made_by(d.args[0])
+        if d is None or d.method not in ("arrayBuffer", "text", "bytes") or not isinstance(d.receiver, il.Var):
+            return False
+        read = {i.attr for i in self.fn.instructions() if isinstance(i, il.LoadAttr) and isinstance(i.obj, il.Var) and
+                i.obj.name == d.receiver.name}
+        return {"status", "headers"} <= read
+
     def is_json(self, op) -> bool:
         d = self.fn.defs.get(op.name) if isinstance(op, il.Var) and op.is_temp else None
         if isinstance(d, il.Build) and d.kind in ("dict", "list"):
@@ -818,11 +903,13 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
             if t is not None and t.origin in _WHOLE_PAGE_URL:
                 return True                                  # location = location.href, fetch(location.href): the same page
         if isinstance(op, il.Var) and not op.is_temp:
-            defs = [i for i in self.fn.instructions() if isinstance(i, il.Assign) and i.dst == op.name]
+            defs = self.fn.assigns(op.name)
             if len(defs) == 1 and isinstance(defs[0].src, il.Var) and defs[0].src.is_temp:
                 d = self.fn.defs.get(defs[0].src.name)       # const next = ...; location.replace(next)
         if isinstance(d, il.Call) and d.new and (d.name or "").endswith("URL") and d.args:
             first = self.cval(d.args[0])
+            if len(d.args) > 1 and self.deep(d.args[0]) is None and first is _NO:
+                return True                                  # new URL(decision.to, request.url): only the base is the request's
             if isinstance(first, str) and (first.startswith("/") and not first.startswith("//") or
                                            _HOST_FIXED.match(first)):
                 return True

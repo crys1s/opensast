@@ -34,7 +34,7 @@ category = "xpath"
 label = "xpath.{method}()"
 
 [[sink]]
-types = ["<any>"]
+types = ["Document"]
 methods = ["evaluate"]
 args = [0]
 category = "xpath"

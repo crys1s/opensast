@@ -65,6 +65,7 @@ MAP_TYPES = {"java.util.HashMap", "java.util.TreeMap", "java.util.LinkedHashMap"
 NUMERIC_TYPES = {"int", "long", "short", "byte", "double", "float", "char", "boolean",
                  "java.lang.Integer", "java.lang.Long", "java.lang.Double", "java.lang.Boolean"}
 JAVA_NORMALISING = ("getCanonicalPath", "getCanonicalFile", "normalize", "toRealPath")
+A_TIME = re.compile(r"(?i)(?:refresh|refreshed|expir\w*|time|date|until|age|issued|created|updated|checked|used|at)(?:_?at|_?on|_?utc)?$")
 SESSION_COOKIE = re.compile(r"sess|token|auth|sid\b|remember|login", re.I)
 RANDOM_METHODS = frozenset({"randomUUID", "nextBytes", "generateSeed", "NewGuid", "GetBytes", "GetNonZeroBytes",
                             "GetRandomBytes", "GetInt32", "Fill", "randomBytes", "getRandomValues"})
@@ -144,9 +145,12 @@ class JSummary:
     # of its own (`wrap(fn)` returning `(req) => fn(req.query.x)`)
     callbacks: Dict[Tuple[int, int], Dict[int, Taint]] = field(default_factory=dict)
     callback_sources: Dict[Tuple[int, int], Taint] = field(default_factory=dict)
+    # (parameter, answer) -> sinks it is safe for when the method answers True or False, or returns at all (None)
+    proves: Dict[Tuple[int, Optional[bool]], frozenset] = field(default_factory=dict)
 
     def signature(self):
-        return (tuple(sorted((k, tuple(sorted(v))) for k, v in self.returns.items())),
+        return (tuple(sorted((k[0], str(k[1]), tuple(sorted(v))) for k, v in self.proves.items())),
+                tuple(sorted((k, tuple(sorted(v))) for k, v in self.returns.items())),
                 tuple(sorted((k, len(v)) for k, v in self.sinks.items())),
                 None if self.source_return is None else (self.source_return.sanitized, int(self.source_return.confidence)),
                 self.source_object is not None,
@@ -390,6 +394,16 @@ class JavaProject:
 
     def resolve(self, unit: JavaUnit, cls: Optional[JavaClass], name: Optional[str]) -> Optional[str]:
         """A type as written -> its fully qualified name (best effort)."""
+        if self.names is None:                               # classes are still being added
+            return self._resolve_now(unit, cls, name)
+        key = (id(unit), id(cls), name)
+        if key not in self.names:
+            self.names[key] = self._resolve_now(unit, cls, name)
+        return self.names[key]
+
+    names: Optional[dict] = None                             # what resolve() answered, once every class is known
+
+    def _resolve_now(self, unit: JavaUnit, cls: Optional[JavaClass], name: Optional[str]) -> Optional[str]:
         return self.nearest(unit, self._resolve(unit, cls, name)) if self.dup_classes else \
             self._resolve(unit, cls, name)
 
@@ -772,6 +786,7 @@ class JavaProject:
         return f"{self.unit_of[id(m.cls)].path}: {m.qualname}"
 
     def compute_summaries(self):
+        self.names = {}
         all_methods = list(self.methods())
         prog = progress.current()
         tick = prog.ticker(f"{self.LANG}: types and calls", len(all_methods), "methods")
@@ -815,7 +830,9 @@ class JavaProject:
         else:
             sc = self.static_class(m, obj, types)
             owner = self.class_for(sc) if sc else None
-        while owner is not None:
+        seen = set()
+        while owner is not None and id(owner) not in seen:   # a class can resolve to itself as its own parent (Ruby: A::User < User)
+            seen.add(id(owner))
             if attr in getattr(owner, "statics", ()):
                 return owner.fqn, attr
             if attr in owner.fields:
@@ -980,7 +997,10 @@ class JavaProject:
             if pname not in used:
                 continue
             origin = f"param:{i}"
-            fa = self.analysis(m, {pname: Taint(origin, (), confidence=Confidence.HIGH)}, True).run()
+            fa = self.analysis(m, {pname: Taint(origin, (), confidence=Confidence.HIGH)}, True)
+            fa.prove_for = pname
+            fa = fa.run()
+            s.proves.update(fa.proved(i))
             if fa.return_taint is not None and fa.return_taint.origin == origin:
                 s.returns[i] = fa.return_taint.sanitized
             hits, seen = [], set()
@@ -1179,6 +1199,7 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
                          name=f"{method.cls.name}.{method.name}")
         self.method = method
         self.types = project.method_types(method)
+        self._types_of: Dict[str, List[str]] = {}            # what typed() answered
         c, consts = method.cls, {}
         while c is not None:                                 # static final constants used by bare name
             for k, v in c.constants.items():
@@ -1314,7 +1335,7 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
                 if self.p.stopped is not None and ns.category in t.sanitized and ns.matches(name.rsplit(".", 1)[-1]):
                     self.sink_stopped(t, ns.category, f"{ns.label} ('{name.rsplit('.', 1)[-1]}')", node)
                 continue
-            if ns.category == "predictable" and self.has_random_part(op):
+            if ns.category == "predictable" and (self.has_random_part(op) or A_TIME.search(name)):
                 continue
             self.sink_reached(t, ns.category, f"{ns.label} ('{name.rsplit('.', 1)[-1]}')", node)
             return
@@ -1380,7 +1401,7 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
                     return f"{self.p.property_file[key]} ({key})"
                 return None
             if d is None:
-                defs = [x for x in self.fn.instructions() if isinstance(x, il.Assign) and x.dst == op.name]
+                defs = self.fn.assigns(op.name)
                 if len(defs) != 1:
                     return None
                 op = defs[0].src
@@ -1692,6 +1713,11 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             v = self.property_value(ins)
         self.set_const(ins.dst, v)
 
+    def callee_summaries(self, call):
+        if call.new:
+            return []
+        return [(self.p.summaries.get(id(c)), 0) for c in self.p._calls.get(id(call), ())]
+
     def this_taint(self) -> Optional[Taint]:
         """The object itself, or any field this method has put untrusted data in
         (``dataBad = data; BadSink();`` where BadSink reads the field)."""
@@ -1858,7 +1884,7 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
             return False
         seen.add(op.name)
         defs = [self.fn.defs.get(op.name)] if op.is_temp else \
-            [ins for ins in self.fn.instructions() if isinstance(ins, il.Assign) and ins.dst == op.name]
+            self.fn.assigns(op.name)
         for d in defs:
             if isinstance(d, il.Assign):
                 parts = [d.src]
@@ -1904,7 +1930,7 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
         if depth > 8 or not isinstance(op, il.Var) or self.cval(op) is not _NO:
             return False
         if not op.is_temp:
-            defs = [i for i in self.fn.instructions() if isinstance(i, il.Assign) and i.dst == op.name]
+            defs = self.fn.assigns(op.name)
             return any(self.built_text(d.src, depth + 1) for d in defs[:4])
         d = self.fn.defs.get(op.name)
         if isinstance(d, il.BinOp) and d.op in ("+", "."):
@@ -2033,6 +2059,14 @@ class JavaFunctionAnalysis(FunctionAnalysisV2):
 
     def typed(self, op) -> List[str]:
         """The type of an operand (a value or a class named as a receiver) and its supertypes."""
+        if type(op) is not il.Var:
+            return self._typed(op)
+        found = self._types_of.get(op.name)
+        if found is None:
+            found = self._types_of[op.name] = self._typed(op)
+        return found
+
+    def _typed(self, op) -> List[str]:
         rt = self.p.receiver_type(self.method, op, self.types) or self.p.static_class(self.method, op, self.types)
         return self.p.model.ancestors(rt) if rt else []
 

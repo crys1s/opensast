@@ -11,6 +11,50 @@ name for `--triage`, and the hunt and `--ai-explain` run on the triage client. O
 is the default; `--triage-escalate` turns the two passes back on. The conversation is cached, not
 only the system prompt. The table below describes the state before that.
 
+## First measurement with a real model (26 December 2026)
+
+**On 48 hand-judged finding groups, triage removed most wrong findings and kept most real ones. It is good enough to sort a list, not to
+hide findings unseen.**
+
+| Answer key says | Groups | AI: true positive | AI: needs human | AI: false positive |
+|---|---|---|---|---|
+| Real | 18 | 14 | 2 | **2** |
+| Minor (right, but of little weight) | 13 | 5 | 2 | 6 |
+| Wrong | 17 | 0 | 1 | 16 |
+
+- **Real findings not dismissed: 16 of 18 (89%).** Groups that are not real dismissed: 22 of 30 (73%).
+- **Scaled to all 209 judged groups** (18 real, 9%): about 3 of 10 groups marked *true positive* would be real, the rest nearly all
+  minor. That is an estimate from a small sample.
+- **The answer key was wrong too.** The code behind six disagreements was read again. In three the AI was right: two findings
+  called minor and wrong are real, one called real is not. With those corrected, 18 of 19 real findings survive. Only disagreements
+  were read again, which favours the AI; where both agree, both can be wrong.
+- **The clear miss:** the AI cleared the value named in the trace (a file name) and said itself that it had not checked another part of the
+  same path (a folder the user names). A verdict should cover the dangerous line, not only the reported flow. Changed, see
+  "The whole line" below.
+- **The guards worked:** three answers under 0.70 confidence and one with a quote from another case became *needs human*.
+
+How it was done, and what it does not show:
+
+- All 18 groups with a real finding of set 4 and 30 random others (seed 20270601), drawn before any answer. The 18 come from only
+  4 projects and 4 rules, and 6 are the already proven SAST-INTEG-001. 48 groups do not carry a percentage to the last digit.
+- The product's prompt, tools (5 calls at most), answer check and confidence limit, one pass. The model was **Claude Sonnet 5.6** in helper
+  agents of Claude Code, on the owner's plan, six cases per conversation. The product uses Sonnet 5.5 through an API with one
+  conversation per case, so **its API path, caching and real cost are still untested**.
+- The helpers never saw the key; their transcripts were checked for other files and commands. The key has one reader.
+- The gate for the coverage tier asks for 98% of real findings kept. By the original key this is 89%, so it is **not met**.
+
+### The whole line, not only the reported flow (same day)
+
+The answer now has a field `open_inputs`: other values in the dangerous call that can come from outside and were not shown to be
+safe. A *false positive* that lists one becomes *needs human* (`other_input_open`).
+
+Checked on ten of the 48 groups with Sonnet 5.6: the missed one and nine that had been dismissed. **The missed flaw is now a true
+positive, seven stay dismissed, two changed.** Both changes hold up in the code: one is the same user-named folder in a second
+place, a real flaw that the answer key calls wrong; in the other, a version number from the request does reach the path, and
+the answer is *needs human*. This does not measure how often triage is right: the groups were used before and picked by hand.
+
+What comes next is proposed in [AI_FINDING_PLAN.md](AI_FINDING_PLAN.md).
+
 ## Step 0: what existed and what happened to it
 
 | Existing piece | What it does | Decision |

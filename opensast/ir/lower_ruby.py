@@ -562,6 +562,8 @@ class RubyLowerer(JavaLowerer):
                 return Const(0.0)
         if t in ("rational", "complex", "character"):
             return Const(text(e))
+        if t == "regex" and not any(c.type == "interpolation" for c in e.named_children):
+            return Const(text(e))                            # as written, /\A[a-z]+\z/i: its escapes mean something
         if t in ("string", "regex"):
             return self.string(e)
         if t == "chained_string":

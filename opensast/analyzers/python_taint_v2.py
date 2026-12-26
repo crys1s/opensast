@@ -50,6 +50,7 @@ from dataclasses import replace
 from .. import rules
 from ..models import Confidence
 from ..record import TESTED
+from .checks import HANDLER, SUPER, Checks
 from .python_analyzer import (UNRESOLVED, Env, FunctionAnalysis, Taint, dotted, is_string_building, merge,
                               resolve)
 
@@ -147,6 +148,7 @@ _TEST_NOT = re.compile(r"^(?:is_?(?:null|array|string|object|file|dir|directory|
                        r"has_?(?:next|text|length)|(?:file|function|method|class|property)_exists|exists)$", re.I)
 _THROWS_NAME = re.compile(r"(?:must|require)(?=_|[A-Z])|(?i:valid(?!ity)(?<!invalid)|check(?!out|box|sum|point)|ensure|assert|verif|guard|"
                           r"reject|deny)")
+MANY_ELEMENTS = 400              # a larger list or dict display is not tracked element by element
 MEMBERSHIP = ("isset", "array_key_exists")
 
 
@@ -171,9 +173,14 @@ def join_into(states: Dict[int, Env], block: il.BasicBlock, out: Env) -> bool:
     if old is None:
         states[id(block)] = {k: v for k, v in out.items()}
         return True
+    if old.keys() == out.keys() and all(map(operator.is_, old.values(), map(out.__getitem__, old))):
+        return False                          # nothing happened on this path: the usual case in a long function
     changed = False
     new: Env = {}
     for k, a in old.items():
+        if k not in out and k.startswith(SUPER):
+            changed = True            # not checked on this path
+            continue
         if k not in out and a is not None and "[(" in k:
             whole = out.get(slot_parent(k))      # this path never split the slot off: it holds
             if whole is not None:                # whatever the whole container holds there
@@ -198,7 +205,7 @@ def join_into(states: Dict[int, Env], block: il.BasicBlock, out: Env) -> bool:
         elif "." in k or "[" in k:
             changed = True            # the known-clean fact about an attribute or key is lost
     for k, v in out.items():
-        if k not in old and v is not None:
+        if k not in old and v is not None and not k.startswith(SUPER):
             whole = old.get(slot_parent(k)) if "[(" in k else None
             new[k] = merge(v, whole) if whole is not None else v
             changed = True
@@ -231,9 +238,16 @@ def dict_names(body) -> set:
     return yes - no
 
 
-class FunctionAnalysisV2(FunctionAnalysis):
+_BUILT = "sqlalchemy.<statement>"
+_SQL_PARTS = frozenset("""select insert update delete and_ or_ not_ union union_all exists case cast desc asc distinct tuple_ literal extract
+    lateral intersect except_ nullslast nulls_last nullsfirst nulls_first between aliased over join outerjoin""".split())
+
+
+class FunctionAnalysisV2(Checks, FunctionAnalysis):
     """Taint analysis of one function body over its CFG. Same interface as FunctionAnalysis:
     ``run()`` fills ``hits`` and ``return_taint``."""
+
+    ONE_PASS = True                              # a summary of a function without loops needs one pass over it
 
     def __init__(self, project, module, body, env: Env, summary_mode: bool, is_route: bool = False,
                  cls: Optional[str] = None, name: str = "<module>"):
@@ -251,10 +265,14 @@ class FunctionAnalysisV2(FunctionAnalysis):
         self.has_fields = any("." in k for k in env)
         self.has_keys = False                    # True once a container slot is tracked
         self.consts: dict = {}                   # variable -> known constant value
+        self.super_taint: Dict[str, Taint] = {}  # PHP: what a superglobal's entry held when it was read
         self.obj_class: Dict[str, str] = {}      # variable -> client class it was built from (requests.Session)
         self.not_request: set = set()            # local names that hold an outbound HTTP response
         self.normalised: set = set()             # local names that only hold resolve()d / realpath()s
         self.params: tuple = ()                  # the function's parameters (set for summary runs)
+        self.before_check: Dict[str, Taint] = {}   # this block's values from before a helper that throws passed them
+        self.proofs: Dict[Optional[bool], frozenset] = {}      # what each way out proves about prove_for (checks.py)
+        self._facts_depth = 0
         self.param_calls: Dict[Tuple[int, int], Taint] = {}   # (parameter k, argument i) -> what k is called with
 
     # -- driver ------------------------------------------------------------------------------
@@ -276,6 +294,10 @@ class FunctionAnalysisV2(FunctionAnalysis):
         by_id = {b.id: b for b in fn.blocks}
         work, queued = [fn.entry.id], {fn.entry.id}
         visits: Dict[int, int] = {}
+        # Without a loop every block is reached once, with its final state: a summary run can report in that same pass.
+        # The run that reports findings keeps two passes; its checks look at what the whole function does.
+        once = self.ONE_PASS and self.summary_mode and all(s.id > b.id for b in fn.blocks for s in b.succs)
+        self.reporting = once
         while work:
             b = by_id[heapq.heappop(work)]       # lowest id first = reverse post-order
             queued.discard(b.id)
@@ -283,11 +305,14 @@ class FunctionAnalysisV2(FunctionAnalysis):
             if visits[b.id] > MAX_VISITS_PER_BLOCK:
                 self.converged = False
                 continue
-            self.env, self.consts = dict(states[id(b)]), dict(cstates[id(b)])
+            self.env, self.consts, self.before_check = dict(states[id(b)]), dict(cstates[id(b)]), {}
             for ins in b.instrs:
-                self.transfer(ins)
+                self.step_over(ins)
+                self.after_call(ins)
                 if id(ins) in bare:
                     self.note_test(self.call_of(ins))
+            if once and self.prove_for is not None and fn.exit in b.succs:
+                self.note_exit(b)
             for s, env, consts in self.out_edges(b):
                 changed = join_into(states, s, env)
                 changed = join_consts(cstates, s, consts) or changed
@@ -296,17 +321,22 @@ class FunctionAnalysisV2(FunctionAnalysis):
                     heapq.heappush(work, s.id)
 
         self.exit_env = states.get(id(fn.exit), {})
+        if once:
+            return self
         self.reporting = True
         self.return_taint = None
         ft: Dict[int, Env] = {}
         ftc: Dict[int, dict] = {}
         for b in fn.blocks:
             if id(b) in states:
-                self.env, self.consts = dict(states[id(b)]), dict(cstates[id(b)])
+                self.env, self.consts, self.before_check = dict(states[id(b)]), dict(cstates[id(b)]), {}
                 for ins in b.instrs:
-                    self.transfer(ins)
+                    self.step_over(ins)
+                    self.after_call(ins)
                     if id(ins) in bare:
                         self.note_test(self.call_of(ins))
+                if self.prove_for is not None and fn.exit in b.succs:
+                    self.note_exit(b)
                 if fn.exit in b.succs and not self.stops_here(b):
                     for s, env, consts in self.out_edges(b):
                         if s is fn.exit:
@@ -331,6 +361,12 @@ class FunctionAnalysisV2(FunctionAnalysis):
     # -- edges -------------------------------------------------------------------------------
 
     def out_edges(self, b: il.BasicBlock):
+        for s, env, consts in self._out_edges(b):
+            if self.before_check and s.note in HANDLER:
+                env = {**env, **self.before_check}
+            yield s, env, consts
+
+    def _out_edges(self, b: il.BasicBlock):
         """(successor, state on that edge, constants on that edge) for each edge that can be
         taken. A branch on a known constant takes one side only; a branch on a check refines
         the state on the side where the check passed."""
@@ -345,7 +381,7 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 yield s, self.env, self.consts
             return
         known = self.cval(last.cond)
-        facts = self.guard_facts(last.cond)
+        facts = self.facts_of(last.cond)
         self.note_unread(last.cond, {var for _, var, _ in facts})
         for s in b.succs:
             sides = [side for side, target in ((True, last.on_true), (False, last.on_false)) if target is s]
@@ -364,6 +400,9 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 kind, arg = action
                 by = ("a check in an if condition", self.m.path, getattr(last, "line", 0))
                 split = kind == "sanitize" and var not in env and "[(" in var
+                if kind == "sanitize" and var not in env and var.startswith(SUPER) and var in self.super_taint:
+                    env[var] = self.super_taint[var].sanitize(arg, by)
+                    continue
                 if split and env.get(slot_parent(var)) is not None:
                     env[var] = env[slot_parent(var)].sanitize(arg, by)   # the slot, split off
                     self.has_keys = True
@@ -420,7 +459,7 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 continue
             d = self.fn.defs.get(op.name)
             if d is None and not op.is_temp:     # const ok = isAllowed(x); if (!ok) return
-                srcs = [i.src for i in self.fn.instructions() if isinstance(i, il.Assign) and i.dst == op.name]
+                srcs = [i.src for i in self.fn.assigns(op.name)]
                 if len(srcs) == 1 and isinstance(srcs[0], il.Var) and srcs[0].is_temp:
                     todo.append(srcs[0])
             elif isinstance(d, il.UnaryOp):
@@ -459,11 +498,11 @@ class FunctionAnalysisV2(FunctionAnalysis):
             return []
         d = self.fn.defs.get(cond.name)
         if isinstance(d, il.UnaryOp) and d.op == "not":
-            return [(not side, v, a) for side, v, a in self.guard_facts(d.operand)]
+            return [(not side, v, a) for side, v, a in self.facts_of(d.operand)]
         if isinstance(d, il.Build) and d.kind in ("or", "and"):
             # `a or b` is false only if both are; `a and b` is true only if both are
             side = d.kind == "and"
-            facts = [self.guard_facts(part) for part in d.parts]     # once each: a || b || c ... nests as deep as it is long
+            facts = [self.facts_of(part) for part in d.parts]     # once each: a || b || c ... nests as deep as it is long
             return [f for part in facts for f in part if f[0] == side] + self.either_proves(d.parts, facts, not side)
         out = []
         if isinstance(d, il.Compare) and len(d.ops) == 1:
@@ -637,8 +676,8 @@ class FunctionAnalysisV2(FunctionAnalysis):
             return
         self.env[name] = t
         # Re-assigning `x` invalidates facts about `x.attr`, `x[key]` and its length.
-        dot, sub = name + ".", name + "["
-        for k in [k for k in self.env if k.startswith(dot) or k.startswith(sub)]:
+        inside = (name + ".", name + "[")
+        for k in [k for k in self.env if k.startswith(inside)]:
             del self.env[k]
         self.consts.pop(name + "#len", None)
 
@@ -678,6 +717,8 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 self.keeps_on_self(ins, q, arg_t, kw_t)
             if result is not None:
                 result = self.escaping(ins, result)
+            if self.sql_builder(ins, q) and result is not None:
+                result = result.sanitize({"sql"}, ("SQLAlchemy binds the values", self.m.path, ins.line))
             self.bind(ins.dst, result)
             self.set_const(ins.dst, self.fold_call(ins, q))
             if self.p.model.HTML_ROUTE_MODULES:
@@ -787,6 +828,9 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 self.bind(ins.dst, self.val(chosen))
                 self.set_const(ins.dst, self.cval(chosen))
                 return
+            facts = self.facts_of(ins.cond)      # in_array($x, LIST) ? $x : 'default'
+            self.bind(ins.dst, merge(*[self.checked(p, side, facts) for p, side in zip(ins.parts, (True, False))]))
+            return
         self.bind(ins.dst, merge(*[self.val(p) for p in ins.parts]))
         if ins.kind in ("tuple", "list", "set"):
             vals = [self.cval(p) for p in ins.parts]
@@ -812,6 +856,9 @@ class FunctionAnalysisV2(FunctionAnalysis):
         sh = self.shape(src)
         if sh is not None:
             kind, keys, values = sh
+            if len(keys) > MANY_ELEMENTS:        # a data table: one value for all of it
+                self.env[dst] = merge(*(self.val(v) for v in values))
+                return
             self.env[dst] = None
             for key, v in zip(keys, values):
                 self.store_slot(dst, key, self.val(v))
@@ -892,7 +939,7 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 body = next((n.body for n in self.m.tree.body if isinstance(n, ast.ClassDef) and n.name == self.cls), [])
                 return d.attr in dict_names(body)
             return isinstance(d, il.Build) and d.kind == "dict"
-        local = [i for i in self.fn.instructions() if isinstance(i, il.Assign) and i.dst == op.name]
+        local = self.fn.assigns(op.name)
         if local:
             return all(isinstance(i.src, il.Var) and isinstance(self.fn.defs.get(i.src.name), il.Build) and
                        self.fn.defs[i.src.name].kind == "dict" for i in local)
@@ -963,6 +1010,27 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 self.flatten(path, kept)
         return False, None
 
+    def project_uses_sqlalchemy(self) -> bool:
+        known = getattr(self.p, "_sqlalchemy", None)
+        if known is None:
+            known = self.p._sqlalchemy = any(v.split(".")[0] in ("sqlalchemy", "sqlmodel")
+                                             for mod in self.p.modules for v in mod.aliases.values())
+        return known
+
+    def sql_builder(self, ins: il.Call, q: str) -> bool:
+        """``select(User).where(User.name == x)``: an object SQLAlchemy turns into SQL with bound values. Text inside it goes
+        through ``text()``, which is a sink of its own."""
+        root, _, rest = q.partition(".")
+        made = root in ("sqlalchemy", "sqlmodel") and (rest.rsplit(".", 1)[-1] in _SQL_PARTS or ".func." in q) or \
+            q.startswith(_BUILT + ".") and ins.method not in ("compile", "text", "columns", "prefix_with", "suffix_with")
+        if not made and not rest and ins.receiver is None and ins.args and self.project_uses_sqlalchemy():
+            # select(...) that came through the project's own module (from ._shared import *), insert = pg_insert if pg else ...
+            made = root in ("select", "insert", "update", "delete") and self.val(ins.args[0]) is None and \
+                not isinstance(self.cval(ins.args[0]), str) and not self.p.has_function(root)
+        if made:
+            self.obj_class[ins.dst] = _BUILT
+        return made
+
     def escaping(self, ins: il.Call, t: Taint) -> Taint:
         """``s.replace("'", "&apos;")`` (or doubling the quote) leaves no way to end a quoted
         XPath string. Not counted for SQL: a numeric context (``WHERE id = 1 OR 1=1``) needs
@@ -996,7 +1064,24 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 return Taint(label, (self.ts(ins.node, f"source: {label}"),))
             if ins.env_path in self.env:
                 return self.env[ins.env_path]
+        if ins.attr == "name":
+            made = self.made_by(ins.obj)                  # tmp.write(upload): the content is theirs, the file's name is not
+            if made is not None and (made.method or (made.name or "").rsplit(".", 1)[-1]) in ("NamedTemporaryFile", "SpooledTemporaryFile",
+                                                                                               "TemporaryDirectory"):
+                return merge(*[self.deep(a) for a in [*made.args, *(v for _, v in made.kwargs)]])
         return self.val(ins.obj)
+
+    def made_by(self, op) -> Optional[il.Call]:
+        """The one call a variable's value comes from, over the whole function."""
+        src = self.single(op)
+        d = self.fn.defs.get(src.name) if isinstance(src, il.Var) and src.is_temp else None
+        return d if isinstance(d, il.Call) else None
+
+    def callee_summaries(self, call):
+        r = self.p.cg.calls.get(id(call)) if getattr(self.p, "cg", None) is not None else None
+        if r is None or r.kind == "ctor":
+            return []
+        return [(self.p.summaries.get(id(r.callee.node)), 1 if r.kind != "function" or r.callee.is_method else 0)]
 
     # -- objects and calls to project functions ----------------------------------------------
 

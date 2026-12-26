@@ -289,7 +289,13 @@ class CSharpProject(JavaProject):
 
 
 class CSharpFunctionAnalysis(JavaFunctionAnalysis):
+    # ASP.NET Identity answers with fixed texts: the code or password it was given is not in the IdentityResult
+    IDENTITY = {"ConfirmEmailAsync", "ConfirmPhoneNumberAsync", "ResetPasswordAsync", "ChangePasswordAsync", "CheckPasswordAsync",
+                "VerifyUserTokenAsync", "VerifyTwoFactorTokenAsync", "RedeemTwoFactorRecoveryCodeAsync"}
+
     def library_call(self, ins: il.Call, receiver_t, arg_t):
+        if ins.method in self.IDENTITY and ins.receiver is not None:
+            return None
         if ins.method in UNTYPED_SQL and arg_t and arg_t[0] is not None and \
                 not self.p.receiver_type(self.method, ins.receiver, self.types):
             t = arg_t[0]

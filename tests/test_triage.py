@@ -22,7 +22,7 @@ from opensast import triage
 from opensast.cli import main
 from opensast.engine import ScanOptions, scan
 from opensast.reporters import RENDERERS
-from opensast.triage import bedrock, config, proposals, verdict
+from opensast.triage import bedrock, config, prompts, proposals, verdict
 from opensast.triage.config import TriageOptions
 from opensast.triage.tools import Tools, TriageWorkspace
 
@@ -446,6 +446,16 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(self.v(evidence=[{"file": "a.py", "line": 3, "quote": "eval(x)"}])["downgrade"],
                          "unverified_evidence")
         self.assertEqual(self.v(verdict="needs_human", evidence=[], confidence=0.1)["verdict"], "needs_human")
+
+    def test_another_open_value_in_the_same_call_stops_a_false_positive(self):
+        fp = dict(verdict="false_positive", open_inputs=["ledger.external_id, a folder name the user chose"])
+        v = self.v(**fp)
+        self.assertEqual((v["verdict"], v["downgrade"]), ("needs_human", "other_input_open"))
+        self.assertIn("ledger.external_id", v["reason"])
+        for none in ([], None, "none", ["", "None"]):
+            self.assertEqual(self.v(verdict="false_positive", open_inputs=none)["verdict"], "false_positive", none)
+        self.assertEqual(self.v(open_inputs=["other"])["verdict"], "true_positive")
+        self.assertIn("open_inputs", prompts.SUBMIT_VERDICT["inputSchema"]["json"]["required"])
 
     def test_parse_rejects_bad_shapes(self):
         for bad in ("x", {"verdict": "yes"}, {"verdict": "true_positive", "confidence": 2, "reason": "r"},

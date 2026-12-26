@@ -6,7 +6,7 @@ import posixpath
 import re
 from typing import Dict, List, Optional, Tuple
 
-from .model import Inventory, Route, is_guard, join_path, MUTATES
+from .model import Inventory, Route, is_guard, join_path, MUTATES, turns_away
 
 _VERBS = ("get", "post", "put", "patch", "delete", "head", "options")
 _VIEWSET_ACTIONS = {"list": "GET", "retrieve": "GET", "create": "POST", "update": "PUT", "partial_update": "PATCH",
@@ -53,6 +53,7 @@ class _Mod:
         self.lines = text.split("\n")
         self.defs: Dict[str, ast.AST] = {}
         self.imports: Dict[str, Tuple[str, str]] = {}    # local name -> (module, attr or "")
+        self.turns_away: set = set()                     # functions of the project that answer 401 or 403
         for n in tree.body:
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 self.defs[n.name] = n
@@ -64,6 +65,10 @@ class _Mod:
                 for a in n.names:
                     self.imports[a.asname or a.name.split(".")[0]] = (a.name, "")
         self.fastapi = "fastapi" in text
+
+    def guards_with(self, name: str) -> bool:
+        """A dependency that checks the caller: its name says so, or its body answers 401 or 403."""
+        return is_guard(name) or name.split(".")[-1] in self.turns_away
 
     def body(self, fn) -> Tuple[Optional[str], int]:
         if not getattr(fn, "body", None):
@@ -198,12 +203,12 @@ def _flask_fastapi(mod: _Mod, inv: Inventory, routers: Dict[Tuple[str, str], dic
             ctor = _name(node.value.func).split(".")[-1]
             if ctor in ("APIRouter", "Blueprint", "FastAPI", "Flask"):
                 pre = _str(_kw(node.value, "prefix") or _kw(node.value, "url_prefix") or ast.Constant(None)) or ""
-                deps = [d for d in _depends(_kw(node.value, "dependencies")) if is_guard(d)]
+                deps = [d for d in _depends(_kw(node.value, "dependencies")) if mod.guards_with(d)]
                 routers[(mod.rel, _name(node.targets[0]))] = {"prefix": pre, "guards": deps, "app": ctor in ("FastAPI", "Flask")}
         if isinstance(node, ast.Call) and _name(node.func).endswith(("include_router", "register_blueprint")) and node.args:
             target = _name(node.args[0])
             pre = _str(_kw(node, "prefix") or _kw(node, "url_prefix") or ast.Constant(None)) or ""
-            deps = [d for d in _depends(_kw(node, "dependencies")) if is_guard(d)]
+            deps = [d for d in _depends(_kw(node, "dependencies")) if mod.guards_with(d)]
             inv.py_mounts.append((mod.rel, target, pre, deps))      # type: ignore[attr-defined]
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and \
                 node.func.attr in ("add_get", "add_post", "add_put", "add_patch", "add_delete", "add_route", "add_view"):
@@ -258,15 +263,15 @@ def _flask_fastapi(mod: _Mod, inv: Inventory, routers: Dict[Tuple[str, str], dic
                 ms = ["GET" if verb == "websocket" else verb.upper()]
             others = [x for x in node.decorator_list if x is not d]
             g, pub = _decorator_guards(others)
-            g += [x for x in _depends(_kw(d, "dependencies")) if is_guard(x)]
+            g += [x for x in _depends(_kw(d, "dependencies")) if mod.guards_with(x)]
             args = node.args
             for a, default in zip(args.args[len(args.args) - len(args.defaults):], args.defaults):
-                g += [x for x in _depends(default) if is_guard(x)]
+                g += [x for x in _depends(default) if mod.guards_with(x)]
             for a in args.args + args.kwonlyargs:
                 if a.annotation is not None:
-                    g += [x for x in _depends(a.annotation) if is_guard(x)]
+                    g += [x for x in _depends(a.annotation) if mod.guards_with(x)]
             for default in args.kw_defaults:
-                g += [x for x in _depends(default) if is_guard(x)]
+                g += [x for x in _depends(default) if mod.guards_with(x)]
             body, bl = mod.body(node)
             for m in ms:
                 inv.routes.append(Route(m, path or "/", mod.rel, d.lineno, fw, "python", node.name, list(g), pub, body,
@@ -379,13 +384,17 @@ def extract(sources: Dict[str, str], inv: Inventory):
             continue
         if not re.search(r"\.route\(|\.(?:get|post|put|patch|delete|api_route)\(|urlpatterns|add_resource|add_url_rule|\.add_\w+\(|"
                          r"APIRouter|Blueprint|View\b|ViewSet|APIView|def\s+(?:get|post)\s*\(|MIDDLEWARE|REST_FRAMEWORK|"
-                         r"before_request|include_router|register_blueprint|\(\s*(?:self\s*,\s*)?request\b", text):
+                         r"before_request|include_router|register_blueprint|HTTPException|\(\s*(?:self\s*,\s*)?request\b", text):
             continue
         try:
             tree = ast.parse(text)
         except (SyntaxError, ValueError, RecursionError):
             continue
         mods[rel] = _Mod(rel, text, tree)
+    if any(m.fastapi for m in mods.values()):
+        away = {n for m in mods.values() for n, d in m.defs.items() if turns_away(n, "\n".join(m.lines[d.lineno - 1:d.end_lineno]))}
+        for m in mods.values():
+            m.turns_away = away
     routers: Dict[Tuple[str, str], dict] = {}
     start = len(inv.routes)
     includes: List[Tuple[str, str, str]] = []

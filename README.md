@@ -47,6 +47,7 @@ The 141 rules are mapped to CWE and the OWASP Top 10 (2021 and 2025).
 | Silence one line | add the comment `sast-ignore RULE-ID` to that line |
 | Feed a code-scanning view | `opensast scan . -f sarif -o opensast.sarif` |
 | List the web routes and their guards | `opensast routes .` |
+| See which action lacks a permission check its neighbours have | `opensast actions .` |
 | See every option | `opensast scan --help` |
 
 **Severity and impact:** a rule may report HIGH or CRITICAL only once it has been right often enough on code it had never
@@ -83,10 +84,12 @@ have not run them against each other.
 - Code, secrets, dependencies, configuration and routes in one command and one report.
 
 **Cons of OpenSAST**
-- **Many findings still need a human.** In our last test on 28 projects it had never seen, 6 of 146 HIGH and CRITICAL
-  findings were worth acting on, and 17 projects had none at all. Why, and what comes next:
-  [docs/PRECISION.md](docs/PRECISION.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
-- Fewer languages and frameworks. Rust, Scala, Swift, VB.NET, JSP, Razor, Vue and Svelte are not analysed.
+- **Many findings still need a human.** HIGH is reserved for rules that proved themselves, so it is rare: in our last test on 21
+  projects it had never seen, 8 of the 9 were right. Most MEDIUM findings were not worth acting on
+  ([docs/PRECISION.md](docs/PRECISION.md)).
+- **It misses a lot.** Of 23 published flaws in well-known projects, a normal scan found 1
+  ([docs/RECALL.md](docs/RECALL.md)). Do not use a clean report as proof. What comes next: [docs/ROADMAP.md](docs/ROADMAP.md).
+- Fewer languages and frameworks. Rust, Scala, Swift, VB.NET and Razor are not analysed; Vue, Svelte and JSP pages only in part.
 - No central dashboard, user management, compliance reports, support contract or editor plugin.
 - A young project with one main developer.
 

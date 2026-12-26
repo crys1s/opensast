@@ -170,9 +170,9 @@ class SaysWhatItDidNotUnderstand(unittest.TestCase):
 
     def test_php(self):
         php = '<?php\n$n = $_GET["n"];\n%s\nreadfile("/srv/" . $n);\n'
-        for line, test in (('if (!name_ok($n)) { exit; }', "name_ok"), ('if (!isset($map[$n])) { exit; }', "isset"),
-                           ('if (!array_key_exists($n, $map)) { exit; }', "array_key_exists")):
-            self.check("a.php", php % line, php % 'if (!isset($n)) { exit; }', test)
+        self.check("a.php", php % 'if (!name_ok($n)) { exit; }', php % 'if (!isset($n)) { exit; }', "name_ok")
+        self.check("a.php", php % '$map = $_SESSION["m"]; $map[] = 1; if (!isset($map[$n])) { exit; }',
+                   php % 'if (!isset($n)) { exit; }', "isset")
 
     def test_javascript(self):
         js = ('const express=require("express"),fs=require("fs");const app=express();\nfunction own(s){ return re.test(s); }\n'
@@ -185,7 +185,7 @@ class SaysWhatItDidNotUnderstand(unittest.TestCase):
     def test_java_and_go(self):
         java = ("import javax.servlet.http.*;\nclass A extends HttpServlet {\n void doGet(HttpServletRequest r, HttpServletResponse s)"
                 " throws Exception {\n  String n = r.getParameter(\"n\");\n  %s\n  Runtime.getRuntime().exec(n);\n }\n"
-                " boolean isAllowed(String x) { return LIST.contains(x); }\n}\n")
+                " boolean isAllowed(String x) { return Policy.current().permits(x); }\n}\n")
         self.check("A.java", java % "if (!isAllowed(n)) return;", java % "", "isAllowed")
         go = ('package a\nimport ("net/http";"os/exec")\nfunc h(w http.ResponseWriter, r *http.Request) {\n'
               ' n := r.URL.Query().Get("n")\n %s\n exec.Command("sh","-c",n).Run()\n}\n')

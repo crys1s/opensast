@@ -10,8 +10,9 @@ import json
 
 from .. import __version__, record, rules
 from . import json_report
+from ..grouping import entries
 from .common import (COVERAGE_NOTE, COVERAGE_TITLE, LEADS_NOTE, LEADS_TITLE, RATING_NOTE, SEVERITY_ORDER, TRIAGE_LABEL,
-                     VERDICT_LABEL, by_file, capped, found_via_note, generated_at, ordered, owasp_label, split_tier, triage_head)
+                     VERDICT_LABEL, also_at, by_file, capped, found_via_note, generated_at, ordered, owasp_label, split_tier, triage_head)
 
 CSS = """
 :root{--bg:#fbfbfa;--fg:#1d1d1f;--muted:#6b6b70;--line:#e3e3e0;--card:#fff;--code:#f4f4f2;
@@ -149,16 +150,17 @@ def _leads(leads) -> str:
             + "".join(items))
 
 
-def _finding(f, show_file: bool = False, note: str = "") -> str:
+def _finding(f, show_file: bool = False, note: str = "", places=()) -> str:
     t = getattr(f, "triage", None) or {}
     owasp = rules.owasp_code(f.rule)
-    text = " ".join([f.file, f.rule.id, f.rule.name, f.rule.cwe_id, f.message]).lower()
+    text = " ".join([*dict.fromkeys(p.file for p in places or [f]), f.rule.id, f.rule.name, f.rule.cwe_id, f.message]).lower()
     where = f"{f.file}:{f.line}" if show_file else f"line {f.line}"
     parts = [f'<details class="f sev-{f.severity.name}{" supp" if f.suppressed else ""}" data-sev="{f.severity.name}" '
              f'data-ai="{finding_ai(f)}" data-text="{e(text)}">',
              f'<summary><span class="badge">{f.severity.name}</span><span class="title">{e(f.rule.name)}</span>'
              f'<span class="where">{e(where)}</span>'
              + (f'<span class="note">impact {f.impact.name.lower()}</span>' if record.why(f) else "")
+             + (f'<span class="note">{len(places)} places</span>' if len(places) > 1 else "")
              + ('<span class="note">suppressed</span>' if f.suppressed else "")
              + (f'<span class="note">review: {e(VERDICT_LABEL.get(f.review["verdict"], f.review["verdict"]))}</span>'
                 if f.review else "")
@@ -174,6 +176,9 @@ def _finding(f, show_file: bool = False, note: str = "") -> str:
              f"<div>{e(f.message)}</div>"]
     if f.snippet:
         parts.append(f"<pre><code>{e(f.snippet)}</code></pre>")
+    if len(places) > 1:
+        parts.append(f'<div class="k">{len(places)} places with the same cause. Also at:</div><ul>'
+                     + "".join(f"<li><code>{e(line)}</code></li>" for line in also_at(f, places)) + "</ul>")
     if len(f.trace) > 1:
         items = []
         for st in f.trace:
@@ -258,8 +263,9 @@ def _group_head(title: str, count: int, extra: str = "") -> str:
 def _opensast_views(pid: str, findings, notes=None) -> str:
     """The findings by file (as before) and by finding: one group per rule, most severe first."""
     notes = notes or {}
+    findings, places = entries(ordered(findings), notes)
     by_f = "".join(f'<section class="file"><h3>{e(path)}</h3>'
-                   + "".join(_finding(f, note=notes.get(id(f), "")) for f in fs) + "</section>"
+                   + "".join(_finding(f, note=notes.get(id(f), ""), places=places[id(f)]) for f in fs) + "</section>"
                    for path, fs in by_file(findings).items())
     groups = {}
     for f in ordered(findings):
@@ -267,8 +273,8 @@ def _opensast_views(pid: str, findings, notes=None) -> str:
     order = sorted(groups.values(), key=lambda fs: (-max(int(f.severity) for f in fs), -max(int(f.potential) for f in fs), -len(fs), fs[0].rule.id))
     by_g = "".join(f'<section class="group">'
                    + _group_head(f"{e(fs[0].rule.name)} <span class='note'>{e(fs[0].rule.id)} · {e(fs[0].rule.cwe_id)}</span>",
-                                 len(fs))
-                   + "".join(_finding(f, show_file=True, note=notes.get(id(f), "")) for f in fs) + "</section>"
+                                 sum(len(places[id(f)]) for f in fs))
+                   + "".join(_finding(f, show_file=True, note=notes.get(id(f), ""), places=places[id(f)]) for f in fs) + "</section>"
                    for fs in order)
     return _views(pid, by_f, by_g)
 
@@ -276,8 +282,10 @@ def _opensast_views(pid: str, findings, notes=None) -> str:
 def _findings_panel(pid: str, findings, title: str, intro: str = "", notes=None) -> str:
     if not findings:
         return f"<h2>{e(title)}</h2>{intro}<p>No findings.</p>"
-    return (f"<h2>{e(title)} ({len(findings)})</h2>{intro}"
-            + _controls([s.name for s in SEVERITY_ORDER], len(findings), ai_buckets=[finding_ai(f) for f in findings])
+    shown = entries(ordered(findings), notes)[0]
+    many = f" <span class='note'>in {len(shown)} entries, one per cause</span>" if len(shown) < len(findings) else ""
+    return (f"<h2>{e(title)} ({len(findings)}){many}</h2>{intro}"
+            + _controls([s.name for s in SEVERITY_ORDER], len(shown), ai_buckets=[finding_ai(f) for f in shown])
             + _opensast_views(pid, findings, notes))
 
 

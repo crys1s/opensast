@@ -327,6 +327,9 @@ class RubyFunctionAnalysis(JavaFunctionAnalysis):
         src = self.model_source(ancestors, method, node)
         if src is not None:
             return src
+        if method in ("dig", "fetch", "values_at") and isinstance(ins.receiver, il.Var) and \
+                ins.receiver.name.lstrip(":")[:1].isupper() and receiver_t is None and self.fixed(ins.receiver):
+            return arg_t[1] if method == "fetch" and len(arg_t) > 1 else None      # FILES.dig(kind, name): what the program wrote down
         static = ins.new or ins.receiver is None or self.p.static_class(self.method, ins.receiver, self.types)
         if ins.receiver is not None and not ins.new and RECORD_LOOKUP.match(method) and                 (static or rt in self.p.classes or rt in ("ActiveRecord::Relation",)) and                 not any(model.sinks.get((anc, method)) for anc in ancestors if anc != ANY):
             return None                                   # User.find_by(token: x): a stored record

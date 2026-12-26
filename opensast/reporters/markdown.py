@@ -3,8 +3,9 @@ Suits pull-request comments (``opensast scan . -f markdown -o report.md``)."""
 from __future__ import annotations
 
 from .. import __version__, record, rules
-from .common import (COVERAGE_NOTE, COVERAGE_TITLE, LEADS_NOTE, LEADS_TITLE, RATING_NOTE, SEVERITY_ORDER, VERDICT_LABEL, by_file, capped,
-                     found_via_note, generated_at, owasp_label, split_tier, triage_head)
+from ..grouping import entries
+from .common import (also_at, COVERAGE_NOTE, COVERAGE_TITLE, LEADS_NOTE, LEADS_TITLE, RATING_NOTE, SEVERITY_ORDER, VERDICT_LABEL, by_file, capped,
+                     found_via_note, generated_at, ordered, owasp_label, split_tier, triage_head)
 
 
 def _code(text: str) -> str:
@@ -33,6 +34,8 @@ def render(result, **_) -> str:
     out += ["## Findings by severity", "", "| Severity | Findings |", "|---|---:|"]
     out += [f"| {sev.name.title()} | {s['by_severity'].get(sev.name, 0)} |" for sev in SEVERITY_ORDER]
     out += [f"| **Total** | **{s['findings']}** |", ""]
+    if s["causes"] < s["findings"]:
+        out += [f"Shown as {s['causes']} entries: findings with the same cause are listed once, with their places.", ""]
     if capped(result.findings):
         out += [f"<sub>{RATING_NOTE}</sub>", ""]
     if s.get("by_owasp"):
@@ -54,7 +57,8 @@ def render(result, **_) -> str:
         out += ["## Findings", "", "No findings.", ""]
     else:
         out += ["## Findings", ""]
-        main, coverage = split_tier(result.findings)
+        shown, places = entries(ordered(result.findings))
+        main, coverage = split_tier(shown)
         groups = [(path, fs, False) for path, fs in by_file(main).items()] + \
                  [(path, fs, i == 0) for i, (path, fs) in enumerate(by_file(coverage).items())]
         for path, fs, first_coverage in groups:
@@ -73,6 +77,9 @@ def render(result, **_) -> str:
                         f.message, ""]
                 if f.snippet:
                     out += [_code(f.snippet), ""]
+                if len(places[id(f)]) > 1:
+                    out += [f"**{len(places[id(f)])} places with the same cause.** Also at:", ""]
+                    out += [f"- `{line}`" for line in also_at(f, places[id(f)], 30)] + [""]
                 if len(f.trace) > 1:
                     out.append("**Data flow**")
                     out.append("")

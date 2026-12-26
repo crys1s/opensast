@@ -8,6 +8,7 @@ Semgrep's and Bandit's string-built-SQL checks. Findings are low confidence; tri
 from __future__ import annotations
 
 import ast
+import re
 from typing import Dict, Iterable, List, Optional
 
 QUERY_METHODS = {"execute", "executemany", "executescript", "mogrify", "raw", "extra", "fetch", "fetchrow",
@@ -80,6 +81,144 @@ def dynamic(node: ast.AST, scope: _Scope, depth: int = 0) -> Optional[str]:
             if how:
                 return how
     return None
+
+
+# --- text nobody outside the program chose ------------------------------------------------------------
+_NUMBER_CALLS = {"int", "float", "len", "round", "abs", "sum", "ord", "bool", "hash", "id"}
+_SAME_TEXT = {"str", "repr", "min", "max", "sorted", "list", "tuple", "set", "reversed", "join", "strip", "lstrip", "rstrip", "lower",
+              "upper", "format", "title", "encode", "decode", "keys", "values", "items", "copy", "dict", "zip", "enumerate", "ljust"}
+_QUOTING = re.compile(r"(?i)^(?:quote|escape|sanitize)_?\w*(?:ident|name|table|column|literal|sql|string)|(?:ident|literal)$|^sql_?(?:string|str|literal|quote|ident)")
+
+
+class Origins:
+    """Whether an expression can hold text from outside: constants, numbers, quoted values (``x.replace("'", "''")``), what
+    the program's own command line says, and names and helpers that only hold those, cannot."""
+
+    def __init__(self, tree: ast.Module):
+        self.scope_of: Dict[int, tuple] = {}             # id(node) -> (assignments, parameters) of its function
+        self.funcs = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        self.top = self._assigns([s for s in tree.body if not isinstance(s, _NESTED)])
+        self.scopes: Dict[int, tuple] = {}
+        for fn in ast.walk(tree):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                a = fn.args
+                names = {x.arg for x in [*a.posonlyargs, *a.args, *a.kwonlyargs, *filter(None, (a.vararg, a.kwarg))]}
+                self.scopes[id(fn)] = scope = (self._assigns(fn.body), names)
+                for n in walk_scope(fn.body):
+                    self.scope_of[id(n)] = scope
+        self.busy: set = set()
+
+    @staticmethod
+    def _assigns(body) -> Dict[str, list]:
+        out: Dict[str, list] = {}
+        for n in walk_scope(body):
+            pairs = []
+            if isinstance(n, ast.Assign):
+                pairs = [(t, n.value) for t in n.targets]
+            elif isinstance(n, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and n.value is not None:
+                pairs = [(n.target, n.value)]
+            elif isinstance(n, (ast.For, ast.AsyncFor, ast.comprehension)):
+                pairs = [(n.target, n.iter)]
+            elif isinstance(n, ast.withitem) and n.optional_vars is not None:
+                pairs = [(n.optional_vars, n.context_expr)]
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name) and \
+                    n.func.attr in ("append", "extend", "insert", "add", "update"):
+                pairs = [(n.func.value, a) for a in n.args]
+            for t, v in pairs:
+                for x in ast.walk(t):
+                    if isinstance(x, ast.Name):
+                        out.setdefault(x.id, []).append(v)
+        return out
+
+    def own(self, node: ast.AST, scope=None, depth: int = 0) -> bool:
+        """True when nothing in ``node`` can hold text somebody outside chose."""
+        if node is None:
+            return True
+        if depth > 12:
+            return False
+        scope = scope if scope is not None else self.scope_of.get(id(node), (self.top, set()))
+        ok = lambda n: self.own(n, scope, depth + 1)                                        # noqa: E731
+        if isinstance(node, (ast.Constant, ast.Compare)):
+            return True
+        if isinstance(node, ast.JoinedStr):
+            return all(ok(v.value) for v in node.values if isinstance(v, ast.FormattedValue))
+        if isinstance(node, ast.BinOp):
+            if isinstance(node.op, (ast.Sub, ast.Div, ast.FloorDiv, ast.Pow)):
+                return True                              # numbers
+            if isinstance(node.op, ast.Mult):
+                return ok(node.left) or ok(node.right) if not isinstance(node.left, ast.Constant) else True
+            return ok(node.left) and ok(node.right)
+        if isinstance(node, ast.IfExp):
+            return ok(node.body) and ok(node.orelse)
+        if isinstance(node, ast.BoolOp):
+            return all(ok(v) for v in node.values)
+        if isinstance(node, ast.UnaryOp):
+            return True
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            return all(ok(e) for e in node.elts)
+        if isinstance(node, ast.Dict):
+            return all(ok(v) for v in [*node.keys, *node.values])
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+            return ok(node.elt)
+        if isinstance(node, (ast.Starred, ast.Await)):
+            return ok(node.value)
+        if isinstance(node, ast.Subscript):
+            return ok(node.value)
+        if isinstance(node, ast.Name):
+            return self._name(node.id, scope, depth)
+        if isinstance(node, ast.Attribute):
+            if node.attr.isupper() or self._command_line(node.value, scope):
+                return True
+            return isinstance(node.value, ast.Name) and node.attr in ("name", "stem", "parent") and ok(node.value)
+        if isinstance(node, ast.Call):
+            return self._call(node, scope, depth, ok)
+        return False
+
+    def _name(self, name: str, scope, depth: int) -> bool:
+        assigns, params = scope
+        if name in params:
+            return False
+        key = (id(assigns), name)
+        if key in self.busy:
+            return True                                  # total = total + part: decided by the other parts
+        self.busy.add(key)
+        try:
+            if name in assigns:
+                return all(self.own(v, scope, depth + 1) for v in assigns[name])
+            if name in self.top and assigns is not self.top:
+                return all(self.own(v, (self.top, set()), depth + 1) for v in self.top[name])
+        finally:
+            self.busy.discard(key)
+        return name.isupper()                            # a constant of another module
+
+    def _command_line(self, node, scope) -> bool:
+        """``args`` of ``args = parser.parse_args()``: the operator runs the script with their own rights."""
+        vals = scope[0].get(node.id) or self.top.get(node.id) if isinstance(node, ast.Name) and node.id not in scope[1] else None
+        return bool(vals) and all(isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and
+                                  v.func.attr in ("parse_args", "parse_known_args") for v in vals)
+
+    def _call(self, node: ast.Call, scope, depth: int, ok) -> bool:
+        f = node.func
+        name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+        if name in _NUMBER_CALLS or isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "math":
+            return True
+        if name == "replace" and len(node.args) == 2 and isinstance(node.args[0], ast.Constant) and \
+                isinstance(node.args[1], ast.Constant) and (node.args[0].value, node.args[1].value) in (("'", "''"), ('"', '""')):
+            return True                                  # the quote is doubled: it stays inside its literal
+        if _QUOTING.search(name) and name not in self.funcs:
+            return True                                  # a library's: quote_ident(name). One written here is read below
+        if name in _SAME_TEXT or name == "replace":
+            recv = ok(f.value) if isinstance(f, ast.Attribute) else True
+            return recv and all(ok(a) for a in node.args) and all(ok(k.value) for k in node.keywords)
+        fn = self.funcs.get(name) if isinstance(f, ast.Name) else None
+        if fn is not None and id(fn) not in self.busy:
+            self.busy.add(id(fn))
+            try:
+                rets = [n.value for n in walk_scope(fn.body) if isinstance(n, (ast.Return, ast.Yield)) and n.value is not None]
+                return bool(rets) and all(self.own(r, self.scopes[id(fn)], depth + 1) for r in rets)
+            finally:
+                self.busy.discard(id(fn))
+        return False
 
 
 def query_arg(c: ast.Call) -> Optional[ast.AST]:

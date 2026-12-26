@@ -61,7 +61,7 @@ def dialect(path: str) -> str:
     p = path.lower()
     if p.endswith(TSX_EXTS):
         return "tsx"
-    if p.endswith(TS_EXTS):
+    if p.endswith(TS_EXTS) or p.endswith((".vue", ".svelte")):
         return "ts"
     return "js"
 
@@ -147,6 +147,40 @@ def is_tool_handler(node) -> bool:
     call = args.parent if args is not None and args.type == "arguments" else None
     fn = call.child_by_field_name("function") if call is not None and call.type == "call_expression" else None
     return fn is not None and fn.text.endswith(b"setRequestHandler")
+
+
+def tool_fields(node) -> Optional[Dict[str, str]]:
+    """For the callback of ``server.tool("name", {path: z.string(), n: z.number()}, handler)`` or ``registerTool``: what
+    each argument can be ("text", "number" or "fixed"). None for any other function, and for a tool without arguments."""
+    args = getattr(node, "parent", None)
+    call = args.parent if args is not None and args.type == "arguments" else None
+    fn = call.child_by_field_name("function") if call is not None and call.type == "call_expression" else None
+    if fn is None or not fn.text.endswith((b".tool", b".registerTool")):
+        return None
+    given = args.named_children
+    if len(given) < 3 or given[-1] != node or given[0].type not in ("string", "template_string", "identifier", "member_expression"):
+        return None
+    schema = [a for a in given[1:-1] if a.type not in ("string", "template_string", "binary_expression")]
+    top = node
+    while top.parent is not None:
+        top = top.parent
+    if not schema or b"modelcontextprotocol" not in top.text and b"McpServer" not in top.text:
+        return None
+    if fn.text.endswith(b".registerTool") and schema[0].type == "object" and b"inputSchema" not in schema[0].text:
+        return None
+    out: Dict[str, str] = {}
+    todo = list(schema)
+    while todo:
+        n = todo.pop()
+        todo += n.named_children
+        value = n.child_by_field_name("value") if n.type == "pair" else None
+        m = re.match(rb"\s*z\s*\.\s*(?:coerce\s*\.\s*)?(\w+)", value.text) if value is not None else None
+        if m:
+            kind = "number" if m.group(1) in (b"number", b"int", b"bigint") else \
+                "fixed" if m.group(1) in (b"enum", b"nativeEnum", b"boolean", b"literal", b"date", b"uuid") else "text"
+            key = text(n.child_by_field_name("key")).strip("'\"")
+            out[key] = kind if out.get(key, kind) == kind else "text"
+    return out
 
 
 def type_text(n) -> Optional[str]:
@@ -243,6 +277,7 @@ class JSLowerer(JavaLowerer):
         super().__init__(name)
         self.fn.dict_sizes: Dict[str, int] = {}
         self.fn.params_js: Dict[str, str] = {}
+        self.fn.tool_fields: Dict[str, str] = {}
         self.fn.declared: set = set()
         self.scopes: List[Dict[str, str]] = [{}]
         self._declared: Dict[str, int] = {}
@@ -595,7 +630,11 @@ class JSLowerer(JavaLowerer):
                         self.destructure(inner, v, at, declare, rebind)
         elif t == "array_pattern":
             i = 0
-            for el in pat.named_children:
+            for el in pat.children:
+                if el.type == ",":                          # const [, name] = match: a hole counts too
+                    i += 1
+                if not el.is_named or el.type == "comment":
+                    continue
                 if el.type == "rest_pattern":
                     inner = el.named_children[0] if el.named_children else None
                     if inner is not None:
@@ -604,7 +643,6 @@ class JSLowerer(JavaLowerer):
                 tmp = self.temp()
                 self.emit(LoadSub(tmp, v, Const(i)), jnode(el))
                 self.destructure(el, Var(tmp), at, declare, rebind)
-                i += 1
         elif t == "assignment_pattern":
             left = pat.child_by_field_name("left")
             d = self.expr(pat.child_by_field_name("right"))
@@ -635,6 +673,16 @@ class JSLowerer(JavaLowerer):
             v = values[i] if i < len(values) else None
             nm = param_name(p)
             ty = param_type(p)
+            fields = tool_fields(fn_node) if i == 0 else None
+            if fields is not None:                           # the arguments an AI client chose, as if read from its request
+                raw = self.bind_local("tool call", None)
+                self.fn.params_js[raw] = TOOL_CALL
+                for k, kind in fields.items():
+                    same = self.fn.tool_fields.setdefault(k, kind) == kind
+                    self.fn.tool_fields[k] = kind if same else "text"
+                tmp = self.temp()
+                self.emit(LoadAttr(tmp, Var(raw), "params"), jnode(p))
+                v, ty = Var(tmp), None
             if simple_param(p) is not None:
                 actual = self.bind_local(nm, ty)
                 self.fn.params_js[actual] = TOOL_CALL if i == 0 and is_tool_handler(fn_node) else nm

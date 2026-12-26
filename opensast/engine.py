@@ -1,6 +1,7 @@
 """Scan orchestration: file discovery, analyzer dispatch, suppression, baselines, triage."""
 from __future__ import annotations
 
+import dataclasses
 import fnmatch
 import json
 import os
@@ -10,10 +11,11 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set
 
 from . import progress
-from . import inline_scripts
+from . import components, inline_scripts
 from .analyzers import auth_patterns
 from . import secrets
 from .secrets.detectors import NON_PRODUCTION_PATH, Detector
+from .grouping import entries
 from .analyzers import config_analyzer, deps
 from .analyzers.generic_analyzer import GenericAnalyzer
 from .analyzers.languages import BY_EXTENSION
@@ -28,7 +30,7 @@ from .models import Confidence, Finding, Severity
 from .models import source_lines
 
 DEFAULT_EXCLUDES = [
-    ".git", ".hg", ".svn", "node_modules", "bower_components", "vendor", "venv", ".venv", "env",
+    ".git", ".hg", ".svn", "node_modules", "bower_components", "vendor", "vendored", "third_party", "venv", ".venv", "env",
     "__pycache__", ".tox", ".nox", ".mypy_cache", ".pytest_cache", "site-packages", "dist",
     "build", "target", "out", ".next", ".nuxt", "coverage", ".idea", ".vscode", "*.min.js",
     "*.map", "*.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", ".opensast",
@@ -131,6 +133,7 @@ class ScanResult:
             "files_scanned": self.files_scanned,
             "files_by_language": self.files_by_language,
             "findings": sum(by_sev.values()),
+            "causes": len(entries([f for f in self.findings if not f.suppressed])[0]),
             "by_severity": by_sev,
             "by_owasp": self._count(lambda f: [rules.owasp_code(f.rule)] if f.rule.owasp else []),
             "by_owasp_2025": self._count(lambda f: [rules.owasp_code(f.rule, 2025)] if f.rule.owasp2025 else []),
@@ -167,10 +170,18 @@ TREE_SITTER_LANGS = {"java": (".java",), "csharp": (".cs",),
 EXT_LANG = {ext: lang for lang, exts in TREE_SITTER_LANGS.items() for ext in exts}
 # Source files no engine analyses: only the retired regex engine read them. They are still checked for
 # secrets, page scripts and authentication patterns, and every scan says how many there were.
-NO_ENGINE = {".rs": "Rust", ".scala": "Scala", ".groovy": "Groovy", ".jsp": "JSP", ".erb": "ERB", ".vue": "Vue",
-             ".svelte": "Svelte", ".cshtml": "Razor", ".razor": "Razor", ".vb": "VB.NET", ".vbhtml": "VB.NET",
+NO_ENGINE = {".rs": "Rust", ".scala": "Scala", ".groovy": "Groovy", ".erb": "ERB", ".cshtml": "Razor", ".razor": "Razor", ".vb": "VB.NET", ".vbhtml": "VB.NET",
              ".vbs": "VBScript", ".asp": "classic ASP",
              **{e: "ASP.NET Web Forms" for e in (".aspx", ".ascx", ".master", ".asmx", ".ashx", ".asax", ".svc")}}
+
+
+def _back_to_markup(f: Finding, moved: Dict[str, Dict[int, int]], sources) -> None:
+    """Point a finding in a Vue, Svelte or JSP file at the file's own lines and text."""
+    f.trace = [dataclasses.replace(s, line=moved.get(s.file, {}).get(s.line, s.line)) for s in f.trace]
+    if f.file in moved:
+        f.line = moved[f.file].get(f.line, f.line)
+        lines = sources.get(f.file) or []
+        f.snippet = lines[f.line - 1].strip() if 0 < f.line <= len(lines) else f.snippet
 
 
 class _TreeSitterProjects:
@@ -280,6 +291,8 @@ def language_of(path: str) -> Optional[str]:
         return "python"
     if ext in EXT_LANG:
         return EXT_LANG[ext]
+    if ext in components.EXTS:
+        return "component"
     if ext in NO_ENGINE:
         return NO_ENGINE[ext]
     if ext in SECRET_ONLY_EXT or name in SECRET_ONLY_NAMES or name.startswith(".env") or \
@@ -337,6 +350,17 @@ def minified(path: str, text: str) -> bool:
         return False
     longest = max((len(l) for l in text.split("\n")), default=0)
     return longest > MINIFIED_LINE and len(text) / lines > 500
+
+
+GENERATED_BYTES = 200_000
+GENERATED = re.compile(r"@generated\b|\bwebpackChunk\w*|for license information please see|\bDO NOT EDIT\b|\b(?:auto(?:matically)?[- ]?)?generated (?:by|from|with|using)\b", re.I)
+
+
+def generated(text: str) -> bool:
+    """A large file a tool wrote: a parser's tables, protocol code, C compiled to JavaScript. Nobody edits it, and
+    its tables and functions of ten thousand lines cost more time than the rest of the project."""
+    return len(text) > GENERATED_BYTES and (GENERATED.search(text[:1500]) is not None or
+                                            text.count("_emscripten_") >= 5)
 
 
 def _binary(head: bytes) -> bool:
@@ -497,6 +521,7 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
     route_src: Dict[str, str] = {}
     route_cfg: Dict[str, str] = {}
     not_analysed: Dict[str, List[str]] = {}
+    component_lines: Dict[str, Dict[int, int]] = {}
     prog.phase("reading and parsing files", len(files), "files")
     for full in files:
         rel = os.path.relpath(full, base).replace(os.sep, "/")
@@ -516,6 +541,9 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
         try:
             if opts.secrets_only:
                 pass
+            elif lang not in ("config", "backup", "other") and not opts.include_minified and generated(text):
+                errors.append({"file": rel, "error": "skipped: large file written by a generator "
+                               "(secrets still checked; --include-minified to analyse it)", "kind": "skipped"})
             elif lang == "python":
                 project.add_file(rel, text)
             elif lang == "config":
@@ -531,6 +559,17 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
             elif lang == "javascript" and not opts.include_minified and minified(rel, text):
                 errors.append({"file": rel, "error": "skipped: minified or bundled JavaScript "
                                "(secrets still checked; --include-minified to analyse it)", "kind": "skipped"})
+            elif os.path.splitext(full)[1].lower() in components.EXTS:
+                part = components.convert(rel, text)         # Vue, Svelte and JSP: read by the JavaScript and Java engines
+                if part is not None:
+                    component_lines[rel] = part.lines
+                    host = ".java" if full.lower().endswith((".jsp", ".jspx")) else ".ts"
+                    found = GenericAnalyzer(BY_EXTENSION[host]).analyze(rel, without_blobs(part.code))
+                    ts = typed.get(host)
+                    if ts is not None:
+                        ts.add_file(rel, part.code)
+                        found = [f for f in found if f.rule.id not in ts.replaces]
+                    raw.extend(found)
             elif os.path.splitext(full)[1].lower() in NO_ENGINE:
                 not_analysed.setdefault(lang, []).append(rel)
             elif lang != "other":
@@ -607,6 +646,9 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
     errors.extend({"file": f, "error": e, "kind": "skipped"} for f, e in project.errors)
     errors.extend({"file": f, "error": e, "kind": "error"} for f, e in project.crashes)
 
+    for f in raw:
+        if f.file in component_lines or any(s.file in component_lines for s in f.trace):
+            _back_to_markup(f, component_lines, sources)
     prog.phase(f"filtering and de-duplicating findings ({len(raw):,} raw)")
     raw = deps.apply_locks(raw, base)
     result = _finish(root, raw, sources, opts, len(files), by_lang, errors, start)
@@ -694,9 +736,13 @@ def _demote_sample_secret(f: Finding) -> None:
     """A password or key matched by its name in tests, samples, documentation or a commented-out line
     is listed, but at LOW: it is seldom a live credential and should not fail a build. A provider's
     token (SAST-SECRET-002) keeps its severity everywhere."""
+    path = f.file.replace("\\", "/")
+    if f.extra.get("detector") == "Stripe webhook secret" and _TEST_CODE.search(path) and f.extra.get("verification") != "verified":
+        f.severity, f.confidence = Severity.LOW, Confidence.LOW  # it signs a test's own messages; it opens no account
+        f.message = f"{f.message} Rated LOW: a signing secret in a test."
+        return
     if f.rule.id not in ("SAST-SECRET-001", "SAST-SECRET-004") or f.extra.get("verification") == "verified":
         return
-    path = f.file.replace("\\", "/")
     why = "in a commented-out line" if f.extra.get("commented") else \
         "in test, sample or documentation code" if NON_PRODUCTION_PATH.search(path) else \
         "the value asks to be replaced" if f.rule.id == "SAST-SECRET-001" and f.extra.get("fill_in") else \

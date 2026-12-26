@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Tuple
 
 from ..analyzers.lexer import LexConfig, prepare
 from .model import (Inventory, Lines, Route, body_after, is_guard, join_path, literal_at, match_close, split_args,
-                    MUTATES)
+                    turns_away, asked_helpers, refuses_strangers, BODY_ROLE, MUTATES)
 
 LEX = LexConfig(("//",), True, "\"'`", re.compile(r"\$\{[^}]*\}"))
 EXTS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
@@ -80,18 +80,79 @@ def _guards_in(texts) -> List[str]:
     return out
 
 
+_FN_HEAD = re.compile(r"\s*(?:async\s+)?(?:function\b\s*\*?\s*[\w$]*\s*)?(?:<[^()]*?>\s*)?\(")
+_ARROW1 = re.compile(r"\s*(?:async\s+)?[A-Za-z_$][\w$]*\s*=>")
+_WRAP = re.compile(r"\s*([\w$.]+)\s*(?:<[^()]*?>\s*)?\(")
+
+
+# wrapper((capture, req, res) => ...): the first parameter is not the request
+_SCOPED = re.compile(r"\s*[\w$.]+\s*(?:<[^()]*?>\s*)?\(\s*(?:async\s*)?\(\s*(?!_?(?:req|request|ctx|context|c|_)\b)[\w$]+\s*(?::[^,()]*)?,"
+                     r"\s*_?(?:req|request|ctx|context)\b")
+
+
+def function_body(code: str, masked: str, a: int) -> Tuple[Optional[str], int]:
+    """The body of the function written at ``a``. Its parameter list and return type are skipped first: in
+    ``(req: Request<{ id: string }>, res) => {...}`` the first brace is a type."""
+    if _ARROW1.match(masked, a):
+        return body_after(code, masked, a)
+    m = _FN_HEAD.match(masked, a)
+    if not m:
+        return None, a
+    j = match_close(masked, m.end() - 1)
+    arrow = "function" not in masked[a:m.end()]
+    depth, n = 0, len(masked)
+    while j < n:                                            # ): Promise<{ ok: boolean }> => {
+        if masked.startswith("=>", j) and depth <= 0:
+            return body_after(code, masked, j)
+        c = masked[j]
+        if c == "{" and depth <= 0 and not arrow:
+            return body_after(code, masked, j)
+        if c in "([{":
+            j = match_close(masked, j)
+            continue
+        if c in "<>":
+            depth += 1 if c == "<" else -1
+        elif c in ",;)" and depth <= 0:
+            return None, a
+        j += 1
+    return None, a
+
+
+def wrapped_function(code: str, masked: str, a: int, b: int) -> Tuple[Optional[str], int, List[str]]:
+    """(body, start, wrappers) of a function given directly or through wrappers: ``withUser(apiHandler(async (req) => {...}))``."""
+    wrappers: List[str] = []
+    for _ in range(4):
+        body, start = function_body(code, masked, a)
+        if body is not None:
+            return body, start, wrappers
+        m = _WRAP.match(masked, a, b)
+        if not m:
+            break
+        wrappers.append(m.group(1).split(".")[-1])
+        end = match_close(masked, m.end() - 1)
+        inner = [s for s, e in split_args(code, masked, m.end(), end - 1)
+                 if function_body(code, masked, s)[0] is not None or _WRAP.match(masked, s, e) and "=>" in masked[s:e]]
+        if not inner:
+            break
+        a, b = inner[-1], end - 1
+    return None, a, wrappers
+
+
 def _handler(code: str, masked: str, a: int, b: int):
     t = code[a:b].strip()
+    body, start, wrappers = wrapped_function(code, masked, a, b)
+    if body is not None:
+        return "<inline>", body, start, wrappers
     if re.match(r"(?:async\s+)?(?:function\b|\(|[A-Za-z_$][\w$]*\s*=>)", t) or "=>" in t or re.search(r"\bfunction\b", t):
         body, start = body_after(code, masked, a)
-        return "<inline>", body, start
+        return "<inline>", body, start, wrappers
     # wrappers: asyncHandler(update), catchAsync(ctrl.update), profileImageUpload() -> the innermost name
     m = re.match(r"([\w$.]+)\s*\(\s*([\w$.]+)", t)
     while m and not re.match(r"(?i)^(?:passport\.authenticate)$", m.group(1)):
         t = t[m.start(2):]
         m = re.match(r"([\w$.]+)\s*\(\s*([\w$.]+)", t)
     m = re.match(r"([\w$.]+)", t)
-    return (m.group(1) if m else t[:40]), None, 0
+    return (m.group(1) if m else t[:40]), None, 0, wrappers
 
 
 def _scan_express(f: _File):
@@ -132,11 +193,14 @@ def _scan_express(f: _File):
             if not rest:
                 continue
         mids = [_callee_text(code, a, b) for a, b in rest[:-1]]
-        name, body, bstart = _handler(code, masked, *rest[-1])
+        name, body, bstart, wrappers = _handler(code, masked, *rest[-1])
+        limited = any(re.search(r"(?i)limit|throttl|slow_?down|brute", t[:120]) for t in mids)
+        wrappers = wrappers + [w.group(0) for w in (re.match(r"[\w$.]+", t) for t in mids) if w and not is_guard(w.group(0))]
         method = {"del": "DELETE", "all": "ANY"}.get(verb, verb.upper())
         f.routes.append(Route(method, path, f.rel, f.lines.line(start), "express", "javascript", name,
-                              _guards_in(mids), body=body, body_file=f.rel if body else "",
-                              body_line=f.lines.line(bstart) if body else 0, var=var, offset=start))
+                              _guards_in(mids) + [w + "()" for w in wrappers if is_guard(w)], body=body, body_file=f.rel if body else "",
+                              body_line=f.lines.line(bstart) if body else 0, var=var, offset=start,
+                              wrappers=[w.split(".")[-1] for w in wrappers], scoped=bool(_SCOPED.match(code[slice(*rest[-1])])), limited=limited))
     for m in _USE.finditer(masked):
         var = m.group(1)
         if var in _NOT_ROUTER:
@@ -147,9 +211,14 @@ def _scan_express(f: _File):
         if not args:
             continue
         prefix = literal_at(code, *args[0]) or ""
-        rest = args[1:] if prefix else args
+        everywhere = prefix in ("*", "/*", "/**")            # Hono
+        prefix = "" if everywhere else re.sub(r"/\*+$", "", prefix)
+        rest = args[1:] if prefix or everywhere else args
         texts = [_callee_text(code, a, b) for a, b in rest]
         gs = _guards_in(texts)
+        for a, b in rest:                                    # app.use("/api/*", async (c, next) => { if (!session) return fail(...) })
+            if refuses_strangers(wrapped_function(code, masked, a, b)[0]):
+                gs = gs + [f"the middleware at {f.rel}:{f.lines.line(m.start())}"]
         target = None
         for t in texts:
             r = re.match(r"require\(\s*['\"](\.{1,2}/[^'\"]+)['\"]\s*\)", t)
@@ -226,9 +295,15 @@ def _scan_next(f: _File):
         path = _next_path(m.group(1) or "")
         for e in _NEXT_EXPORT.finditer(code):
             method = e.group(1) or e.group(2)
-            at = match_close(masked, e.end() - 1) if e.group(1) else e.end()
-            body, bstart = body_after(code, masked, at)
-            f.routes.append(Route(method, path, f.rel, f.lines.line(e.start()), "nextjs", "javascript", method, [],
+            wrappers: List[str] = []
+            if e.group(1):                                  # from the function keyword: its parameters may hold braces
+                body, bstart = function_body(code, masked, code.index("function", e.start()))
+            else:
+                body, bstart, wrappers = wrapped_function(code, masked, e.end(), len(masked))
+            if body is None:
+                body, bstart = body_after(code, masked, match_close(masked, e.end() - 1) if e.group(1) else e.end())
+            f.routes.append(Route(method, path, f.rel, f.lines.line(e.start()), "nextjs", "javascript", method,
+                                  [w + "()" for w in wrappers if is_guard(w)], wrappers=wrappers,
                                   body=body, body_file=f.rel if body else "",
                                   body_line=f.lines.line(bstart) if body else 0, offset=e.start()))
         return
@@ -277,7 +352,12 @@ def _function_index(files: Dict[str, _File]) -> Dict[str, List[Tuple[str, str, i
             name = next((g for g in m.groups() if g), None)
             if not name:
                 continue
-            body, start = body_after(f.code, f.masked, m.end() - 1 if f.masked[m.end() - 1] in "({" else m.end())
+            head = f.masked.rfind("function", m.start(), m.end())
+            body, start = function_body(f.code, f.masked, head) if head >= 0 else (None, 0)
+            if body is None and "=" in m.group(0):           # const f = (a: { b: c }) => {
+                body, start = function_body(f.code, f.masked, f.masked.index("=", m.start()) + 1)
+            if body is None:
+                body, start = body_after(f.code, f.masked, m.end() - 1 if f.masked[m.end() - 1] in "({" else m.end())
             if body:
                 idx.setdefault(name, []).append((rel, body, f.lines.line(start)))
     return idx
@@ -342,6 +422,24 @@ def extract(sources: Dict[str, str], inv: Inventory):
                     pick = cands[0]
                 if pick:
                     r.body_file, r.body, r.body_line = pick
+            if not r.guards and r.wrappers:                  # a wrapper or middleware that answers 401/403 itself
+                idx = idx if idx is not None else _function_index(files)
+                for w in r.wrappers:
+                    cands = idx.get(w, [])
+                    pick = next((c for c in cands if c[0] == f.rel), None) or (cands[0] if len(cands) == 1 else None)
+                    if pick and turns_away(w, pick[1]):
+                        r.guards.append(w + "()")
+                        break
+            if not r.guards and r.body:                      # the handler asks a helper of the project, and stops when it says no
+                asked = asked_helpers(r.body)
+                if asked:
+                    idx = idx if idx is not None else _function_index(files)
+                for w in asked:
+                    cands = idx.get(w, [])
+                    near = [c for c in cands if c[0] == f.rel] or cands
+                    if near and all(turns_away(w, c[1]) for c in near):
+                        r.guards.append(w + "()" + (" (checks a role)" if any(BODY_ROLE.search(c[1]) for c in near) else ""))
+                        break
             if r.method == "ANY" and r.body:
                 r.mutates = r.mutates or bool(MUTATES.search(r.body))
             inv.routes.append(r)

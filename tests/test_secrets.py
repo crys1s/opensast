@@ -286,7 +286,7 @@ class NamedCredentials(unittest.TestCase):
             'JWT_SECRET_KEY = "SecretKeyOfDoomThatMustBeAMinimumNumberOfBytes"', '"password":\n   "hunter2x9"',
             "clientSecret: 'aB3dE5fG7hJ9kL1mN3'", "MYSQL_PASSWORD=petclinic", "POSTGRES_PASSWORD=postgres",
             "spring.datasource.password=s3cr3tPw!", "api_key = 'e9d7b5be73f29af4030535a726ec7196'",
-            "password = 'correct horse'", "db.password.value = 'kj34hkjh3'", "AUTH_TOKEN='9f8e7d6c5b4a39281706'"]
+            "password = 'correct horse'", 'String HOST = "db1";\nString PASSWORD = "password";', "NO_PASSWORD_DB_PASSWORD = '!Tr0ub4dor'", "db.password.value = 'kj34hkjh3'", "AUTH_TOKEN='9f8e7d6c5b4a39281706'"]
     NOT = ["APP_SECRET=\nNEXT_VALUE=something1234", "password:\n  admin:\n    x: 1",
            "SECRET_KEY: ${SECRET_KEY:?Variable not set}", "GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}",
            "secret: '%env(APP_SECRET)%'", "@let newPasswordRef = passwordForm.get('newPassword')!;",
@@ -296,7 +296,16 @@ class NamedCredentials(unittest.TestCase):
            "PASSWORD_RESET_URL = 'password-reset-url'", "AUTHENTICATION_TOKEN_KEY = 'app-authenticationToken'",
            'publicKeyToken="96d09a1eb7f44a77"', "HTTP_X_XSRF_TOKEN:%{HTTP:X-XSRF-Token}",
            "apiKey: 'e9d7b5be73f29af4030535a726ec7196', indexName: 'docs'", "password: /run/secrets/db_password",
-           "# password: admin"]
+           "# password: admin", "secrets: &production-secrets", "secrets: *production-secrets",
+           "LEGACY_SECRET: /srv/address/legacy-secrets", "- ./data/secrets:/run/address-secrets:ro",
+           "autoComplete={signUp ? 'new-password' : 'current-password'}",
+           'PASSWORD_RESET_AUTHENTICATION_METHOD = "password_reset"', "const NO_PASSWORD = '!bot-no-password';",
+           "const label = on ? 'auth.aria.show_password' : 'auth.aria.hide_password';", "aria_password = 'auth.aria.show_password'",
+           'String _NAME = "name";\nString _PASSWORD = "password";', "filter (ReplaceTokens, tokens: [extversion: version])",
+           """body="$(python3 -c 'print(json.dumps({"password": sys.argv[1]}))' "$PW")"""]
+    LABELS = ['"title": "Panel de control"', '"logout": "Cerrar sesión"', '"savePassword": "Guardar"', '"cancel": "Cancelar"',
+              '"help": "Ayuda y soporte"', '"users": "Lista de usuarios"', '"newPassword": "Nueva clave"', '"back": "Volver atrás"',
+              '"next": "Página siguiente"', '"passwordHint": "Mostrar"', '"language": "Idioma del sitio"', '"theme": "Tema"']
 
     def test_real_and_not(self):
         from opensast.secrets.detectors import DETECTORS
@@ -305,6 +314,22 @@ class NamedCredentials(unittest.TestCase):
             self.assertTrue(find_secrets(text, DETECTORS, bare_values=True), text)
         for text in self.NOT:
             self.assertEqual([h.secret for h in find_secrets(text, DETECTORS, bare_values=True)], [], text)
+
+    def test_labels_are_told_by_the_entries_around_them(self):
+        from opensast.secrets.detectors import DETECTORS
+        from opensast.secrets.scanner import find_secrets
+        found = lambda lines: [h.secret for h in find_secrets("{\n" + ",\n".join(lines) + "\n}", DETECTORS)]   # noqa: E731
+        self.assertEqual(found(self.LABELS), [])
+        self.assertEqual(found(self.LABELS[:6] + ['"dbPassword": "Tr0ub4dor"'] + self.LABELS[6:]), ["Tr0ub4dor"])
+        settings = [f'"option{i}": "value{i}"' for i in range(10)]
+        self.assertEqual(found(settings + ['"dbPassword": "Guardar"']), ["Guardar"])
+
+    def test_paths_are_not_keys(self):
+        from opensast.secrets.scanner import is_path
+        for v in ("/srv/app/legacy-secrets", "./data/secrets:/run/app-secrets:ro", "~/.config/app/token.txt"):
+            self.assertTrue(is_path(v), v)
+        for v in ("/aB3dE5fG7hJ9kL1mN3/pQ5rS7tU9vW1x==", "/hunter2", "a1b2/c3d4/e5f6"):
+            self.assertFalse(is_path(v), v)
 
     def test_a_token_that_says_token_is_still_one(self):
         from opensast.secrets.scanner import not_a_literal
@@ -319,14 +344,21 @@ class NamedCredentials(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for rel, text in {"src/db.js": line, "src/db.spec.js": line, "examples/db.js": line,
                               "src/old.js": "// password: 'Tr0ub4dor-9'\n",
+                              "src/__tests__/hook.js": "const s = 'whsec" + "_V1StGXR8Z5jdHi6BmyTq9pLwE3fKcN2a';\n",
+                              "src/hook.js": "const s = 'whsec" + "_V1StGXR8Z5jdHi6BmyTq9pLwE3fKcN2b';\n",
+                              "ops/run.mjs": "const root = process.env.APP_SECRET_ROOT || '/srv/app/secrets';\n",
+                              "ops/key.mjs": "const key = process.env.APP_SECRET || 'keyboard-cat';\n",
                               "tests/key.js": "const k = 'AKIA" + "Q3EGRSMXV7LHZK2N';\n"}.items():
                 os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
                 with open(os.path.join(d, rel), "w", encoding="utf-8") as fh:
                     fh.write(text)
+            jwt = {f.file.replace(os.sep, "/") for f in scan(d, ScanOptions()).findings if f.rule.id == "SAST-JWT-002"}
             got = {f.file.replace(os.sep, "/"): f.potential.name for f in scan(d, ScanOptions()).findings
                    if f.rule.id.startswith("SAST-SECRET")}
         self.assertEqual({k: got.get(k) for k in ("src/db.js", "src/db.spec.js", "examples/db.js", "src/old.js")},
                          {"src/db.js": "HIGH", "src/db.spec.js": "LOW", "examples/db.js": "LOW", "src/old.js": "LOW"})
+        self.assertEqual(jwt, {"ops/key.mjs"})
+        self.assertEqual((got["src/__tests__/hook.js"], got["src/hook.js"]), ("LOW", "CRITICAL"))
         self.assertIn(got.get("tests/key.js"), ("HIGH", "CRITICAL"))      # a provider's key counts everywhere
 
 

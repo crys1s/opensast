@@ -1,11 +1,22 @@
 # Precision on code we never tuned on
 
-Measured three times, on 24 and 25 December 2026. The benchmark scores in documentation.md come from apps the rules
+Measured four times, from 24 to 26 December 2026. The benchmark scores in documentation.md come from apps the rules
 were developed against. This page is the other number: what a team sees when it scans its own code for the first time.
 
-**Not good enough to block a build. Use OpenSAST in report-only mode.** In the third set, 6 of 146 HIGH and CRITICAL
-findings were worth acting on (4%). The 37% that set 2 gave without its worst project did not hold.
-What to do about it is in [ROADMAP.md](ROADMAP.md).
+**A finding rated HIGH can now be believed; the list as a whole is still mostly wrong. Use OpenSAST in report-only mode.**
+In set 4 a user would have seen 9 HIGH and CRITICAL findings, 8 of them real (89%), all from one rule. That is what rating by
+record does (see below). Underneath, the rules did not get better at judging impact: of the 355 findings with a high
+*impact*, 21 were real (6%). What to do about it is in [ROADMAP.md](ROADMAP.md).
+
+| Set 4: 21 unseen projects, frozen tree `dd5b2586` | Findings | Real | Minor | Wrong |
+|---|---|---|---|---|
+| **Shown as HIGH or CRITICAL** | **9** | **8 (89%)** | 0 | 1 |
+| HIGH or CRITICAL by impact (compare with the sets below) | 355 | 21 (6%) | 35 (10%) | 299 (84%) |
+| The same, counted once per project, rule and reason | 215 | 14 (7%) | 27 (13%) | 174 (81%) |
+| MEDIUM by impact | 169 | 1 | 79 | 89 |
+
+A 22nd project was drawn but did not finish within 20 minutes, so it is not in the numbers. Nine projects had no
+finding of high impact.
 
 | Unseen projects | Set 1 (15) | Set 2 (15) | Set 2 without one project | **Set 3 (28)** |
 |---|---|---|---|---|
@@ -36,10 +47,31 @@ fixing says nothing about new code.**
 - One reader (the AI assistant that also wrote the fixes), not two, and nothing was run. The verdicts have not
   been checked by a person. A few projects hold most findings (four have 91 of the 113 in set 1), so a
   rule's number can rest on one project.
-- This says nothing about what the scanner missed.
+- This says nothing about what the scanner missed: that is [RECALL.md](RECALL.md).
 
 *Real*: act on it. *Minor*: the statement is right, but it is a test, a sample, an opt-in setting or fixed by a
 protocol, so HIGH is the wrong rating. *Wrong*: the claim does not hold.
+
+- Set 4: 22 repositories (seed 20270201), 12 drawn among projects that call themselves self-hosted, judged by impact: HIGH, CRITICAL and
+  MEDIUM, all of them. The same single reader; no person has checked a sample yet.
+  A second look at six disputed verdicts during the AI triage sample found three of them wrong (two flaws missed, one real too many). The
+  tables keep the original verdicts; the number of real ones would go from 21 to 22.
+
+### Set 4
+
+| Rule (HIGH and CRITICAL by impact) | Findings | Projects | Real | Minor | Wrong |
+|---|---|---|---|---|---|
+| SAST-ACL-001 missing authentication | 148 | 2 | 0 | 0 | 148 |
+| SAST-PATH-001 path traversal | 104 | 8 | 10 | 8 | 86 |
+| SAST-SQLI-001 SQL injection | 31 | 2 | 0 | 0 | 31 |
+| SAST-SSRF-001 server fetches a chosen address | 26 | 5 | 2 | 5 | 19 |
+| SAST-SECRET-001 hard-coded secret | 13 | 7 | 0 | 7 | 6 |
+| SAST-INTEG-001 installer piped to a shell | 9 | 2 | 8 | 0 | 1 |
+| SAST-XSS-001 | 6 | 3 | 0 | 2 | 4 |
+| SAST-SECRET-003 private key | 6 | 1 | 0 | 6 | 0 |
+| SAST-SECRET-004 default password | 4 | 3 | 1 | 1 | 2 |
+| 5 other rules | 8 | 3 | 0 | 6 | 2 |
+| **All** | **355** | | **21** | **35** | **299** |
 
 ### Set 3
 
@@ -101,23 +133,42 @@ The engine's own confidence did not separate good from bad: 9% real at HIGH conf
 
 A rule needs at least 10 judged HIGH findings, 80% or more *real*, and a real one in at least 3 unseen projects.
 
-| Rule, all three sets | Findings | Real | Projects with a finding | with a real one |
+| Rule, all four sets | Findings | Real | Projects with a finding | with a real one |
 |---|---|---|---|---|
-| SAST-INTEG-001 installer piped to a shell | 16 | 14 (88%) | 5 | 4 |
-| SAST-SSRF-001 | 12 | 3 | 8 | 3 |
-| SAST-SECRET-004 default password | 11 | 3 | 5 | 2 |
-| SAST-SECRET-001 hard-coded secret | 71 | 3 | 15 | 3 |
-| SAST-PATH-001 path traversal | 434 | 2 | 10 | 1 |
-| SAST-ACL-001 missing authentication | 47 | 1 | 5 | 1 |
-| SAST-XSS-001 | 26 | 0 | 10 | 0 |
+| SAST-INTEG-001 installer piped to a shell | 25 | 22 (88%) | 7 | 6 |
+| SAST-SSRF-001 | 38 | 5 | 13 | 4 |
+| SAST-SECRET-004 default password | 15 | 4 | 8 | 3 |
+| SAST-SECRET-001 hard-coded secret | 84 | 3 | 22 | 3 |
+| SAST-PATH-001 path traversal | 538 | 12 | 18 | 4 |
+| SAST-ACL-001 missing authentication | 195 | 1 | 7 | 1 |
+| SAST-XSS-001 | 32 | 0 | 13 | 0 |
+| SAST-SQLI-001 | 31 | 0 | 2 | 0 |
 
 **Enforced since 25 December 2026:** these counts are in `opensast/rule_record.toml`, and a rule that does not meet the bar
 is rated MEDIUM at most, with its `impact` beside it. On the 28 projects of set 3 that turns 146 HIGH and CRITICAL
 findings into 2 (one real, one wrong); the other 5 real ones are now MEDIUM with impact high or critical. The findings themselves are the
 same, so this makes a HIGH believable; it does not make the list any more right.
 
-**Only SAST-INTEG-001 meets it**, and thinly: 10 of its 14 are the same line in ten Dockerfiles of one project, and
-in set 3 one of two was a printed help text. The others are far below the bar.
+**Only SAST-INTEG-001 meets it.** It held in set 4 (8 of 9), the first set drawn after the bar was set. Many of its findings
+are the same line in several files of one project. The others are far below the bar; the ones rewritten because of set 4
+start over with set 5 (`counts_from`).
+
+## Why they were wrong in set 4
+
+204 of the 299 are a check that was not recognised, 80 a value the attacker does not choose, 9 text that looks like a secret.
+
+| Findings | Cause | Now |
+|---|---|---|
+| 148 | Access checks inside the route's handler (`const denied = need(c, "x"); if (denied) return denied;`) or in an unnamed `app.use("/api/*", …)` | Followed into the helper; an answer nobody looks at still counts as no check |
+| 29 | The path an upload library gave a file (`req.file.path`) counted as the client's | Known to be the server's own; the client's file name is not |
+| 33 | SQLAlchemy query objects taken for SQL text, and `Depends(get_db)` for request data | Objects are safe, `text()` inside them is still a sink; dependencies that hand request data on are still followed |
+| 24 | Patterns outside a fixed list of samples (dates, ids), capture groups, `replace(/[^a-z0-9]/g, "_")`, checks in the same expression | The characters a pattern lets through are worked out from the pattern |
+| 13 | A lookup in the project's own fixed catalogue (`if (CATALOGUE.get(id) == null) return`) | Such a map now counts as an allow-list |
+| 26 (MEDIUM) | SAST-ACL-003: 34 judged over all sets, none real | Coverage tier: only with `--profile coverage` |
+
+After the fixes 59 of the 299 wrong ones are left on the same projects, and 20 of the 21 real ones. The one that went was
+found for a wrong reason: the engine blamed the database connection, while the real path is an id stored by an earlier
+request, which it does not follow. As with the other sets this says nothing about new code; set 4 is spent too.
 
 ## Why they were wrong in set 3
 
@@ -190,7 +241,7 @@ project with one file of 10,000 lines. In set 2 it was a JavaScript project with
 
 ## Repeating it
 
-Sets 1 and 2 and the pilot are **spent**, and set 3 will be as soon as a rule is changed because of it: once a rule is changed because of these findings, these projects no longer count as
+Sets 1 to 4 and the pilot are **spent**: once a rule is changed because of these findings, these projects no longer count as
 unseen. Draw new ones with a new seed. The clones, reports and a verdict with a reason per finding are outside
-the repository, in `%USERPROFILE%\opensast-bench\holdout`, `...\holdout2`, `...\holdout3`, `...\holdout3web` and `...\pilot`. They stay there because some
+the repository, in `%USERPROFILE%\opensast-bench\holdout`, `...\holdout2`, `...\holdout3`, `...\holdout3web`, `...\holdout4` and `...\pilot`. They stay there because some
 real findings may be unknown to those projects' maintainers.

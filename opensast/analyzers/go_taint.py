@@ -50,6 +50,7 @@ class GoProject(JavaProject):
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
+        self._pkg_of: Dict[tuple, Optional[str]] = {}
         self.pkgs: Dict[str, JavaClass] = {}              # package key (its directory) -> the package
         self.parts: Dict[str, List[JavaClass]] = {}       # package or struct fqn -> per-file parts
 
@@ -105,6 +106,12 @@ class GoProject(JavaProject):
 
     def project_pkg(self, ipath: str) -> Optional[str]:
         """The project package an import path names, by its directory."""
+        key = (len(self.pkgs), ipath)
+        if key not in self._pkg_of:
+            self._pkg_of[key] = self._project_pkg(ipath)
+        return self._pkg_of[key]
+
+    def _project_pkg(self, ipath: str) -> Optional[str]:
         if ipath in self.pkgs:
             return ipath
         best = None

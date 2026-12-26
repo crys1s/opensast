@@ -28,7 +28,7 @@ class Checklist(unittest.TestCase):
         self.assertTrue(checklists.matches(("WSTG-ATHZ-04", "API1:2023"), {"api1"}))
         self.assertTrue(checklists.matches(("WSTG-ATHZ-04",), {"wstg"}))
         self.assertFalse(checklists.matches(("WSTG-ATHZ-04",), {"api2023"}))
-        res = scan(PROBES, ScanOptions(scan_secrets=False, checklist={"API1"}))
+        res = scan(PROBES, ScanOptions(scan_secrets=False, checklist={"API1"}, coverage_rules=True))
         self.assertTrue(res.findings)
         self.assertEqual({f.rule.id for f in res.findings}, {"SAST-ACL-003", "SAST-ACL-005"})
 
@@ -40,7 +40,7 @@ class Checklist(unittest.TestCase):
         self.assertIn("SAST-ACL-003", rows["API1:2023"]["rules"])
 
     def test_json_report_carries_ids(self):
-        f = scan(PROBES, ScanOptions(scan_secrets=False, checklist={"API1"})).findings[0]
+        f = scan(PROBES, ScanOptions(scan_secrets=False, checklist={"API1"}, coverage_rules=True)).findings[0]
         self.assertIn("API1:2023", f.to_dict()["checklist"])
 
 

@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from .. import record, rules
 from ..models import Severity
-from .common import RATING_NOTE, capped
+from ..grouping import entries
+from .common import RATING_NOTE, also_at, capped
 
 COLORS = {
     Severity.CRITICAL: "\033[1;97;41m", Severity.HIGH: "\033[1;31m", Severity.MEDIUM: "\033[33m",
@@ -94,9 +95,10 @@ def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
     current = None
     # Group by file; files with the most severe findings first.
     worst = {}
-    for f in result.findings:
+    shown, places = entries(sorted(result.findings, key=lambda f: (f.file, f.line, f.rule.id)))
+    for f in shown:
         worst[f.file] = max(worst.get(f.file, 0), int(f.severity) * 8 + int(f.potential))
-    ordered = sorted(result.findings, key=lambda f: (-worst[f.file], f.file, f.line, f.rule.id))
+    ordered = sorted(shown, key=lambda f: (-worst[f.file], f.file, f.line, f.rule.id))
     for f in ordered:
         if f.file != current:
             current = f.file
@@ -114,6 +116,9 @@ def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
         out.append(f"           {f.message}")
         if f.snippet:
             out.append(c(DIM, f"           > {f.snippet[:160]}"))
+        if len(places[id(f)]) > 1:
+            out.append(f"           {len(places[id(f)])} places with the same cause. Also at:")
+            out.extend(f"             {line}" for line in also_at(f, places[id(f)], 8))
         if show_trace and len(f.trace) > 1:
             out.append(c(DIM, "           data flow:"))
             for i, s in enumerate(f.trace, 1):
@@ -137,7 +142,8 @@ def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
     sev = ", ".join(f"{k.lower()}: {v}" for k, v in s["by_severity"].items() if v)
     langs = ", ".join(f"{k} {v}" for k, v in sorted(s["files_by_language"].items()))
     out.append("")
-    out.append(c(BOLD, f"{s['findings']} finding(s)") + (f" ({sev})" if sev else ""))
+    problems = f" in {s['causes']} entries" if s["causes"] < s["findings"] else ""
+    out.append(c(BOLD, f"{s['findings']} finding(s){problems}") + (f" ({sev})" if sev else ""))
     if capped(result.findings):
         out.append(c(DIM, RATING_NOTE))
     unit = "chunk(s)" if any(k == "git commits" for k in s["files_by_language"]) else "file(s)"

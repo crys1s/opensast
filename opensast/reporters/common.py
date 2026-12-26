@@ -80,5 +80,17 @@ def owasp_label(code: str, year: int = 2021) -> str:
     return (rules.OWASP_TOP10_2025 if year == 2025 else rules.OWASP_TOP10).get(code, code)
 
 
+def also_at(f, places, limit: int = 0) -> List[str]:
+    """The other places of an entry: "app/a.py: lines 3, 9", one string per file."""
+    files: Dict[str, list] = {}
+    for p in places:
+        if p is not f:
+            files.setdefault(p.file, []).append(p.line)
+    out = [f"{path}: line{'s' if len(lines) > 1 else ''} {', '.join(map(str, sorted(lines)))}" for path, lines in files.items()]
+    if limit and len(out) > limit:
+        out = out[:limit] + [f"and {len(out) - limit} more file(s); the JSON report lists every place"]
+    return out
+
+
 def location(f) -> str:
     return f"{f.file}:{f.line}"

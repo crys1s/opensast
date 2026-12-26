@@ -17,6 +17,8 @@ After the model answers, ``check`` applies, in order:
   (``misplaced_evidence``): a real quote attached to the wrong line proves nothing about that line;
 * a true or false positive whose deciding checklist questions (``critical = true`` in the
   checklist) are unknown or unanswered becomes ``needs_human`` (``critical_unknown``);
+* a false positive that lists another outside value in the same call, not shown to be safe, becomes
+  ``needs_human`` (``other_input_open``): the reported flow is harmless, the line may not be;
 * a confidence below ``min_confidence`` becomes ``needs_human`` (``low_confidence``).
 
 After escalation, ``reconcile`` keeps both assessments; a strong model reversing true/false
@@ -36,7 +38,7 @@ from .prompts import ANSWERS
 SCHEMA_VERSION = 1
 VERDICTS = ("true_positive", "false_positive", "needs_human")
 DOWNGRADES = ("unverified_evidence", "misplaced_evidence", "no_evidence", "comment_only_evidence",
-              "contradicts_engine", "critical_unknown", "low_confidence", "model_disagreement", "model_refused",
+              "contradicts_engine", "critical_unknown", "other_input_open", "low_confidence", "model_disagreement", "model_refused",
               "invalid_output", "budget", "provider_error")
 NOT_INVESTIGATED = ("budget", "provider_error")   # these downgrades mean nobody looked at the finding
 MAX_TEXT = 2000
@@ -95,6 +97,13 @@ def parse(raw) -> Tuple[Optional[dict], Optional[str]]:
             checklist[str(k)[:60]] = a if a in ANSWERS else "unknown"
     out = {"verdict": v, "confidence": round(conf, 3), "evidence": evidence, "checklist": checklist,
            "reason": reason.strip()[:MAX_TEXT]}
+    others = raw.get("open_inputs")
+    if isinstance(others, str):
+        others = [others]
+    if isinstance(others, list):
+        others = [str(o).strip()[:200] for o in others if str(o).strip().lower() not in ("", "none", "n/a")][:10]
+        if others:
+            out["open_inputs"] = others
     for k in ("fix", "exploitability"):
         if isinstance(raw.get(k), str) and raw[k].strip():
             out[k] = raw[k].strip()[:MAX_TEXT]
@@ -190,6 +199,10 @@ def check(v: dict, corpus: Corpus, min_confidence: float, engine=None, lines_of=
     if v["verdict"] == "false_positive" and not any(code_only(e["quote"]) for e in v["evidence"]):
         return needs_human("comment_only_evidence", "was false_positive, but the only evidence is comments or "
                            f"strings, which never make code safe. Model reason: {v['reason']}", v)
+    if v["verdict"] == "false_positive" and v.get("open_inputs"):
+        return needs_human("other_input_open", "was false_positive for the reported flow, but another value in the same "
+                           f"call was not shown to be safe: {'; '.join(v['open_inputs'])[:300]}. "
+                           f"Model reason: {v['reason']}", v)
     if v["verdict"] in ("true_positive", "false_positive"):
         open_ = [q for q in critical if v["checklist"].get(q, "unknown") == "unknown"]
         if open_:

@@ -32,6 +32,27 @@ types = ["svelte.RequestEvent", "@sveltejs/kit.RequestEvent", "astro.APIContext"
 methods = ["request", "url", "params", "cookies"]
 label = "HTTP request data (event.{method})"
 
+[[returns]]
+types = ["vue-router"]
+method = "useRoute"
+returns = "vue-router.RouteLocation"
+
+[[source]]
+# Vue Router: the address the visitor opened
+types = ["vue-router.RouteLocation"]
+methods = ["query", "params", "hash", "fullPath"]
+label = "the page's address (route.{method})"
+
+[[source]]
+# Svelte: $page.url and page.url
+types = ["$app/stores.page", "$app/state.page"]
+methods = ["url", "params"]
+label = "the page's address (page.{method})"
+
+[[global]]
+names = ["$page"]
+type = "$app/stores.page"
+
 [[source]]
 # Hono: c.req.query(), c.req.param(), c.req.json() ...
 types = ["hono.HonoRequest"]

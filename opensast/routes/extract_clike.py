@@ -422,7 +422,7 @@ def _laravel(rel: str, text: str, inv: Inventory, classes):
         groups.append((fn.end(), pe, _php_prefix(head.split("function")[0]), _php_mw(head.split("function")[0])))
     for rm in _PHP_ROUTE.finditer(masked):
         st = _stmt_start(masked, rm.start())
-        if not re.match(r"\s*(?:Route::|\$router->|\$route->)", code[st:rm.start() + 8]):
+        if not re.match(r"\s*(?:<\?php\s*)?(?:Route::|\$router->|\$route->)", code[st:rm.start() + 8]):
             continue
         po = rm.end() - 1
         pe = match_close(masked, po)
@@ -455,12 +455,14 @@ def _laravel(rel: str, text: str, inv: Inventory, classes):
             ctl = (hm.group(1) or hm.group(3) or hm.group(5)).split("\\")[-1]
             act = hm.group(2) or hm.group(4) or ("__invoke" if verb not in ("resource", "apiresource") else None)
         if verb in ("resource", "apiresource"):
-            only = re.search(r"->\s*only\s*\(\s*(\[[^\]]*\])", stmt)
-            exc = re.search(r"->\s*except\s*\(\s*(\[[^\]]*\])", stmt)
+            # ->only([...]) and ['only' => [...]] say the same; both also take a single name or several
+            only, exc = (re.search(rf"->\s*{w}\s*\(\s*([^()]*)\)|['\"]{w}['\"]\s*=>\s*(\[[^\]]*\]|['\"][^'\"]*['\"])", stmt)
+                         for w in ("only", "except"))
+            only, exc = (re.findall(r"['\"](\w+)['\"]", m.group(1) or m.group(2) or "") if m else None for m in (only, exc))
             for action, v, sub in _RESOURCE:
                 if verb == "apiresource" and action in ("create", "edit"):
                     continue
-                if only and action not in strings_in(only.group(1)) or exc and action in strings_in(exc.group(1)):
+                if only and action not in only or exc and action in exc:
                     continue
                 info = classes.get(ctl) if ctl else None
                 body, bl = _php_method(info, action) if info else (None, 0)
@@ -530,6 +532,51 @@ def _slim(rel: str, text: str, inv: Inventory):
         inv.routes.append(Route(m.group(2).upper().replace("MAP", "ANY"), path, rel, lines.line(m.start()), "slim", "php",
                                 "<closure>" if body else code[args[1][0]:args[1][1]].strip()[:40], guards, "", body,
                                 rel if body else "", lines.line(bstart) if body else 0, var=m.group(1), offset=m.start()))
+
+
+_SLIM_CALL = re.compile(r"\$(\w+)\s*->\s*(group|get|post|put|patch|delete|any|map)\s*\(")
+
+
+def _slim_groups(rel: str, text: str, inv: Inventory):
+    """Slim's nested groups: a route takes the paths and the middleware of every group around it."""
+    code, masked, lines = _prep(text, PHP_LEX)
+    groups: List[Tuple[int, int, str, List[str]]] = []
+
+    def added(at: int) -> List[str]:
+        """The guards of ->add(...) after a call that ends at ``at``."""
+        out = []
+        while True:
+            m = re.compile(r"\s*->\s*(\w+)\s*\(").match(masked, at)
+            if not m:
+                return out
+            end = match_close(masked, m.end() - 1)
+            arg = code[m.end():end - 1].strip()
+            if m.group(1) == "add" and is_guard(arg):
+                out.append(arg)
+            at = end
+    for m in _SLIM_CALL.finditer(masked):
+        end = match_close(masked, m.end() - 1)
+        args = split_args(code, masked, m.end(), end - 1)
+        if m.group(2) == "map" and len(args) > 2:
+            verbs, args = [v.upper() for v in strings_in(code[args[0][0]:args[0][1]])], args[1:]
+        else:
+            verbs = ["ANY" if m.group(2) in ("any", "map") else m.group(2).upper()]
+        path = literal_at(code, *args[0]) if len(args) >= 2 else None
+        if path is None or path and not path.startswith(("/", "[", "{")):
+            continue
+        around = [g for g in groups if g[0] < m.start() < g[1]]
+        if m.group(2) == "group":
+            groups.append((m.start(), end, path, added(end)))
+            continue
+        handler = code[args[1][0]:args[1][1]].strip()
+        inline = bool(re.match(r"(?:static\s+)?(?:function|fn)\b", handler))
+        body, start = body_after(code, masked, args[1][0]) if inline else (None, 0)
+        guards = [x for g in around for x in g[3]] + added(end)
+        for v in verbs or ["ANY"]:
+            inv.unjudged.append(Route(v, "".join(g[2] for g in around) + path or "/", rel, lines.line(m.start()), "slim", "php",
+                                    "<closure>" if body else re.sub(r"::class\s*\.\s*['\"]:?|::class|['\"]", ":", handler).strip(": ")[:90],
+                                    list(guards), "", body, rel if body else "", lines.line(start) if body else 0,
+                                    var=m.group(1), offset=m.start()))
 
 
 def _symfony_access_control(config: Dict[str, str], inv: Inventory):
@@ -821,8 +868,13 @@ def _go(sources: Dict[str, str], inv: Inventory):
             if len(args) < 2:
                 continue
             path = literal_at(code, *args[0])
+            into = inv.routes
             if path is None or not (path.startswith("/") or path == "" and rm.group(2).isupper()):
-                continue
+                into = inv.unjudged
+                # gin joins a path without a slash to its group: oauth.POST("signin", ...)
+                if not path or not rm.group(2).isupper() or not re.match(r"[\w:*][\w:*./-]*$", path) or \
+                        not routers.resolve(f, var, rm.start())[0]:
+                    continue
             verb = rm.group(2).upper()
             mm = re.match(r"\s*\.\s*Methods\s*\(([^)]*)\)", code[pe:pe + 80])
             if verb in ("HANDLE", "HANDLEFUNC", "ANY"):
@@ -847,7 +899,7 @@ def _go(sources: Dict[str, str], inv: Inventory):
                 h = funcs.get(htext.split(".")[-1])
                 if h:
                     bfile, body, bl = h
-            inv.routes.append(Route(verb, join_path(prefix, path), rel, lines.line(rm.start()), "go", "go", hname, guards, "",
+            into.append(Route(verb, join_path(prefix, path), rel, lines.line(rm.start()), "go", "go", hname, guards, "",
                                     body, bfile, bl, mutates=bool(body and MUTATES.search(body)), var=var, offset=rm.start()))
 
 
@@ -865,6 +917,8 @@ def extract(sources: Dict[str, str], config: Dict[str, str], inv: Inventory):
                 _laravel(rel, text, inv, classes)
             if re.search(r"#\[Route\s*\(|@Route\s*\(", text):
                 _symfony(rel, text, inv)
+            if "RouteCollector" in text and re.search(r"->\s*group\s*\(", text):
+                _slim_groups(rel, text, inv)
             if re.search(r"\$app\s*->\s*(?:get|post|put|delete|patch)\s*\(\s*['\"]/", text):
                 _slim(rel, text, inv)
     _rails(sources, inv)

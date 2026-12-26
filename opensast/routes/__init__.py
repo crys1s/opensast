@@ -40,7 +40,7 @@ _ROUTE_HINT = re.compile(r"route|Route|\.Group\(|\.Mount\(|Mapping|@Path|Servlet
                          r"anyRequest|requestMatchers|antMatchers|pathMatchers|SecurityFilterChain|HttpSecurity|FallbackPolicy|MIDDLEWARE|DEFAULT_PERMISSION_CLASSES|APIRouter|Blueprint|ViewSet|"
                          r"APIView|add_resource|add_url_rule|\.use\(|matcher|rateLimit|RateLimit|throttle|limiter|Limiter|"
                          r"\(\s*(?:self\s*,\s*)?request\b|\breq\s*,\s*res\b|gin\.Context|echo\.Context|fiber\.Ctx|"
-                         r"http\.ResponseWriter|function\s+\w+\s*\(\s*(?:Request\s+)?\$request|Lockout|lockout|access_control")
+                         r"http\.ResponseWriter|RouteCollector|function\s+\w+\s*\(\s*(?:Request\s+)?\$request|Lockout|lockout|access_control")
 ROLE_GUARD = re.compile(r"admin|\brole|Roles\s*=|hasRole|hasAnyRole|hasAuthority|staff|superuser|perm|Policy\s*=|can:|"
                         r"IsGranted|RolesAllowed|Secured|RequiresRoles|IsAdminUser|DjangoModelPermissions|owner", re.I)
 
@@ -77,7 +77,7 @@ def build(sources: Dict[str, str], config: Optional[Dict[str, str]] = None, root
     extract_clike.extract(sources, config or {}, inv)
     _apply_globals(inv)
     roots = roots or []
-    for r in inv.routes:
+    for r in inv.routes + inv.unjudged:
         r.app = _app_of(r.file, roots)
     inv.routes.sort(key=lambda r: (r.file, r.line, r.method))
     return inv
@@ -87,7 +87,7 @@ _GLOBAL_SCOPE = {"django": ("django", "drf"), "drf": ("drf",), "nestjs": ("nestj
 
 
 def _apply_globals(inv: Inventory):
-    for r in inv.routes:
+    for r in inv.routes + inv.unjudged:
         if r.guards:
             continue
         for lang, pat, why in inv.path_guards:
@@ -129,6 +129,20 @@ def _body_auth(r: Route) -> bool:
     if v is None:
         v = r._body_auth = bool(r.body and BODY_AUTH.search(r.body))   # type: ignore[attr-defined]
     return v
+
+
+_CALL = re.compile(r"([\w$.\]\)?]*)\b(\w+)\s*\(")
+_REPLY = {"json", "send", "status", "end", "sendStatus", "jsonify", "Response", "NextResponse", "JSONResponse", "set", "header",
+          "setHeader", "type", "text", "html", "catch", "if", "Json", "Ok", "JSON", "String", "response", "setStatus", "function"}
+
+
+def _only_replies(r: Route) -> bool:
+    """``res.json({ ok: true })``: the handler calls nothing but the reply and reads nothing of the request."""
+    body = re.sub(r"\bcatch\s*(?:\([^)]*\))?\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", "", r.body or "")
+    if not body or len(body) > 1200 or re.search(r"\b(?:req|request|ctx|_req)\s*[.\[]|\bawait\b|\byield\b|(?<![=!<>])=(?![=>])|\$_|\+\+", body):
+        return False
+    calls = [m.group(2) for m in _CALL.finditer(body)]
+    return bool(calls) and all(c in _REPLY for c in calls)
 
 
 def _authenticated(r: Route) -> bool:
@@ -305,7 +319,7 @@ def check(inv: Inventory, lines: Dict[str, List[str]]) -> List[Finding]:
                 f"{_describe(r)} has no authentication check, but {twin.method} {twin.path} on the same path {how}.",
                 Confidence.MEDIUM)
         elif not authn and not r.public and (r.app, r.language) in evidence and not public_path:
-            changes = r.state_changing() and not (_CATCH_ALL.match(r.path) and r.body and not MUTATES.search(r.body))
+            changes = r.state_changing() and not _only_replies(r) and not (_CATCH_ALL.match(r.path) and r.body and not MUTATES.search(r.body))
             sensitive = changes or admin or bool(SENSITIVE_PATH.search(r.path))
             if sensitive and (r.body is not None or admin):
                 if True:
@@ -321,7 +335,7 @@ def check(inv: Inventory, lines: Dict[str, List[str]]) -> List[Finding]:
         if not params and r.framework == "rails" and ":id" in r.path:
             params = ["id"]
         idor = False
-        if authn and params and r.body and not admin:
+        if authn and params and r.body and not admin and not r.scoped:
             role_guard = any(ROLE_GUARD.search(g) for g in r.guards)
             call = _uses_param(r.body, params + [f"params[:{p}]" for p in params])
             # the URL's own id (const { userId } = req.params) is not an owner check
@@ -355,11 +369,12 @@ def check(inv: Inventory, lines: Dict[str, List[str]]) -> List[Finding]:
         # --- SAST-RATE-001: credential endpoints without a rate limit ---------------------------------
         name = r.handler.split(".")[-1].split("#")[-1].split("@")[-1]
         signup = re.search(r"(?i)regist|sign-?up|sign_up|join|invite", r.path + " " + name)
-        if not inv.limiter and not signup and r.method in ("POST", "PUT", "ANY") and (AUTH_PATH.search(r.path) or
+        if not inv.limiter and not r.limited and not signup and r.method in ("POST", "PUT", "ANY") and (AUTH_PATH.search(r.path) or
                                                                      re.search(r"(?i)^(?:log_?in|sign_?in|authenticate|"
                                                                                r"reset_?password|forgot_?password|verify_?otp|"
                                                                                r"token)$", name)):
-            if r.guarded and re.search(r"(?i)password", r.path + " " + name):
+            if authn and (re.search(r"(?i)password", r.path + " " + name) or
+                          not re.search(r"(?i)log-?in|sign-?in|authenticate|otp|mfa|2fa|two-?factor|verify", r.path + " " + name)):
                 takes_secret = False                          # an administrator's action, or a user already logged in
             elif r.method == "ANY" and r.body and re.search(r"(?i)redirect", r.body) and \
                     not re.search(r"(?i)passw|\bpwd|\botp\b|\bpin\b|credential", r.body):

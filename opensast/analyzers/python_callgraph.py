@@ -410,10 +410,11 @@ class CallGraph:
     def summarise(self, info: FunctionInfo) -> Summary:
         p, s = self.p, Summary()
 
-        def run(env, summary_mode: bool):
+        def run(env, summary_mode: bool, prove=None):
             a = p.function_analysis(info.module, info.node.body, env, summary_mode=summary_mode,
                                     cls=info.cls, name=info.node.name)
             a.params = tuple(info.params)
+            a.prove_for = prove
             return a.run()
 
         inputs: List[Tuple[object, str]] = []
@@ -426,7 +427,9 @@ class CallGraph:
                 inputs += [(f"self.{a}", f"self.{a}") for a in self.field_reads(info)]
         for key, var in inputs:
             origin = f"param:{key}"
-            fa = run({var: Taint(origin, (), confidence=Confidence.HIGH)}, True)
+            fa = run({var: Taint(origin, (), confidence=Confidence.HIGH)}, True, var if isinstance(key, int) else None)
+            if isinstance(key, int) and hasattr(fa, "proved"):
+                s.proves.update(fa.proved(key))
             if fa.return_taint is not None and fa.return_taint.origin == origin:
                 s.returns[key] = fa.return_taint.sanitized
             hits, seen = [], set()

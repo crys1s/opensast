@@ -1286,7 +1286,7 @@ JAVASCRIPT.patterns += _OAUTH_COMMON + [
       "The allowed JWT algorithms mix HMAC and public-key algorithms (algorithm confusion).", C.HIGH, view="code"),
     P(rx(r"\bjwt\.(?:sign|verify)\s*\(\s*(?:\{[^{}]*\}|[^,;()]+(?:\([^()]*\))?)\s*,\s*['\"`][^'\"`\n]{1,64}['\"`]"), "SAST-JWT-002",
       "The JWT key is a string literal.", C.HIGH, view="code"),
-    P(rx(r"\bprocess\.env\.(?!\w*(?:URL|URI|ENDPOINT|ISSUER|EXPIR|TTL|COOKIE|HEADER))\w*(?:JWT|TOKEN|SECRET|SIGNING)\w*\s*(?:\|\||\?\?)\s*['\"`](?!['\"`])", I), "SAST-JWT-002",
+    P(rx(r"\bprocess\.env\.(?!\w*(?:URL|URI|ENDPOINT|ISSUER|EXPIR|TTL|COOKIE|HEADER))\w*(?:JWT|TOKEN|SECRET|SIGNING)\w*\s*(?:\|\||\?\?)\s*['\"`](?!['\"`]|(?:\.{0,2}/|https?://)[a-z][\w./:\-]*['\"`])", I), "SAST-JWT-002",
       "The JWT secret falls back to a literal when the variable is unset.", C.MEDIUM, view="code"),
     P(rx(r"\bnew\s+SignJWT\b[\s\S]{0,300}?\.sign\s*\(\s*new\s+TextEncoder\(\)\.encode\s*\(\s*['\"`]"), "SAST-JWT-002",
       "The JWT key is a string literal.", C.HIGH, view="code"),

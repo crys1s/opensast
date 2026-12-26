@@ -479,7 +479,7 @@ _RULES = [
          "A record is loaded by an id taken from the URL without checking that it belongs to the caller (IDOR/BOLA).",
          639, S.MEDIUM, "access-control",
          "Scope the query to the caller (WHERE owner_id = current user, tenant id) or check the object's owner or "
-         "permission before returning or changing it.", owasp=_A01, cwes=(284, 862)),
+         "permission before returning or changing it.", owasp=_A01, cwes=(284, 862), tier="coverage"),
     Rule("SAST-ACL-004", "admin-route-without-role-check",
          "An administrative route checks that the caller is logged in but not that they have an admin role.",
          285, S.MEDIUM, "access-control",

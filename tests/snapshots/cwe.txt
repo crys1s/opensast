@@ -1,5 +1,4 @@
 aspx/Default.aspx.bak:1 SAST-CONF-006 CWE-530 LOW/HIGH
-aspx/Default.aspx.bak:31 SAST-SECRET-001 CWE-798 MEDIUM/MEDIUM impact HIGH
 aspx/Default.aspx.bak:4 SAST-SECRET-001 CWE-798 MEDIUM/MEDIUM impact HIGH
 aspx/Default.aspx:4 SAST-SECRET-001 CWE-798 MEDIUM/MEDIUM impact HIGH
 aspx/web.config:4 SAST-DESIGN-002 CWE-209 LOW/HIGH

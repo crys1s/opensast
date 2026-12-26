@@ -1,0 +1,53 @@
+# Changelog
+
+What changed for people who use OpenSAST. Development notes are in [docs/NEXT_RUN.md](docs/NEXT_RUN.md), measurements in
+[docs/PRECISION.md](docs/PRECISION.md).
+
+## Unreleased
+
+### Changed
+- **HIGH is earned.** A rule reports HIGH or CRITICAL only after it proved itself on projects it was never tuned on; the
+  others stop at MEDIUM and show the rating they would have had as `impact`. `--fail-on high` therefore fails far less often.
+- **One problem, one finding.** The same rule for the same reason in several places is one entry with a list of places, in
+  every report format.
+- `SAST-ACL-003` (a record loaded by an id, without an ownership check) moved to `--profile coverage`: none of 34 judged
+  findings was real.
+- The analysis based on regular expressions is gone. Rust, VB.NET, Web Forms, Razor, Scala, Groovy and ERB are not followed
+  from input to use any more; they are still checked for secrets.
+- Large files written by a generator and folders named `vendored` or `third_party` are skipped.
+- `--review` is another name for `--triage`. The old `--review-*` settings stop the scan and name their replacement.
+
+### Added
+- `opensast actions` lists what outsiders can start, the permission checks around it, and which action has a weaker check than
+  its neighbours. These are questions, not findings: scan results and exit codes do not change. It showed about a quarter of
+  the published flaws of this kind it was tested on (`docs/AI_FINDING_PLAN.md`).
+- AI triage no longer dismisses a finding while another outside value in the same call is unchecked (`other_input_open`).
+- Ruby and Kotlin are analysed like the other languages.
+- Checks in the project's own functions are understood: helpers that return true or false, throw, or return nothing; fixed
+  lists; patterns; replacing every character outside a set; route guards in wrappers, helpers and unnamed middleware.
+- Vue, Svelte and JSP files are read, including what their markup writes unescaped.
+- `SAST-ACL-002` also reports a Rails permission filter that covers the form but not the action that saves it.
+- Tools of MCP servers (`server.tool`, `registerTool`, `@mcp.tool()`) are entry points for commands, code and SQL.
+
+### Fixed
+- Slow scans: patterns that cannot match in a file are skipped, very large tables and functions are handled in reasonable time.
+- Functions imported by name keep their type: `import { createPool } from "mysql2"` hid SQL injection.
+- `"workspace:*"` and similar versions in `package.json` were reported as not pinned.
+- An endless loop on Ruby classes whose parent's name leads back to themselves.
+- Many wrong findings: translated labels and placeholders as secrets, paths of uploaded temporary files, SQLAlchemy
+  queries as SQL text, injected FastAPI dependencies as request data.
+
+## 0.14.0 (18 November 2026)
+
+- HTML report: filter by AI verdict, expand and collapse all. `.env.example` lists every setting.
+- Cross-function analysis with factory chains and static fields.
+- `opensast compare`, several reports from one scan, `--triage-min-severity`.
+
+## 0.13.0 (15 November 2026)
+
+- AI triage (`--triage`, `--triage-code`) with cited evidence, feedback and an activity log.
+- Access-control checks: missing authentication, tenant isolation, OpenAPI comparison; JWT and SAML checks.
+
+## 0.11.0 (12 November 2026)
+
+- Route inventory, checklist ids (OWASP WSTG, API Security Top 10), Go and C/C++ analysis.

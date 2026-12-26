@@ -164,6 +164,10 @@ class SinkHit:
     confidence: Confidence
 
 
+# Objects that hand back what was kept under a key
+_KEYED = re.compile(r"(?i)(?:store|cache|registry|repo|repository|index|lookup|table|_map|_dict|by_id|sessions|jobs|flows|pending)$")
+
+
 @dataclass
 class Summary:
     """What a function does with its inputs, computed once and applied at every call site.
@@ -181,9 +185,12 @@ class Summary:
     # data as argument i; (k, i) -> taint for untrusted data of its own
     callbacks: Dict[Tuple[int, int], Dict[int, Taint]] = field(default_factory=dict)
     callback_sources: Dict[Tuple[int, int], Taint] = field(default_factory=dict)
+    # (parameter, answer) -> sinks it is safe for when the function answers True or False, or returns at all (None)
+    proves: Dict[Tuple[int, Optional[bool]], frozenset] = field(default_factory=dict)
 
     def signature(self):
-        return (tuple(sorted(((str(k), tuple(sorted(v))) for k, v in self.returns.items()))),
+        return (tuple(sorted((k[0], str(k[1]), tuple(sorted(v))) for k, v in self.proves.items())),
+                tuple(sorted(((str(k), tuple(sorted(v))) for k, v in self.returns.items()))),
                 tuple(sorted(((str(k), len(v)) for k, v in self.sinks.items()))),
                 tuple(sorted(((str(k), tuple(sorted((a, tuple(sorted(c))) for a, c in v.items())))
                               for k, v in self.stores.items()))),
@@ -336,6 +343,17 @@ def is_route_handler(fn, aliases, model=None) -> bool:
     return False
 
 
+def is_tool_function(fn, aliases) -> bool:
+    """``@mcp.tool()`` or ``@server.call_tool()`` of a Model Context Protocol server."""
+    if not fn.decorator_list or not any(v.split(".")[0] in ("mcp", "fastmcp") for v in aliases.values()):
+        return False
+    for dec in fn.decorator_list:
+        target = dec.func if isinstance(dec, ast.Call) else dec
+        if isinstance(target, ast.Attribute) and target.attr in ("tool", "call_tool", "resource"):
+            return True
+    return False
+
+
 NUMBER_ANNOTATIONS = {"int", "float", "Decimal", "PositiveInt", "NonNegativeInt", "PositiveFloat", "conint"}
 PARSED_ANNOTATIONS = {"bool", "UUID", "UUID1", "UUID3", "UUID4", "UUID5", "date", "datetime", "time", "timedelta"}
 _WRAPPERS = {"Optional", "Annotated", "List", "list", "Set", "set", "Sequence", "Tuple", "tuple"}
@@ -355,6 +373,50 @@ def route_value_kind(fn, param: str, m: "ModuleInfo") -> str:
                     return {"int": "number", "float": "number", "uuid": "parsed"}.get(rule.group(1) or "", "text")
     arg = next((a for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs if a.arg == param), None)
     return _annotation_kind(arg.annotation, m) if arg is not None and arg.annotation is not None else "text"
+
+
+def declared_with(fn, param: str, names) -> Optional[ast.Call]:
+    """The ``Depends(...)`` or ``Query(...)`` a parameter is declared with, as its default or inside ``Annotated[...]``."""
+    a = fn.args
+    pos = a.posonlyargs + a.args
+    defaults = dict(zip([x.arg for x in pos[len(pos) - len(a.defaults):]], a.defaults))
+    defaults.update({x.arg: d for x, d in zip(a.kwonlyargs, a.kw_defaults) if d is not None})
+    arg = next((x for x in pos + a.kwonlyargs if x.arg == param), None)
+    places = [defaults.get(param)] + (list(ast.walk(arg.annotation)) if arg is not None and arg.annotation is not None else [])
+    return next((c for c in places if isinstance(c, ast.Call) and (dotted(c.func) or "").rsplit(".", 1)[-1] in names), None)
+
+
+def declared_pattern(fn, param: str) -> frozenset:
+    """``base: str = Query(pattern="^[A-Z]{3}$")``: FastAPI refuses everything else."""
+    from .checks import regex_proves
+    call = declared_with(fn, param, ("Query", "Path", "Header", "Cookie", "Form", "Body"))
+    for k in call.keywords if call is not None else ():
+        if k.arg in ("pattern", "regex") and isinstance(k.value, ast.Constant) and isinstance(k.value.value, str):
+            return regex_proves(k.value.value)
+    return frozenset()
+
+
+def hands_back(fn) -> bool:
+    """Does a dependency return what the client sent (``return {"q": q}``), rather than a record or a connection it looked up?"""
+    own = {a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs if a.arg not in ("self", "cls") and
+           declared_with(fn, a.arg, ("Depends", "Security")) is None}
+
+    def names(node) -> set:
+        if isinstance(node, ast.Call):
+            made = (dotted(node.func) or "").rsplit(".", 1)[-1]
+            if made not in ("dict", "str") and not made[:1].isupper() and not (isinstance(node.func, ast.Attribute) and
+                                                                              made in ("strip", "lower", "upper", "format")):
+                return set()                                # a lookup: what comes back is a record
+        found = {node.id} if isinstance(node, ast.Name) else set()
+        for c in ast.iter_child_nodes(node):
+            found |= names(c)
+        return found
+
+    for _ in range(3):
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Assign) and names(n.value) & own:
+                own |= {t.id for t in n.targets if isinstance(t, ast.Name)}
+    return any(names(n.value) & own for n in ast.walk(fn) if isinstance(n, (ast.Return, ast.Yield)) and n.value is not None)
 
 
 def _annotation_kind(ann, m: "ModuleInfo") -> str:
@@ -690,6 +752,10 @@ class FunctionAnalysis:
 
         # Propagation
         method = c.func.attr if isinstance(c.func, ast.Attribute) else None
+        if method in ("get", "pop") and receiver is None and 1 <= len(arg_t) <= 2 and not kw_t and \
+                _KEYED.search(dotted(c.func.value) or ""):
+            default = arg_t[1] if len(arg_t) == 2 else None      # session_store.get(id): the stored record, not the id
+            return default.step(self.ts(c, f"default of {method}()")) if default is not None else None
         known = q in self.p.model.KNOWN_PROPAGATORS or (method in self.p.model.KNOWN_PROPAGATOR_METHODS)
         if not known and self.p.unmodelled is not None and not self.p.sinks_for(q, c):
             self.p.unmodelled.append({
@@ -754,6 +820,8 @@ class FunctionAnalysis:
             return False
         recv_name = dotted(c.func.value) if isinstance(c.func, ast.Attribute) else ""
         recv_name = recv_name or ""
+        if s.category == "sql" and isinstance(c.func, ast.Attribute) and RUNS_THINGS.search(recv_name) and not self.p.uses_database():
+            return False                         # executor.execute(request): something runs, but not a query
         if s.condition == "memcache" and not MEMCACHE_NAME.search(recv_name):
             return False
         if s.condition == "socket" and not SOCKET_NAME.search(recv_name):
@@ -894,6 +962,33 @@ class FunctionAnalysis:
 # ----------------------------------------------------------------------------------------------
 
 class PythonProject:
+    def uses_database(self) -> bool:
+        """Whether any module of the project imports something that looks like a database library."""
+        if self._database is None:
+            self._database = any(DATABASE.search(v) for m in self.modules for v in m.aliases.values())
+        return self._database
+
+    _database: Optional[bool] = None
+
+    def has_function(self, name: str) -> bool:
+        if getattr(self, "_names", None) is None:
+            self._names = {i.node.name for i in self.functions if not i.is_method}
+        return name in self._names
+
+    def injected(self, fn, param: str, m: "ModuleInfo") -> bool:
+        """``db = Depends(get_db)``: made by the application, not sent by the client."""
+        call = declared_with(fn, param, ("Depends", "Security"))
+        if call is None or not call.args:
+            return False                                    # Depends() on a class: its fields come from the request
+        name = (dotted(call.args[0]) or "").rsplit(".", 1)[-1]
+        found = [i.node for i in self.functions if i.node.name == name and not i.is_method]
+        if found:
+            return not any(hands_back(f) for f in found)
+        if any(isinstance(c, ast.ClassDef) and c.name == name for mod in self.modules for c in mod.tree.body):
+            return False
+        arg = next((a for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs if a.arg == param), None)
+        return arg is None or (dotted(arg.annotation) if arg.annotation is not None else "") != "str"
+
     def __init__(self, local_sources: bool = False, engine: str = DEFAULT_PYTHON_ENGINE, model=None):
         # local sources (argv, stdin, input()) only matter if the threat model includes
         # the local user, e.g. setuid tools or services that shell out to CLI scripts.
@@ -1117,11 +1212,24 @@ class PythonProject:
                         continue
                     label = f"route parameter '{p}'"
                     kind = route_value_kind(node, p, m)
-                    if kind == "parsed":
+                    if kind == "parsed" or self.injected(node, p, m):
                         continue
                     t = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1, f"source: {label}"),))
+                    declared = declared_pattern(node, p)
+                    if declared:
+                        t = t.sanitize(declared, ("the pattern declared for the parameter", m.path, node.lineno))
                     env[p] = t if kind != "number" else \
                         t.sanitize(set(rules.TAINT_RULE_FOR) - rules.NUMERIC_SINKS | {"numeric"})
+            elif is_tool_function(node, m.aliases):
+                for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+                    kind = _annotation_kind(arg.annotation, m) if arg.annotation is not None else "text"
+                    if arg.arg in ("self", "cls") or kind == "parsed" or "Context" in ast.dump(arg.annotation or ast.Constant(0)) or \
+                            "Literal" in ast.dump(arg.annotation or ast.Constant(0)) or self.injected(node, arg.arg, m):
+                        continue
+                    label = f"MCP tool-call argument '{arg.arg}'"
+                    t = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1, f"source: {label}"),)).sanitize(
+                        set(rules.TAINT_RULE_FOR) - {"cmd", "code", "sql", "nosql"})     # reading the file or address it is given is its job
+                    env[arg.arg] = t if kind != "number" else t.sanitize(set(rules.TAINT_RULE_FOR) | {"numeric"})
             elif self.param_sources and not node.name.startswith("_"):
                 # the coverage pass: any caller may pass anything (low confidence; triage decides)
                 for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
@@ -1177,6 +1285,10 @@ CLOCK_CALLS = {"time.time", "time.time_ns", "time.monotonic", "time.perf_counter
 RANDOM_CALL = re.compile(r"^(?:secrets|os\.urandom|uuid\.uuid4|random\.SystemRandom)")
 RESET_FUNC = re.compile(r"reset|recover|forgot|verif|confirm|activat|magic_link|invite", re.I)
 HOST_ATTRS = {"host", "host_url", "url_root", "base_url"}
+# receivers whose .execute() runs a request, a command or a job, in a project with no database library
+RUNS_THINGS = re.compile(r"(?i)(?:executor|runner|client|command|cmd|task|job|tool|action|workflow|pipeline|agent|handler|plan)s?$")
+DATABASE = re.compile(r"(?i)sql|(?:^|[._])db|database|psycopg|asyncpg|odbc|oracle|cx_|duck|snowflake|clickhouse|trino|presto|bigquery|"
+                      r"redshift|cassandra|databricks|peewee|pony|tortoise|django|orm\b|hive|firebird|ibm_db|records")
 MEMCACHE_NAME = re.compile(r"(?:^|\.)(?:mc|memcache\w*|memcached|mc_client|\w*_mc|pymemcache\w*|cache)$", re.I)
 SOCKET_NAME = re.compile(r"(?:^|\.)(?:s|sock\w*|\w*_sock(?:et)?|socket|conn_sock)$", re.I)
 MONGO_NAME = re.compile(r"(?:^|\.)(?:db|mongo\w*|collection|coll|\w+_collection|\w+_coll)$|(?:^|\.)db\.\w+$|\bdb\b", re.I)
@@ -1203,6 +1315,7 @@ class PatternChecker(ast.NodeVisitor):
         self.out: List[Finding] = []
         self.func_stack: List[str] = []
         self.route_stack: List[bool] = []
+        self._origins = None                          # what each expression of the module can hold (dynamic_sql.Origins)
         self.except_names: List[Optional[str]] = []   # exception variables of enclosing handlers
 
     def run(self) -> List[Finding]:
@@ -1215,6 +1328,11 @@ class PatternChecker(ast.NodeVisitor):
         snippet = self.m.lines[n - 1].strip() if 0 < n <= len(self.m.lines) else ""
         self.out.append(Finding(r, self.m.path, n, getattr(node, "col_offset", 0) + 1, msg, snippet,
                                 sev or r.severity, conf, end_line=getattr(node, "end_lineno", n)))
+
+    def origins(self, make):
+        if self._origins is None:
+            self._origins = make(self.m.tree)
+        return self._origins
 
     def qn(self, node) -> str:
         return resolve(dotted(node), self.m.aliases) or ""
@@ -1396,8 +1514,8 @@ class PatternChecker(ast.NodeVisitor):
         # SQL string building
         if attr in ("execute", "executemany", "raw") or q.endswith("sqlalchemy.text"):
             sql = first if first is not None else kwarg(c, "sql")
-            from .dynamic_sql import non_constant
-            if sql is not None and is_string_building(sql) and non_constant(sql):   # "..." % () is constant
+            from .dynamic_sql import Origins, non_constant
+            if sql is not None and is_string_building(sql) and non_constant(sql) and self.origins(Origins).own(sql) is False:
                 self.add("SAST-SQLI-002", c, "SQL is built with string formatting; use bound parameters.",
                          Confidence.MEDIUM)
 

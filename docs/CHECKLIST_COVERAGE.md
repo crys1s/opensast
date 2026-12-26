@@ -19,6 +19,10 @@ case to OpenSAST's rules; the plan items (G6.x) are in [NEXT_RUN.md](NEXT_RUN.md
 | PT-Web (111) | 41 | 37 | 15 | 18 | 34 of 35 |
 | PT-API (95) | 34 | 32 | 16 | 13 | 25 of 26 |
 
+Updated 26 December 2026: SAST-ACL-003 (Web 39, API 1, 3 and 4) is reported only with `--profile coverage`, because none of 34
+judged findings was real. The cases stay Partial, but a normal scan no longer says anything about them, except where
+SAST-ACL-002 or SAST-ACL-005 applies.
+
 Updated 15 November 2026 (later) for the rest of G6.1 and G6.9: SAST-JWT-006 (kid/jku/x5u from the
 token header), redirect URIs accepted by prefix (SAST-OAUTH-002), tenant isolation (SAST-ACL-005) and
 `opensast routes --openapi`. Web 101 and 105, API 13, 27 and 74 moved to Covered; API 5 and 75 from Gap to

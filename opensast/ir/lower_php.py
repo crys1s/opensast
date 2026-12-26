@@ -149,6 +149,13 @@ class PHPLowerer(JavaLowerer):
             body = s.child_by_field_name("body")
             if body is not None:
                 self.suite(self.block_of(body))
+        elif t == "expression_statement" and s.named_children and s.named_children[0].type == "function_call_expression" and \
+                text(s.named_children[0].child_by_field_name("function")).lower() in ("die", "exit"):
+            args = s.named_children[0].child_by_field_name("arguments")          # die('no'): written as a call
+            ops = tuple(self.expr(c.named_children[-1]) for c in args.named_children if c.type == "argument" and c.named_children)
+            self.emit(Call(self.temp(), "exit", ops, method="exit"), jnode(s))
+            self.edge(self.cur, self.fn.exit)
+            self.dead()
         elif t == "expression_statement":
             for c in s.named_children:
                 self.expr(c)

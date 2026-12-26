@@ -19,6 +19,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from .. import rules
 from ..models import Confidence, Finding
+from .prefilter import lowered, possible
 
 PY = (".py",)
 JS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx")
@@ -599,6 +600,36 @@ def logout_handlers(rel: str, text: str) -> List[Hit]:
     return out
 
 
+_AUTHORIZES = r"(?:authorize|check_(?:access|permission|authoriz)|ensure_(?:can|allowed|authoriz|permi)|require_(?:permission|authoriz)|verify_(?:access|permission|authoriz))\w*[!?]?"
+_FILTER = re.compile(r"^[ \t]*before_action[ \t]*\(?[ \t]*:(" + _AUTHORIZES + r")(?:[ \t]*,[ \t]*(?:(only|except):|:(only|except)[ \t]*=>)"
+                     r"[ \t]*(\[[^\]]*\]|%i\[[^\]]*\]|:\w+))?", re.M)
+_SAVES = {"new": "create", "edit": "update"}
+
+
+def rails_form_only(rel: str, text: str) -> List[Hit]:
+    """The permission filter runs for the page with the form (``only: :new``) and not for the action that saves it
+    (SAST-ACL-002): the form is hidden, the request still works."""
+    if not rel.endswith("_controller.rb") or "before_action" not in text or \
+            re.search(r"load_and_authorize_resource|authorize_resource|verify_authorized", text):
+        return []
+    filters = []
+    for m in _FILTER.finditer(text):
+        names = set(re.findall(r"\w+", re.sub(r"^%i", "", m.group(4) or "")))
+        filters.append((m, m.group(2) or m.group(3), names))
+    covers = lambda kind, names, action: kind is None or (action in names) == (kind == "only")
+    out = []
+    for m, kind, names in filters:
+        for form, save in _SAVES.items():
+            if kind != "only" or form not in names or save in names or any(covers(k, n, save) for _, k, n in filters):
+                continue
+            d = re.search(rf"^([ \t]*)def {save}\b(.*?)^\1end\b", text, re.M | re.S)
+            if d and not re.search(_AUTHORIZES + r"|\bcan\?|\bpolicy|allowed_to\?|permitted\?|current_ability", d.group(2)):
+                out.append(Hit("SAST-ACL-002", _line(text, m.start(1)), f":{m.group(1)} runs before '{form}' (the page with the "
+                               f"form) but not before '{save}', which saves it: a request sent without the page is not checked.",
+                               Confidence.MEDIUM))
+    return out
+
+
 def rails_unscoped_find(rel: str, text: str) -> List[Hit]:
     """``Model.find(params[:id])`` in a controller with no current_user scoping in that action
     (SAST-ACL-003, IDOR; coverage: ownership may be checked elsewhere)."""
@@ -781,17 +812,26 @@ def redirect_prefix_checks(rel: str, text: str) -> List[Hit]:
                 Confidence.MEDIUM) for m in _REDIRECT_PREFIX.finditer(text)]
 
 
-FILE_CHECKS: List[Callable[[str, str], List[Hit]]] = [ruby_sql, rails_unscoped_find, aspnet_antiforgery,long_sessions, message_handlers, java_cookies, go_cookies,
+FILE_CHECKS: List[Callable[[str, str], List[Hit]]] = [rails_form_only, ruby_sql, rails_unscoped_find, aspnet_antiforgery, long_sessions, message_handlers, java_cookies, go_cookies,
                                                       ruby_secrets, js_secrets, python_checks, password_lengths,
                                                       logout_handlers, jwt_header_keys, redirect_prefix_checks]
 
 
-def scan_file(rel: str, text: str) -> List[Hit]:
-    """Every hit in one file, both tiers (the caller drops coverage hits outside the coverage pass)."""
+COVERAGE_ONLY = {logout_handlers, rails_unscoped_find, aspnet_antiforgery}     # checks with no default-tier hit
+
+
+def scan_file(rel: str, text: str, coverage: bool = True) -> List[Hit]:
+    """Every hit in one file. Without ``coverage`` the checks that only report in that pass are not run; a
+    check with hits in both tiers still returns both, and the caller drops the coverage ones."""
     low = rel.lower()
     out: List[Hit] = []
+    content = lowered(text)
     for p in PATTERNS:
+        if p.tier == "coverage" and not coverage:
+            continue
         if not low.endswith(p.exts) or (p.path is not None and not p.path.search(rel.replace(os.sep, "/"))):
+            continue
+        if not possible(p.pattern, content):
             continue
         if p.rule == "SAST-SAML-001" and "strict" in p.pattern.pattern and not SAML_FILE.search(text):
             continue
@@ -802,6 +842,8 @@ def scan_file(rel: str, text: str) -> List[Hit]:
         for m in p.pattern.finditer(text):
             out.append(Hit(p.rule, _line(text, m.start()), p.message, p.confidence, p.tier))
     for check in FILE_CHECKS:
+        if check in COVERAGE_ONLY and not coverage:
+            continue
         try:
             out += check(rel, text)
         except RecursionError:
@@ -811,7 +853,7 @@ def scan_file(rel: str, text: str) -> List[Hit]:
 
 def findings(rel: str, text: str, lines: List[str], coverage: bool) -> List[Finding]:
     out, seen = [], set()
-    for h in scan_file(rel, text):
+    for h in scan_file(rel, text, coverage):
         if h.tier == "coverage" and not coverage:
             continue
         key = (h.rule, h.line)

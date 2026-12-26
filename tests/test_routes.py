@@ -41,8 +41,9 @@ EXPECTED = {
 
 
 def _found(path):
-    res = scan(path, ScanOptions(scan_secrets=False))
-    return {(f.file, f.line, f.rule.id) for f in res.findings if f.rule.id.startswith(RULES)}, res
+    res = scan(path, ScanOptions(scan_secrets=False, coverage_rules=True))
+    return {(f.file, f.line, f.rule.id) for f in res.findings if f.rule.id.startswith(RULES) and
+                "route" in f.extra}, res
 
 
 def _inventory(files: dict):
@@ -52,8 +53,9 @@ def _inventory(files: dict):
             os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, "w", encoding="utf-8") as fh:
                 fh.write(textwrap.dedent(text))
-        res = scan(d, ScanOptions(scan_secrets=False))
-        return res.routes, {(f.file, f.line, f.rule.id) for f in res.findings if f.rule.id.startswith(RULES)}
+        res = scan(d, ScanOptions(scan_secrets=False, coverage_rules=True))
+        return res.routes, {(f.file, f.line, f.rule.id) for f in res.findings if f.rule.id.startswith(RULES) and
+                "route" in f.extra}
 
 
 class Probes(unittest.TestCase):
@@ -365,6 +367,157 @@ class GuardsFollowed(unittest.TestCase):
         inv = _inventory(files)[0]
         self.assertEqual(len(inv.routes), 2)
         self.assertEqual(routes.check(inv, {}), [])
+
+
+class ChecksInsideTheProject(unittest.TestCase):
+    """The check is in a wrapper, a middleware or a dependency with a name that says nothing, or behind a typed parameter."""
+
+    EXPRESS = """
+        import express, { Request, Response } from "express";
+        const router = express.Router();
+        router.get("/me", requireAuth, (req, res) => res.json(db.me()));
+        function captureRoute(action: (req: Request, res: Response) => void) {
+            return async (req: Request, res: Response): Promise<void> => {
+                if (KEY && !same(req, KEY)) { res.status(%s).json({}); return; }
+                await action(req, res);
+            };
+        }
+        function gate(req, res, next) { if (!known(req)) return res.sendStatus(%s); next(); }
+        router.post("/start", captureRoute((req, res) => { store.save(req.body); }));
+        router.post("/stop", gate, (req, res) => { store.save(req.body); });
+        router.post("/typed", async (req: Request<{ id: string }, unknown, { a?: number }>, res: Response) => {
+            if (!same(req, KEY)) return res.status(%s).json({});
+            store.save(req.body);
+        });
+    """
+
+    def _acl(self, files):
+        return sorted((line, rule) for _, line, rule in _inventory({"package.json": "{}", **files})[1] if "ACL" in rule)
+
+    def test_express(self):
+        self.assertEqual(self._acl({"a.ts": self.EXPRESS % (403, 401, 403)}), [])
+        # the same code answering 400: it checks something, but not who is calling
+        self.assertEqual(self._acl({"a.ts": self.EXPRESS % (400, 429, 400)}),
+                         [(12, "SAST-ACL-001"), (13, "SAST-ACL-001"), (14, "SAST-ACL-001")])
+
+    HELPERS = """
+        import express from "express";
+        export const fail = (c, code) => c.json({ code }, STATUS[code]);
+        export const need = (c, p) => c.get("who").perms.has(p) ? null : fail(c, "%s");
+        export function admin(req, res) { const u = userOf(req); if (!u) { res.status(%s).end(); return null; } return u; }
+    """
+    USES = """
+        import express from "express";
+        const app = express();
+        app.get("/me", requireAuth, (req, res) => res.json(db.me()));
+        app.post("/a", async (c) => { const denied = need(c, "x"); %s await store.save(c.body); return c.json({}); });
+        app.post("/b", (req, res) => { %s store.save(req.body); res.end(); });
+    """
+
+    def test_a_helper_the_handler_stops_for(self):
+        stops = ("if (denied) return denied;", "if (!admin(req, res)) return;")
+        two = [(5, "SAST-ACL-001"), (6, "SAST-ACL-001")]
+        files = lambda codes, how: {"h.ts": self.HELPERS % codes, "a.ts": self.USES % how}     # noqa: E731
+        self.assertEqual(self._acl(files(("forbidden", 403), stops)), [])
+        self.assertEqual(self._acl(files(("forbidden", 403), ("", "admin(req, res);"))), two)     # nobody looks at the answer
+        self.assertEqual(self._acl(files(("invalid", 400), stops)), two)                          # it checks something else
+
+    def test_an_answer_that_is_handed_on(self):
+        app = """
+            const app = require("express")();
+            app.get("/me", requireAuth, (req, res) => res.json(db.me()));
+            function admin(req, res) { if (!known(req)) { res.status(403).end(); return null; } return known(req); }
+            app.post("/run", (req, res) => { const u = admin(req, res); const e = u && find(req, u); %s run(e); res.end(); });
+            app.post("/mute", (req, res) => { const a = who(req); if (a.error) return res.status(a.status || %s).end(); mute(); res.end(); });
+        """
+        self.assertEqual(self._acl({"a.js": app % ("if (!e) return;", 401)}), [])
+        self.assertEqual(self._acl({"a.js": app % ("", 400)}), [(5, "SAST-ACL-001"), (6, "SAST-ACL-001")])
+
+    def test_middleware_without_a_name(self):
+        app = """
+            const app = new Hono();
+            app.use("%s", async (c, next) => { const s = await %s(c); if (!s) return fail(c, "%s"); await next(); });
+            app.post("/api/start", (c) => { store.save(c.body); return c.json({}); });
+            app.get("/me", requireAuth, (c) => c.json(db.me()));
+        """
+        reported = [(4, "SAST-ACL-001")]
+        self.assertEqual(self._acl({"a.ts": app % ("/api/*", "sessionOf", "unauthenticated")}), [])
+        self.assertEqual(self._acl({"a.ts": app % ("*", "sessionOf", "unauthenticated")}), [])
+        self.assertEqual(self._acl({"a.ts": app % ("/other/*", "sessionOf", "unauthenticated")}), reported)
+        self.assertEqual(self._acl({"a.ts": app % ("/api/*", "sameOrigin", "forbidden")}), reported)       # not about the caller
+        self.assertEqual(self._acl({"a.ts": app % ("/api/*", "sizeOf", "too_large")}), reported)
+
+    def test_limiter_among_the_routes_own_middleware(self):
+        app = """
+            const app = require("express")();
+            app.post("/login", %s(req, res) => { check(req.body.password); res.end(); });
+        """
+        rate = lambda mid: [r for _, _, r in _inventory({"a.js": app % mid})[1] if "RATE" in r]            # noqa: E731
+        self.assertEqual(rate("loginLimit, "), [])
+        self.assertEqual(rate("parseBody, "), ["SAST-RATE-001"])
+
+    def test_a_wrapper_that_hands_over_the_record(self):
+        app = """
+            const app = require("express")();
+            app.get("/box/:id", withBox((box, req, res) => { res.json(box.find(req.params.id)); }));
+            app.get("/all/:id", withAuth((req, res) => { res.json(db.find(req.params.id)); }));
+            function withBox(f) { return (req, res) => { if (!req.user) return res.status(401).end(); f(boxOf(req.user), req, res); }; }
+        """
+        self.assertEqual(self._acl({"a.js": app}), [(4, "SAST-ACL-003")])
+
+    def test_fixed_reply(self):
+        app = """
+            const app = require("express")();
+            app.get("/me", requireAuth, (req, res) => res.json(db.me()));
+            app.post("/start", async (_req, res) => { try { res.json({ ok: true }); } catch (e) { res.status(500).json({}); } });
+            app.post("/stop", (_req, res) => { browser.close(); res.json({ ok: true }); });
+        """
+        self.assertEqual(self._acl({"a.js": app}), [(5, "SAST-ACL-001")])
+
+    def test_fastapi_dependency(self):
+        api = """
+            from fastapi import FastAPI, Depends, HTTPException
+            app = FastAPI()
+            def who(token: str = ""):
+                if token != KEY:
+                    raise HTTPException(status_code=%s)
+            @app.get("/me")
+            def me(u=Depends(get_current_user)):
+                return u
+            @app.post("/report")
+            def report(r: dict, _p=Depends(who)):
+                store.save(r)
+            @app.post("/other")
+            def other(r: dict, _p=Depends(require_api_token_no_rate_limit)):
+                store.save(r)
+        """
+        self.assertEqual(self._acl({"main.py": api % 401}), [])
+        self.assertEqual(self._acl({"main.py": api % 429}), [(10, "SAST-ACL-001")])
+
+    def test_next_session(self):
+        me = "export async function GET() { const s = await getServerSession(); return Response.json(s); }"
+        route = """
+            export const POST = apiHandler(async (request: Request) => {
+                const session = await auth.api.getSession({ headers: h });
+                %s
+                await db.save(await request.json());
+            });
+        """
+        files = lambda line: {"app/api/me/route.ts": me, "app/api/admin/x/route.ts": route % line}     # noqa: E731
+        self.assertEqual(self._acl(files("if (!session?.user || !env.ADMIN_EMAILS.includes(session.user.email)) notFound();")), [])
+        self.assertEqual(self._acl(files("if (!session?.user) notFound();")), [(2, "SAST-ACL-004")])
+
+    def test_laravel_lists(self):
+        web = """<?php
+            Route::apiResource('items', ItemController::class, ['except' => ['store', 'update', 'destroy']]);
+            Route::apiResource('tags', TagController::class)->only('index', 'show');
+            Route::middleware(['auth'])->group(function () {
+                Route::apiResource('items', ItemController::class, ['only' => ['store']]);
+            });
+        """
+        got = [(r.method, r.path, bool(r.guards)) for r in _inventory({"composer.json": "{}", "routes/api.php": web})[0].routes]
+        self.assertEqual(got, [("GET", "/items", False), ("GET", "/items/{id}", False), ("GET", "/tags", False),
+                               ("GET", "/tags/{id}", False), ("POST", "/items", True)])
 
 
 class Cli(unittest.TestCase):

@@ -333,6 +333,16 @@ class FunctionIL:
         for b in self.blocks:
             yield from b.instrs
 
+    def assigns(self, name: str) -> list:
+        """The assignments to a variable, in order. Indexed once: the solver asks for each condition it passes."""
+        index = self.__dict__.get("_assigns")
+        if index is None:
+            index = self.__dict__["_assigns"] = {}
+            for ins in self.instructions():
+                if isinstance(ins, Assign):
+                    index.setdefault(ins.dst, []).append(ins)
+        return index.get(name, [])
+
     def dump(self) -> str:
         """Readable listing: one block per paragraph with its edges."""
         out = [f"function {self.name}"]
