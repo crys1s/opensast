@@ -17,7 +17,7 @@ import os
 from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Tuple
 
-from .. import rules
+from .. import record, rules
 from ..models import Confidence, Finding, Severity, TraceStep
 
 HUNT_TOOL_CALLS = 20            # per file: following calls takes more reading than judging one finding
@@ -149,7 +149,7 @@ def _targets(result, ws, n: int) -> List[str]:
     score: Dict[str, int] = {}
     for f in result.findings:
         if _known(f):
-            score[f.file] = score.get(f.file, 0) + int(f.severity) * (2 if f.trace else 1)
+            score[f.file] = score.get(f.file, 0) + int(f.potential) * (2 if f.trace else 1)
     out = [p for p, _ in sorted(score.items(), key=lambda kv: (-kv[1], kv[0]))]
     out = [p for p in out if p.lower().endswith(CODE_EXTS) and ws.resolve(p)[0] is not None
            and os.path.isfile(ws.resolve(p)[0])]
@@ -193,6 +193,7 @@ def _issue_finding(issue: dict, ws, model: str) -> Optional[Finding]:
     f = Finding(rule, rel, line, 1, f"Reported by agentic review (unverified): {title}. {expl}",
                 lines[line - 1].strip()[:300] if lines else "", _SEV.get(issue.get("severity"), Severity.MEDIUM),
                 conf, trace=[TraceStep(rel, line, 1, "reported by the review agent")])
+    record.settle(f)
     f.review = {"verdict": "agent_reported", "confidence": issue.get("confidence", "low"), "reasoning": expl,
                 "model": model, **({"fix": str(issue["fix"])[:1500]} if issue.get("fix") else {})}
     return f

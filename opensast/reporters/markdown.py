@@ -2,8 +2,8 @@
 Suits pull-request comments (``opensast scan . -f markdown -o report.md``)."""
 from __future__ import annotations
 
-from .. import __version__, rules
-from .common import (COVERAGE_NOTE, COVERAGE_TITLE, LEADS_NOTE, LEADS_TITLE, SEVERITY_ORDER, VERDICT_LABEL, by_file,
+from .. import __version__, record, rules
+from .common import (COVERAGE_NOTE, COVERAGE_TITLE, LEADS_NOTE, LEADS_TITLE, RATING_NOTE, SEVERITY_ORDER, VERDICT_LABEL, by_file, capped,
                      found_via_note, generated_at, owasp_label, split_tier, triage_head)
 
 
@@ -33,6 +33,8 @@ def render(result, **_) -> str:
     out += ["## Findings by severity", "", "| Severity | Findings |", "|---|---:|"]
     out += [f"| {sev.name.title()} | {s['by_severity'].get(sev.name, 0)} |" for sev in SEVERITY_ORDER]
     out += [f"| **Total** | **{s['findings']}** |", ""]
+    if capped(result.findings):
+        out += [f"<sub>{RATING_NOTE}</sub>", ""]
     if s.get("by_owasp"):
         out += ["## OWASP Top 10 (2021)", "", "| Category | Findings |", "|---|---:|"]
         out += [f"| {_cell(owasp_label(k))} | {v} |" for k, v in s["by_owasp"].items()]
@@ -66,7 +68,8 @@ def render(result, **_) -> str:
                         f"`{f.rule.id}` · [{f.rule.cwe_id}](https://cwe.mitre.org/data/definitions/{f.rule.cwe}.html)"
                         + (f" · OWASP {owasp}" if owasp else "")
                         + (f" · {', '.join(f.rule.checklist)}" if f.rule.checklist else "")
-                        + f" · confidence {f.confidence.name.lower()}", "",
+                        + f" · confidence {f.confidence.name.lower()}"
+                        + (f" · {record.why(f)}" if record.why(f) else ""), "",
                         f.message, ""]
                 if f.snippet:
                     out += [_code(f.snippet), ""]

@@ -117,7 +117,7 @@ def _escalate(opts: TriageOptions, v: dict, rep: Finding) -> bool:
         return False
     if "always" in e:
         return True
-    if "high" in e and rep.severity >= Severity.HIGH:
+    if "high" in e and rep.potential >= Severity.HIGH:
         return True
     return "unsure" in e and (v["verdict"] == "needs_human" or v.get("confidence", 0) < opts.min_confidence)
 
@@ -249,7 +249,7 @@ def _triage_findings(result, opts, summary, client, cache, ws, tools, routes, su
                            confidence=v.get("confidence"), downgrade=v.get("downgrade"), error=fast.error)
             if _escalate(opts, v, rep):
                 activity.event("triage.escalate", finding_id=fid, model=opts.model_strong,
-                               why="high severity" if rep.severity >= Severity.HIGH and "high" in opts.escalate
+                               why="high severity" if rep.potential >= Severity.HIGH and "high" in opts.escalate
                                else (v.get("downgrade") or "unsure"))
                 corpus = verdict.Corpus(btext, *fast.corpus.texts())
                 strong = agent.converse(client, opts.model_strong, system, specs,
@@ -327,7 +327,7 @@ def _dry_run(result, opts, summary, ws, tools, routes, summary_text, scan_opts, 
             bundle = context.seed_bundle(g.rep, ws, routes, len(g.findings))
             text = context.seed_message(bundle, opts.max_tool_calls)
             seeds.append(text)
-            high += int(g.rep.severity >= Severity.HIGH)
+            high += int(g.rep.potential >= Severity.HIGH)
             d["payloads"].append({"finding_id": bundle["finding_id"], "location": f"{g.rep.file}:{g.rep.line}",
                                   "rule": g.rep.rule.id, "group_size": len(g.findings), "request": text})
         d["groups"] = len(groups)

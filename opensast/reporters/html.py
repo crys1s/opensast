@@ -8,10 +8,10 @@ from __future__ import annotations
 import html
 import json
 
-from .. import __version__, rules
+from .. import __version__, record, rules
 from . import json_report
-from .common import (COVERAGE_NOTE, COVERAGE_TITLE, LEADS_NOTE, LEADS_TITLE, SEVERITY_ORDER, TRIAGE_LABEL,
-                     VERDICT_LABEL, by_file, found_via_note, generated_at, ordered, owasp_label, split_tier, triage_head)
+from .common import (COVERAGE_NOTE, COVERAGE_TITLE, LEADS_NOTE, LEADS_TITLE, RATING_NOTE, SEVERITY_ORDER, TRIAGE_LABEL,
+                     VERDICT_LABEL, by_file, capped, found_via_note, generated_at, ordered, owasp_label, split_tier, triage_head)
 
 CSS = """
 :root{--bg:#fbfbfa;--fg:#1d1d1f;--muted:#6b6b70;--line:#e3e3e0;--card:#fff;--code:#f4f4f2;
@@ -158,6 +158,7 @@ def _finding(f, show_file: bool = False, note: str = "") -> str:
              f'data-ai="{finding_ai(f)}" data-text="{e(text)}">',
              f'<summary><span class="badge">{f.severity.name}</span><span class="title">{e(f.rule.name)}</span>'
              f'<span class="where">{e(where)}</span>'
+             + (f'<span class="note">impact {f.impact.name.lower()}</span>' if record.why(f) else "")
              + ('<span class="note">suppressed</span>' if f.suppressed else "")
              + (f'<span class="note">review: {e(VERDICT_LABEL.get(f.review["verdict"], f.review["verdict"]))}</span>'
                 if f.review else "")
@@ -168,7 +169,8 @@ def _finding(f, show_file: bool = False, note: str = "") -> str:
              f'<div class="tags">{e(f.rule.id)} · <a href="https://cwe.mitre.org/data/definitions/{f.rule.cwe}.html" '
              f'rel="noopener noreferrer">{e(f.rule.cwe_id)}</a>' + (f" · OWASP {e(owasp)}" if owasp else "")
              + (f" · {e(', '.join(f.rule.checklist))}" if f.rule.checklist else "")
-             + f" · confidence {e(f.confidence.name.lower())}</div>",
+             + f" · confidence {e(f.confidence.name.lower())}"
+             + (f" · {e(record.why(f))}" if record.why(f) else "") + "</div>",
              f"<div>{e(f.message)}</div>"]
     if f.snippet:
         parts.append(f"<pre><code>{e(f.snippet)}</code></pre>")
@@ -262,7 +264,7 @@ def _opensast_views(pid: str, findings, notes=None) -> str:
     groups = {}
     for f in ordered(findings):
         groups.setdefault(f.rule.id, []).append(f)
-    order = sorted(groups.values(), key=lambda fs: (-max(int(f.severity) for f in fs), -len(fs), fs[0].rule.id))
+    order = sorted(groups.values(), key=lambda fs: (-max(int(f.severity) for f in fs), -max(int(f.potential) for f in fs), -len(fs), fs[0].rule.id))
     by_g = "".join(f'<section class="group">'
                    + _group_head(f"{e(fs[0].rule.name)} <span class='note'>{e(fs[0].rule.id)} · {e(fs[0].rule.cwe_id)}</span>",
                                  len(fs))
@@ -455,6 +457,8 @@ def render(result, compare=None, semgrep_name: str = "", delta_md: str = "", **_
     body = [f'<main><h1>{title}</h1><div class="meta">Target <code>{e(result.root)}</code> · '
             f'{e(generated_at())} · {s["duration_seconds"]} s · OpenSAST {e(__version__)}</div>',
             f'<div class="tiles">{tiles}</div>']
+    if capped(result.findings):
+        body.append(f'<div class="note">{e(RATING_NOTE)}</div>')
     ai = getattr(result, "ai_summary", None)
     if ai and ai.get("text"):
         body.append(f'<h2>Summary</h2><div class="summary-ai">{e(ai["text"].strip())}</div>'

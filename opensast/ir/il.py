@@ -218,6 +218,7 @@ class Build(Instr):
     kind: str
     parts: Tuple[Operand, ...]
     cond: Optional[Operand] = None
+    inlined = None           # the Call this value stands for, when the callee's body was lowered in its place
 
     def uses(self):
         return list(self.parts) + ([self.cond] if self.cond is not None else [])

@@ -143,11 +143,12 @@ class ProjectPacks(unittest.TestCase):
 
     def test_without_the_pack(self):
         # the engine follows clean() and sees the value still reach os.system; run_job is unknown
-        self.assertEqual(self.cmdi(), [("app.py", 7, "os.system() without sanitisation.")])
+        self.assertEqual(self.cmdi(), [("app.py", 7, "os.system(). On the way it goes through clean() (line 7); the engine could "
+                                         "not confirm that this makes it safe.")])
 
     def test_with_the_pack(self):
         self.assertEqual(self.cmdi(models=[os.path.join(self.dir, "packs")]),
-                         [("app.py", 8, "job runner (shell) without sanitisation.")])
+                         [("app.py", 8, "job runner (shell); the engine recognised no check or sanitiser on the way.")])
 
     def test_cli_and_packs_command(self):
         out = io.StringIO()

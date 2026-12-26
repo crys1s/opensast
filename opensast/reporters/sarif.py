@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from .. import __version__, rules
+from .. import __version__, record, rules
 
 SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 
@@ -49,14 +49,15 @@ def render(result, **_) -> str:
             "fullDescription": {"text": f"{r.description} ({r.cwe_id})"},
             "help": {"text": r.remediation, "markdown": f"**{r.cwe_id}**: {r.description}\n\n**Fix:** {r.remediation}"},
             "helpUri": f"https://cwe.mitre.org/data/definitions/{r.cwe}.html",
-            "defaultConfiguration": {"level": r.severity.sarif_level()},
+            "defaultConfiguration": {"level": record.rated(r).sarif_level()},
             "properties": {
                 "tags": ["security", r.category] + [f"external/cwe/cwe-{c}" for c in r.all_cwes]
                         + ([f"external/owasp/owasp-{rules.owasp_code(r).lower()}", r.owasp] if r.owasp else [])
                         + ([f"external/owasp/owasp-2025-{rules.owasp_code(r, 2025).lower()}", r.owasp2025]
                            if r.owasp2025 else [])
                         + list(r.checklist),
-                "security-severity": r.severity.security_score(),
+                # code scanning shows this one, not the finding's own severity, so it has to be the earned rating
+                "security-severity": record.rated(r).security_score(),
                 "precision": "high" if r.id.endswith("-001") else "medium",
             },
             "relationships": [{
@@ -75,7 +76,7 @@ def render(result, **_) -> str:
             "locations": [_location(f.file, f.line, f.column)],
             "partialFingerprints": {"primaryLocationLineHash": f.fingerprint(),
                                     "opensastLegacy/v1": f.legacy_fingerprint()},
-            "properties": {"severity": f.severity.name, "confidence": f.confidence.name,
+            "properties": {"severity": f.severity.name, "impact": f.potential.name, "confidence": f.confidence.name,
                            "cwe": f.rule.cwe_id, **{k: v for k, v in f.extra.items() if k != "email"}},
         }
         if f.review:

@@ -540,6 +540,7 @@ def result_from_report(data: dict):
                            for t in d.get("trace") or []],
                     suppressed=bool(d.get("suppressed", False)),
                     extra=dict(d.get("secret") or {}, **({"tier": d["tier"]} if d.get("tier") else {})),
+                    impact=Severity[d["impact"]] if d.get("impact") else None,
                     review=d.get("review"), ai=d.get("ai"), triage=d.get("triage"))
         findings.append(f)
     summ = data.get("summary") or {}

@@ -518,6 +518,12 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
         return None
 
     def transfer(self, ins: il.Instr):
+        if isinstance(ins, il.Build) and ins.inlined is not None:
+            super().transfer(ins)
+            t = self.env.get(ins.dst)
+            if t is not None:                                # its body ran in place: still say which helper it was
+                self.env[ins.dst] = t.step(self.ts(ins.node, f"returned from {ins.inlined.name}()"))
+            return
         if isinstance(ins, il.BinOp) and ins.op == "+":
             self.consts.pop(ins.dst, None)
             self.bind(ins.dst, merge(self.val(ins.left), self.val(ins.right)))

@@ -194,17 +194,17 @@ class Reporting(unittest.TestCase):
             base = os.path.join(tmp, "baseline.json")
             out = io.StringIO()
             with redirect_stdout(out), redirect_stderr(io.StringIO()):
-                self.assertEqual(main(["scan", target, "-f", "json"]), 1)
+                self.assertEqual(main(["scan", target, "-f", "json", "--fail-on", "medium"]), 1)
                 self.assertEqual(main(["scan", target, "--fail-on", "never"]), 0)
                 self.assertEqual(main(["scan", target, "--write-baseline", base]), 0)
                 # with every current finding baselined, the build passes...
-                self.assertEqual(main(["scan", target, "--baseline", base]), 0)
+                self.assertEqual(main(["scan", target, "--baseline", base, "--fail-on", "medium"]), 0)
             # ...until a new vulnerability is introduced
             with open(os.path.join(target, "new.py"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write("from flask import request\nimport os\n\ndef f():\n    os.system(request.args['c'])\n")
             buf = io.StringIO()
             with redirect_stdout(buf), redirect_stderr(io.StringIO()):
-                self.assertEqual(main(["scan", target, "--baseline", base, "-f", "json"]), 1)
+                self.assertEqual(main(["scan", target, "--baseline", base, "-f", "json", "--fail-on", "medium"]), 1)
             new = json.loads(buf.getvalue())["findings"]
             self.assertEqual({f["file"] for f in new}, {"new.py"})
         finally:

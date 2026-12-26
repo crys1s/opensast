@@ -43,6 +43,7 @@ pysast = "opensast.cli:main"     # old name, kept so existing scripts and hooks 
 include = ["opensast*"]
 
 [tool.setuptools.package-data]
+"opensast" = ["rule_record.toml"]                                    # what each rule has proved (record.py)
 "opensast.packs" = ["python/*.toml", "java/*.toml", "csharp/*.toml", "php/*.toml", "javascript/*.toml",
                      "go/*.toml", "c/*.toml", "ruby/*.toml", "codeql/*/*.toml"]   # the built-in model packs
 "opensast.triage" = ["checklists/*.toml"]                            # per-CWE triage checklists

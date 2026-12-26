@@ -4,6 +4,32 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## 25 December 2026: roadmap step 1, HIGH is earned
+
+- **The cap.** `opensast/record.py` reads `opensast/rule_record.toml` (built by `python -m bench.rule_record` from the
+  verdicts: counts only, no project names). `record.settle()` runs last in `engine._triage`: an unproven rule is MEDIUM at
+  most, `Finding.impact` keeps the old rating. Not capped: a credential verified live, a detector the team wrote.
+- **What follows from it.** `--fail-on high` (the default, also for `opensast secrets`) now fails only on SAST-INTEG-001 and
+  verified credentials. SARIF rule levels are the earned ones, because code scanning shows those. The self-scan in
+  `sast.yml` still uses `--fail-on high`, so it is now nearly always green; the owner has to decide on `medium`.
+- **AI triage is unchanged:** it selects, orders and describes findings by impact.
+- **Checks nobody could read.** `FunctionAnalysisV2.note_unread` leaves a trace step "tested by name_ok()" (all languages on
+  the shared analysis); the message names the check, and even a proven rule is MEDIUM there. "without sanitisation" is gone.
+  Found by the function's name, so an oddly named check is still missed: 23 of 29 such findings of set 3 name it.
+- **Checked:** set 3 scanned again: same 994 findings, none lost, none new; 146 HIGH and CRITICAL became 2. Set 3 is now spent.
+- **Next:** step 2, understand those checks.
+
+## 25 December 2026: third unseen set, and a roadmap
+
+No rule was changed for the measurement. Numbers and causes in `docs/PRECISION.md`; **the order of work is now in `docs/ROADMAP.md`** and
+replaces the "Next" lists below.
+
+- **28 unseen projects, scanner frozen at `c9f9c12`:** 6 of 146 HIGH and CRITICAL findings real (4%); 17 projects had none.
+- **Main causes:** checks in the project's own helpers, route guards the parser misses, labels taken for secrets,
+  temporary file names taken for request data. Most were reproduced with a file of a few lines.
+- **Fixing the four largest alone leaves 13% real**, so step 1 is to let a rule be HIGH only once it has proved itself.
+- SAST-INTEG-001 is the only rule that meets the bar for failing a build (14 of 16 real).
+
 ## 24 December 2026: one AI loop, one pass
 
 Tested with a mocked model only; costs in `docs/AI_TRIAGE_NOTES.md` ("One pass or two").

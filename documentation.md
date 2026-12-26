@@ -145,7 +145,7 @@ opensast scan . --write-baseline baseline.json   # accept today's findings ...
 opensast scan . --baseline baseline.json         # ... and report only new ones from now on
 opensast secrets . --git                         # secrets anywhere in the git history
 opensast engines                      # which engine analyses each language, and how to switch
-opensast rules                        # every rule with its CWE, OWASP category and severity
+opensast rules                        # every rule with the severity it has earned, its impact, CWE and OWASP category
 opensast packs --language java        # the model packs (also python, csharp, php, javascript)
 opensast owasp                        # rules and CWEs per OWASP Top 10 category
 opensast routes .                     # HTTP routes and the guards that protect them
@@ -266,8 +266,9 @@ Example finding. The SQL injection is three hops away from the request, in anoth
 
 ```
 db_helpers.py
-      7:12   CRITICAL SAST-SQLI-001 sql-injection (CWE-89, OWASP A03, confidence high)
-           HTTP request data (request.args) (app.py:31) flows into .execute() without sanitisation.
+      7:12   MEDIUM   SAST-SQLI-001 sql-injection (CWE-89, OWASP A03, confidence high)
+           impact critical, rule not proven: no judged findings yet
+           HTTP request data (request.args) (app.py:31) flows into .execute(); the engine recognised no check or sanitiser on the way.
            > rows = conn.execute(sql).fetchall()
            data flow:
              1. app.py:31  source: HTTP request data (request.args)
@@ -392,10 +393,27 @@ When a manifest gives a version *range* and a lock file sits beside it or above 
 locked version decides, and nothing asks you to pin it. Packages used only for development are MEDIUM, unless the
 flaw runs code.
 
+## HIGH is earned
+
+A rule reports HIGH or CRITICAL only when it has proved itself on projects it was never tuned on: 10 or more of its
+findings judged by reading the code, 80% or more of them real, and a real one in 3 or more projects. The counts are in
+[opensast/rule_record.toml](opensast/rule_record.toml), the measurements in [docs/PRECISION.md](docs/PRECISION.md).
+Every other rule is rated MEDIUM at most. Today SAST-INTEG-001 (an installer piped to a shell) is the only one that qualifies.
+
+- **`impact`** is what the finding would be rated if its rule had earned it. It is in every report (`impact critical, rule
+  not proven: 0 of 4 judged findings real`), and findings of one severity are sorted by it. AI triage picks by impact.
+- **`--fail-on` and `--min-severity` look at the severity.** `--fail-on high`, the default, stays quiet about SQL
+  injection until that rule is proven; `--fail-on medium` fails on it, and on much that is wrong.
+- **Not capped:** a credential its provider accepted (`--verify`), and a secret detector you wrote yourself.
+- **A check the engine cannot read** makes a finding MEDIUM even from a proven rule, and the message names it: "On the
+  way name_ok() (line 3) tests it; the engine could not tell what that test allows." Checks are recognised by their name.
+- After judging a new set: `python -m bench.rule_record 1=holdout 2=holdout2 3=holdout3 3=holdout3web 4=...`. A rule whose
+  checks were rewritten starts over with `counts_from = N`.
+
 ## Severity depends on where the code is
 
 - Tests, fixtures and development settings: LOW. `examples/`, `samples/` and `demos/`: MEDIUM at most.
-- A provider's token or a private key keeps its severity everywhere, because it works wherever it is written.
+- A provider's token or a private key is rated the same everywhere, because it works wherever it is written.
 - The message says why a finding was rated down (`Rated LOW: ...`).
 
 ## Secret scanning (TruffleHog-style)
@@ -819,11 +837,11 @@ an "always" or "even on failure" setting), because that is when they are needed.
 
 **Rolling it out.**
 1. Report only: `--fail-on never`. Read the findings, suppress or fix them. **Stay here for now:** on projects
-   it had never seen, about a third of the HIGH and CRITICAL findings were worth acting on, and in one project
-   almost none ([docs/PRECISION.md](docs/PRECISION.md)).
+   it had never seen, 6 of 146 HIGH and CRITICAL findings were worth acting on ([docs/PRECISION.md](docs/PRECISION.md)).
 2. Accept today's backlog: `opensast scan . --write-baseline .opensast-baseline.json`, and commit
    the file.
-3. Gate on new findings: `--baseline .opensast-baseline.json --fail-on critical`, then `high`.
+3. Gate on new findings: `--baseline .opensast-baseline.json --fail-on high`. That fails on [proven rules](#high-is-earned)
+   and credentials confirmed live, and on nothing else.
 
 **In a container.** The image has every engine: `docker build -t opensast .`, then
 `docker run --rm -v "$PWD:/src" opensast scan /src -f sarif -o /src/opensast.sarif`. It runs as an

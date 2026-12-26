@@ -5,6 +5,7 @@
   ``SAST-AI-001`` leads.
 * Duplicates share one verdict: same rule, same sink file and normalised sink code, and the same
   trace once line numbers are removed. The first finding of a group (most severe) is the one sent.
+* Severity here is the impact (``Finding.potential``): what the finding is if it is true, not what its rule has earned.
 * Highest severity first; ``--triage-max-findings`` caps the groups after de-duplication. When
   there are more groups than the cap, a quarter of it (``COVERAGE_SHARE``) is kept for
   coverage-tier findings, which are all low confidence and would otherwise never be reached.
@@ -48,14 +49,14 @@ def group_key(f: Finding) -> tuple:
 
 
 def order(f: Finding):
-    return (-int(f.severity), -int(f.confidence), f.file, f.line, f.rule.id)
+    return (-int(f.potential), -int(f.confidence), f.file, f.line, f.rule.id)
 
 
 def below_severity(findings: Iterable[Finding], min_severity: str = "INFO",
                    baseline: Optional[Set[str]] = None) -> int:
     """Findings that would be triaged but are below ``min_severity``."""
     floor = Severity[min_severity.upper()]
-    return sum(1 for f in findings if eligible(f, baseline) and f.severity < floor)
+    return sum(1 for f in findings if eligible(f, baseline) and f.potential < floor)
 
 
 def prefilter(findings: Iterable[Finding], max_groups: int,
@@ -70,7 +71,7 @@ def prefilter(findings: Iterable[Finding], max_groups: int,
         if not eligible(f, baseline):
             dropped += 1
             continue
-        if f.severity < floor:
+        if f.potential < floor:
             continue
         k = group_key(f)
         groups.setdefault(k, Group(k)).findings.append(f)

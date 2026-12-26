@@ -89,11 +89,17 @@ class Finding:
     trace: List[TraceStep] = field(default_factory=list)
     suppressed: bool = False
     extra: Dict[str, str] = field(default_factory=dict)   # e.g. detector, verification, commit
+    impact: Optional[Severity] = None    # what the rule would rate if it were proven (opensast.record); >= severity
     scope: str = ""          # enclosing function or method, set by the engine
     occurrence: int = 0      # n-th finding with the same rule, scope and code, set by the engine
     review: Optional[dict] = None   # the agentic review's verdict (opensast.review), when it ran
     ai: Optional[dict] = None       # the AI helper's explanation and fix (opensast.ai), when it ran
     triage: Optional[dict] = None   # the AI triage annotation (opensast.triage); never changes the finding
+
+    @property
+    def potential(self) -> Severity:
+        """How bad it is if it is true: for sorting, and for choosing what the AI triage looks at."""
+        return max(self.severity, self.impact) if self.impact is not None else self.severity
 
     def fingerprint(self) -> str:
         """Stable id used for baselines and SARIF.
@@ -134,6 +140,7 @@ class Finding:
             "owasp2025": self.rule.owasp2025,
             "checklist": list(self.rule.checklist),
             "severity": self.severity.name,
+            "impact": self.potential.name,
             "confidence": self.confidence.name,
             "file": self.file,
             "line": self.line,

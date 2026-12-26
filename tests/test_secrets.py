@@ -239,7 +239,7 @@ class GitHistory(unittest.TestCase):
     def test_cli_secrets_git_json_masks_values(self):
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(io.StringIO()):
-            code = main(["secrets", self.repo, "--git", "-f", "json"])
+            code = main(["secrets", self.repo, "--git", "-f", "json", "--fail-on", "medium"])
         self.assertEqual(code, 1)
         text = out.getvalue()
         for token in FAKE.values():
@@ -323,7 +323,7 @@ class NamedCredentials(unittest.TestCase):
                 os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
                 with open(os.path.join(d, rel), "w", encoding="utf-8") as fh:
                     fh.write(text)
-            got = {f.file.replace(os.sep, "/"): f.severity.name for f in scan(d, ScanOptions()).findings
+            got = {f.file.replace(os.sep, "/"): f.potential.name for f in scan(d, ScanOptions()).findings
                    if f.rule.id.startswith("SAST-SECRET")}
         self.assertEqual({k: got.get(k) for k in ("src/db.js", "src/db.spec.js", "examples/db.js", "src/old.js")},
                          {"src/db.js": "HIGH", "src/db.spec.js": "LOW", "examples/db.js": "LOW", "src/old.js": "LOW"})

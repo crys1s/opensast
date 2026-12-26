@@ -19,6 +19,7 @@ from .analyzers.generic_analyzer import GenericAnalyzer
 from .analyzers.languages import BY_EXTENSION
 from .analyzers.python_analyzer import PYTHON_ENGINES, PythonProject
 from .ir.lower_java import TreeSitterMissing
+from . import record
 from . import rules
 from . import routes as routes_mod
 from . import checklists
@@ -444,7 +445,7 @@ def _scan_coverage(root: str, opts: ScanOptions) -> ScanResult:
         f.confidence = Confidence.LOW
         f.extra["tier"] = "coverage"
         extra.append(f)
-    strict.findings = sorted(strict.findings + extra, key=lambda f: (-int(f.severity), f.file, f.line, f.rule.id))
+    strict.findings = sorted(strict.findings + extra, key=lambda f: (-int(f.severity), -int(f.potential), f.file, f.line, f.rule.id))
     strict.duration += broad.duration
     strict.errors += [e for e in broad.errors if e not in strict.errors]
     return strict
@@ -784,6 +785,7 @@ def _triage(raw: List[Finding], sources: Dict[str, List[str]], opts: ScanOptions
         _demote_sample_secret(f)
         _demote_test_code(f)
         _rate_by_context(f, sources, helpers)
+        record.settle(f)
     # 1. de-duplicate: keep the most confident finding per (rule, file, line)
     best: Dict[tuple, Finding] = {}
     for f in raw:
@@ -821,5 +823,5 @@ def _triage(raw: List[Finding], sources: Dict[str, List[str]], opts: ScanOptions
             f.snippet = _QUOTED.sub(lambda m: m.group(1) + secrets.mask(m.group(2)) + m.group(1)
                                     if "*" not in m.group(2) else m.group(0), f.snippet)
         out.append(f)
-    out.sort(key=lambda f: (-int(f.severity), f.file, f.line, f.rule.id))
+    out.sort(key=lambda f: (-int(f.severity), -int(f.potential), f.file, f.line, f.rule.id))
     return out

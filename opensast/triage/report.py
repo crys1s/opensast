@@ -37,6 +37,7 @@ def load(path: str, opts, data: dict = None) -> "object":
                     trace=[TraceStep(s["file"], int(s["line"]), int(s.get("column", 1)), s.get("message", ""))
                            for s in d.get("trace", [])],
                     suppressed=bool(d.get("suppressed", False)), extra=dict(d.get("secret", {}), **({"tier": d["tier"]} if d.get("tier") else {})),
+                    impact=Severity[d["impact"]] if d.get("impact") else None,
                     review=d.get("review"), ai=d.get("ai"))
         prev = d.get("triage") or {}
         if prev.get("found_via"):

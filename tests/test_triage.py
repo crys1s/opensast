@@ -572,7 +572,7 @@ class CLI(Base):
         root = self.project({"app.py": FLASK_APP})
         cache = os.path.join(root, "c.sqlite")
         self.fake(verdict_tool("false_positive", 0.99))   # the AI says everything is fine
-        for fail_on in ("HIGH", "LOW", "CRITICAL", "NEVER"):
+        for fail_on in ("HIGH", "MEDIUM", "LOW", "CRITICAL", "NEVER"):
             plain, _, _ = self.run_cli("scan", root, "--fail-on", fail_on, "-f", "json")
             tri, out, err = self.run_cli("scan", root, "--fail-on", fail_on, "-f", "json", "--triage",
                                          "--triage-cache", cache)
@@ -586,7 +586,7 @@ class CLI(Base):
         root = self.project({"app.py": FLASK_APP})
         fake = self.fake(verdict_tool("false_positive", 0.99, quote_from=lambda r: sink_quote(r)))
         code, out, _ = self.run_cli("scan", root, "--triage", "--triage-show", "true", "--triage-cache", "",
-                                    "-f", "json")
+                                    "-f", "json", "--fail-on", "medium")
         self.assertTrue(fake.requests)
         self.assertEqual(json.loads(out)["findings"], [])
         self.assertEqual(code, 1)
@@ -609,8 +609,8 @@ class CLI(Base):
         all_groups, _, _ = prefilter(result.findings, 10_000)
         high, _, _ = prefilter(result.findings, 10_000, min_severity="HIGH")
         self.assertTrue(high and len(high) < len(all_groups))
-        self.assertTrue(all(f.severity >= Severity.HIGH for g in high for f in g.findings))
-        lower = [f for f in result.findings if eligible(f) and f.severity < Severity.HIGH]
+        self.assertTrue(all(f.potential >= Severity.HIGH for g in high for f in g.findings))
+        lower = [f for f in result.findings if eligible(f) and f.potential < Severity.HIGH]
         self.assertEqual(below_severity(result.findings, "HIGH"), len(lower))
         self.assertTrue(lower)
         fake = self.fake(lambda r, n: self.fail("a dry run must not call the model"))

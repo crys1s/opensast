@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime
 from typing import Dict, List
 
-from .. import rules
+from .. import record, rules
 from ..models import Severity
 
 SEVERITY_ORDER = [s for s in sorted(Severity, reverse=True)]
@@ -38,8 +38,17 @@ def found_via_note(t: dict) -> str:
 
 def ordered(findings) -> List:
     """Most severe first, then by file and line; suppressed findings last."""
-    return sorted(findings, key=lambda f: (f.suppressed, -int(f.severity), -int(f.confidence), f.file, f.line,
+    return sorted(findings, key=lambda f: (f.suppressed, -int(f.severity), -int(f.potential), -int(f.confidence), f.file, f.line,
                                            f.rule.id))
+
+
+RATING_NOTE = (f"HIGH and CRITICAL are earned: a rule reports them once {record.MIN_JUDGED} or more of its findings on unseen "
+               f"projects were judged and {record.MIN_SHARE:.0%} or more were real. The others are MEDIUM at most, "
+               "with their impact beside them.")
+
+
+def capped(findings) -> bool:
+    return any(record.why(f) for f in findings)
 
 
 def by_file(findings) -> Dict[str, list]:

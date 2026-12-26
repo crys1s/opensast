@@ -953,6 +953,7 @@ def main(argv=None) -> int:
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return EXIT_ERROR
+        from . import record
         for r in sorted(rules.RULES.values(), key=lambda r: r.id):
             if owasp and not rules.owasp_matches(r, owasp) or cwes and not set(r.all_cwes) & cwes:
                 continue
@@ -961,7 +962,7 @@ def main(argv=None) -> int:
                 if not checklists.matches(r.checklist, _checklist_ids(args.checklist)):
                     continue
             cwe = ",".join(str(c) for c in r.all_cwes)
-            print(f"{r.id:<17} {r.severity.name:<8} CWE-{cwe:<12} {rules.owasp_code(r) or '-':<4} {r.name:<38} {r.description}")
+            print(f"{r.id:<17} {record.rated(r).name:<8} impact {r.severity.name:<8} CWE-{cwe:<12} {rules.owasp_code(r) or '-':<4} {r.name:<38} {r.description}")
         return EXIT_OK
     if args.command == "owasp":
         from . import coverage

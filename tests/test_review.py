@@ -150,7 +150,7 @@ class CLI(unittest.TestCase):
         root = project()
         model = Model(submit())
         with with_model(model):
-            code, out, err = self.run_cli("scan", root, "--review", "--triage-cache", "", "-f", "json", "--fail-on", "high")
+            code, out, err = self.run_cli("scan", root, "--review", "--triage-cache", "", "-f", "json", "--fail-on", "medium")
         self.assertEqual(code, 1)                                 # verdicts never change the exit code
         self.assertIn("--review runs --triage", err)
         data = json.loads(out)

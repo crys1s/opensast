@@ -1,8 +1,9 @@
 """Human-readable console report."""
 from __future__ import annotations
 
-from .. import rules
+from .. import record, rules
 from ..models import Severity
+from .common import RATING_NOTE, capped
 
 COLORS = {
     Severity.CRITICAL: "\033[1;97;41m", Severity.HIGH: "\033[1;31m", Severity.MEDIUM: "\033[33m",
@@ -94,7 +95,7 @@ def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
     # Group by file; files with the most severe findings first.
     worst = {}
     for f in result.findings:
-        worst[f.file] = max(worst.get(f.file, 0), int(f.severity))
+        worst[f.file] = max(worst.get(f.file, 0), int(f.severity) * 8 + int(f.potential))
     ordered = sorted(result.findings, key=lambda f: (-worst[f.file], f.file, f.line, f.rule.id))
     for f in ordered:
         if f.file != current:
@@ -108,6 +109,8 @@ def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
             owasp = (owasp + ":2021, " if owasp else "") + rules.owasp_code(f.rule, 2025) + ":2025"
         out.append(f"  {f.line:>5}:{f.column:<3} {sev} {f.rule.id} {f.rule.name} "
                    f"({f.rule.cwe_id}{', OWASP ' + owasp if owasp else ''}, confidence {f.confidence.name.lower()}){tag}")
+        if record.why(f):
+            out.append(c(DIM, f"           {record.why(f)}"))
         out.append(f"           {f.message}")
         if f.snippet:
             out.append(c(DIM, f"           > {f.snippet[:160]}"))
@@ -135,6 +138,8 @@ def render(result, color: bool = False, show_trace: bool = True, **_) -> str:
     langs = ", ".join(f"{k} {v}" for k, v in sorted(s["files_by_language"].items()))
     out.append("")
     out.append(c(BOLD, f"{s['findings']} finding(s)") + (f" ({sev})" if sev else ""))
+    if capped(result.findings):
+        out.append(c(DIM, RATING_NOTE))
     unit = "chunk(s)" if any(k == "git commits" for k in s["files_by_language"]) else "file(s)"
     out.append(f"{s['files_scanned']} {unit} scanned [{langs}] in {s['duration_seconds']}s"
                + (f"; {s['suppressed_inline']} suppressed inline" if s["suppressed_inline"] else "")

@@ -49,6 +49,7 @@ from dataclasses import replace
 
 from .. import rules
 from ..models import Confidence
+from ..record import TESTED
 from .python_analyzer import (UNRESOLVED, Env, FunctionAnalysis, Taint, dotted, is_string_building, merge,
                               resolve)
 
@@ -137,6 +138,23 @@ def slot_parent(name: str) -> str:
     return name[:name.rindex("[(")]
 
 
+# A call that looks like it judges its argument: is_allowed(x), name_ok($n), validatePath(p), ALLOWED.has(x), isset($map[$x]).
+_TEST_NAME = re.compile(r"(?:^|_)(?:is|has|known|in_array|isset)(?:_|$|(?=[A-Z]))|(?:_ok|Ok|OK)$|(?i:valid|allow|permit|safe|legal|trust|"
+                        r"whitelist|verif|check(?!out|box|sum|point|ed$)|contain(?!er)|includes$|within|inside|match|starts_?with|"
+                        r"ends_?with|exists$|index_?of|^test$)")
+_TEST_NOT = re.compile(r"^(?:is_?(?:null|array|string|object|file|dir|directory|link|readable|writable|empty|blank|present|undefined|"
+                       r"none|nan|numeric|int|integer|bool|uploaded_file|instance|resource|callable|regular_?file)|isinstance|"
+                       r"has_?(?:next|text|length)|(?:file|function|method|class|property)_exists|exists)$", re.I)
+_THROWS_NAME = re.compile(r"(?:must|require)(?=_|[A-Z])|(?i:valid(?!ity)(?<!invalid)|check(?!out|box|sum|point)|ensure|assert|verif|guard|"
+                          r"reject|deny)")
+MEMBERSHIP = ("isset", "array_key_exists")
+
+
+def _explains(t: Taint) -> tuple:
+    """Which of two equally tainted paths to show: one that skips the tests first, then the longer one."""
+    return -sum(1 for s in t.steps if s.message.startswith(TESTED)), len(t.steps)
+
+
 def _sig(t: Optional[Taint]):
     """What the fixpoint compares: trace steps differ between iterations but do not matter."""
     return None if t is None else (t.sanitized, t.confidence)
@@ -169,7 +187,8 @@ def join_into(states: Dict[int, Env], block: il.BasicBlock, out: Env) -> bool:
                 new[k] = a
                 continue
             m = merge(a, b)
-            if a is not None and b is not None and _sig(a) == _sig(b) and len(b.steps) > len(a.steps):
+            if a is not None and b is not None and _sig(a) == _sig(b) and len(b.steps) != len(a.steps) and \
+                    _explains(b) > _explains(a):
                 m = merge(b, a)       # equally tainted: keep the path that explains more
             new[k] = m
             if _sig(m) != _sig(a):
@@ -251,6 +270,7 @@ class FunctionAnalysisV2(FunctionAnalysis):
     def run(self):
         fn = self.fn = self.lower()
         self.scan_locals()
+        bare = self.bare_tests()
         states: Dict[int, Env] = {id(fn.entry): dict(self.env)}
         cstates: Dict[int, dict] = {id(fn.entry): dict(getattr(self, "initial_consts", {}))}
         by_id = {b.id: b for b in fn.blocks}
@@ -266,6 +286,8 @@ class FunctionAnalysisV2(FunctionAnalysis):
             self.env, self.consts = dict(states[id(b)]), dict(cstates[id(b)])
             for ins in b.instrs:
                 self.transfer(ins)
+                if id(ins) in bare:
+                    self.note_test(self.call_of(ins))
             for s, env, consts in self.out_edges(b):
                 changed = join_into(states, s, env)
                 changed = join_consts(cstates, s, consts) or changed
@@ -283,6 +305,8 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 self.env, self.consts = dict(states[id(b)]), dict(cstates[id(b)])
                 for ins in b.instrs:
                     self.transfer(ins)
+                    if id(ins) in bare:
+                        self.note_test(self.call_of(ins))
                 if fn.exit in b.succs and not self.stops_here(b):
                     for s, env, consts in self.out_edges(b):
                         if s is fn.exit:
@@ -321,6 +345,8 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 yield s, self.env, self.consts
             return
         known = self.cval(last.cond)
+        facts = self.guard_facts(last.cond)
+        self.note_unread(last.cond, {var for _, var, _ in facts})
         for s in b.succs:
             sides = [side for side, target in ((True, last.on_true), (False, last.on_false)) if target is s]
             if not sides or len(sides) == 2:     # handler edge, or both sides lead here
@@ -330,7 +356,7 @@ class FunctionAnalysisV2(FunctionAnalysis):
             if known is not _NO and bool(known) != side:
                 continue                         # this side is never taken
             env, consts = self.env, self.consts
-            for good_side, var, action in self.guard_facts(last.cond):
+            for good_side, var, action in facts:
                 if good_side != side:
                     continue
                 if env is self.env:
@@ -349,6 +375,65 @@ class FunctionAnalysisV2(FunctionAnalysis):
                 elif kind == "clean":
                     env[var] = None
             yield s, env, consts
+
+    # -- checks nobody could read ------------------------------------------------------------
+
+    def bare_tests(self) -> set:
+        """Calls written as a statement whose name says they throw when the value is bad: ``assertInside(path)``."""
+        found = self.fn.__dict__.get("_bare_tests")
+        if found is None:
+            calls = [i for i in self.fn.instructions() for c in (self.call_of(i),)
+                     if c is not None and _THROWS_NAME.search(c.method or c.name or "")]
+            used = {o.name for i in self.fn.instructions() for o in i.uses() if isinstance(o, il.Var)} if calls else set()
+            found = self.fn.__dict__["_bare_tests"] = {id(i) for i in calls if i.dst not in used}
+        return found
+
+    @staticmethod
+    def call_of(ins) -> Optional[il.Call]:
+        """The call an instruction is, or stands for (a helper whose body was lowered in place)."""
+        return ins if isinstance(ins, il.Call) else ins.inlined if isinstance(ins, il.Build) else None
+
+    def note_test(self, call: il.Call, known=()):
+        """Leave a step on each tainted argument: the engine saw a test it cannot judge, and the finding has to say so."""
+        name = (call.method or (call.name or "").rsplit(".", 1)[-1]).lstrip("\\")
+        subjects = list(call.args)
+        if call.receiver is not None and self.val(call.receiver) is not None:
+            subjects.append(call.receiver)       # name.matches(PATTERN)
+        for op in subjects:
+            var = self.root(op)
+            if var is None and isinstance(op, il.Var) and op.is_temp:
+                d = self.fn.defs.get(op.name)
+                if isinstance(d, il.LoadSub) and self.val(d.obj) is None:
+                    var = self.root(d.index)     # isset($allowed[$x])
+            elif name in MEMBERSHIP[:1]:
+                continue                         # isset($x) only asks whether there is a value
+            t = self.env.get(var) if var and var not in known else None
+            if t is not None and not any(s.message.startswith(TESTED) for s in t.steps):
+                self.env[var] = t.step(self.ts(call.node, f"{TESTED}{name}()"))
+
+    def note_unread(self, cond, known: set):
+        """The tests in a condition that proved nothing about the value they look at."""
+        todo, left = [cond], 40
+        while todo and left:
+            op, left = todo.pop(), left - 1
+            if not isinstance(op, il.Var):
+                continue
+            d = self.fn.defs.get(op.name)
+            if d is None and not op.is_temp:     # const ok = isAllowed(x); if (!ok) return
+                srcs = [i.src for i in self.fn.instructions() if isinstance(i, il.Assign) and i.dst == op.name]
+                if len(srcs) == 1 and isinstance(srcs[0], il.Var) and srcs[0].is_temp:
+                    todo.append(srcs[0])
+            elif isinstance(d, il.UnaryOp):
+                todo.append(d.operand)
+            elif isinstance(d, il.Compare):
+                todo += [o for o in d.operands if isinstance(o, il.Var) and o.is_temp]
+            elif self.call_of(d) is not None:
+                call = self.call_of(d)
+                name = call.method or (call.name or "").rsplit(".", 1)[-1]
+                if call.node is not None and _TEST_NAME.search(name) and not _TEST_NOT.match(name):
+                    self.note_test(call, known)
+            elif isinstance(d, il.Build) and d.kind in ("and", "or"):
+                todo += d.parts
 
     def root(self, op) -> Optional[str]:
         """The source variable a check is about: ``x`` for ``x``, ``str(x)`` or ``x.lower()``."""

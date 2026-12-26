@@ -20,10 +20,15 @@ TARGETS = {
 }
 
 
+def line_of(f):
+    impact = f" impact {f.potential.name}" if f.potential > f.severity else ""
+    return (f"{f.file}:{f.line} {f.rule.id} {f.rule.cwe_id} {f.severity.name}/{f.confidence.name}{impact}"
+            f"{' suppressed' if f.suppressed else ''}")
+
+
 def render(path, local_sources):
     result = scan(path, ScanOptions(local_sources=local_sources, show_suppressed=True))
-    lines = sorted(f"{f.file}:{f.line} {f.rule.id} {f.rule.cwe_id} {f.severity.name}/{f.confidence.name}"
-                   f"{' suppressed' if f.suppressed else ''}" for f in result.findings)
+    lines = sorted(map(line_of, result.findings))
     lines += sorted(f"error {e['file']}: {e['error']}" for e in result.errors)
     return "\n".join(lines) + "\n"
 

@@ -140,7 +140,7 @@ def snippet(ws: Workspace, f, radius: int) -> str:
 
 def explain_request(f, ws: Workspace, radius: int) -> str:
     trace = "\n".join(f"  {i}. {s.file}:{s.line}  {s.message}" for i, s in enumerate(f.trace, 1)) or "  (none)"
-    return (f"Finding:\n- rule: {f.rule.id} {f.rule.name} ({f.rule.cwe_id}), severity {f.severity.name.lower()}\n"
+    return (f"Finding:\n- rule: {f.rule.id} {f.rule.name} ({f.rule.cwe_id}), severity {f.potential.name.lower()}\n"
             f"- location: {f.file}:{f.line}\n- scanner message: {f.message}\n- data flow:\n{trace}\n"
             f"- the scanner's generic advice: {f.rule.remediation}\n\nCode (line-numbered):\n{snippet(ws, f, radius)}")
 
@@ -152,10 +152,10 @@ def summary_request(result) -> str:
              "By OWASP category: " + (", ".join(f"{k} {v}" for k, v in s.get("by_owasp", {}).items()) or "none"),
              "By CWE: " + ", ".join(f"{k} {v}" for k, v in sorted(s.get("by_cwe", {}).items(), key=lambda kv: -kv[1])[:15]),
              "", "Findings (most severe first, at most 80):"]
-    fs = sorted([f for f in result.findings if not f.suppressed], key=lambda f: (-int(f.severity), f.file, f.line))
+    fs = sorted([f for f in result.findings if not f.suppressed], key=lambda f: (-int(f.potential), f.file, f.line))
     for f in fs[:80]:
         msg = f.message if not f.extra.get("detector") else "hard-coded credential (value not shown)"
-        lines.append(f"- [{f.severity.name.lower()}] {f.rule.id} {f.rule.name} at {f.file}:{f.line}: {msg[:200]}")
+        lines.append(f"- [{f.potential.name.lower()}] {f.rule.id} {f.rule.name} at {f.file}:{f.line}: {msg[:200]}")
     if len(fs) > 80:
         lines.append(f"... and {len(fs) - 80} more")
     return "\n".join(lines)
@@ -168,8 +168,8 @@ def run_ai(result, opts: AIOptions, client: Optional[Client] = None) -> AIReport
     rep = AIReport(model=f"{opts.provider} {model}")
     chosen = []
     if opts.explain:
-        cand = [f for f in result.findings if eligible(f) and f.severity >= opts.min_severity]
-        cand.sort(key=lambda f: (-int(f.severity), -int(f.confidence), f.file, f.line))
+        cand = [f for f in result.findings if eligible(f) and f.potential >= opts.min_severity]
+        cand.sort(key=lambda f: (-int(f.potential), -int(f.confidence), f.file, f.line))
         chosen = cand[:max(0, opts.max_findings)]
         rep.skipped = len(cand) - len(chosen)
     if opts.dry_run:

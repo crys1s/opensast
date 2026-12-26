@@ -1,34 +1,38 @@
 # Precision on code we never tuned on
 
-Measured twice, on 24 December 2026. The benchmark scores in documentation.md come from apps the rules were developed
-against. This page is the other number: what a team sees when it scans its own code for the first time.
+Measured three times, on 24 and 25 December 2026. The benchmark scores in documentation.md come from apps the rules
+were developed against. This page is the other number: what a team sees when it scans its own code for the first time.
 
-**Better than it was, not good enough to block a build. Use OpenSAST in report-only mode.** In the second set, 13 of
-412 HIGH and CRITICAL findings were worth acting on (3%). One project made 377 of them, 370 through one
-misread pattern; in the other 14 projects it was **13 of 35 (37%)**, 15 true but rated too high (43%), 7 wrong (20%).
+**Not good enough to block a build. Use OpenSAST in report-only mode.** In the third set, 6 of 146 HIGH and CRITICAL
+findings were worth acting on (4%). The 37% that set 2 gave without its worst project did not hold.
+What to do about it is in [ROADMAP.md](ROADMAP.md).
 
-| 15 unseen projects each | Set 1, scanner `043b9100` | Set 2, scanner `71e31c7a` | Set 2 without that project |
-|---|---|---|---|
-| HIGH and CRITICAL findings | 113 | 412 | 35 |
-| Real | 9 (8%) | 13 (3%) | 13 (37%) |
-| Minor | 22 (19%) | 15 (4%) | 15 (43%) |
-| Wrong | 82 (73%) | 384 (93%) | 7 (20%) |
+| Unseen projects | Set 1 (15) | Set 2 (15) | Set 2 without one project | **Set 3 (28)** |
+|---|---|---|---|---|
+| Scanner tree | `043b9100` | `71e31c7a` | same | `7c3c5dc7` |
+| HIGH and CRITICAL findings | 113 | 412 | 35 | **146** |
+| Real | 9 (8%) | 13 (3%) | 13 (37%) | **6 (4%)** |
+| Minor | 22 (19%) | 15 (4%) | 15 (43%) | **20 (14%)** |
+| Wrong | 82 (73%) | 384 (93%) | 7 (20%) | **120 (82%)** |
 
-Between the two sets the causes found in set 1 were fixed. On the 14 projects, the scanner from before those fixes
-reports 86 such findings, the one from after them 35, and none of the 51 that went was real.
+17 of the 28 projects in set 3 had no HIGH or CRITICAL finding at all, and four projects made 120 of the 146. Counted
+once per project, rule and reason, it is 6 real of 50.
 
-What was left in set 2 is fixed as well now, so **both sets are spent**: 412 is down to 22 with all 13 real ones kept,
-and set 1 from 113 to 29 with all 9 kept. Those are not measurements of unseen code. Only a third set would be one.
+The causes found in sets 1 and 2 were fixed before the next set was drawn. Afterwards the same projects looked
+good (412 down to 22, 113 to 29, nothing real lost), and the next unseen set did not. **A set that was used for
+fixing says nothing about new code.**
 
 ## How it was measured
 
-- Each set: 15 public repositories drawn at random from GitHub search (fixed seeds, by language, 150 to 4,000 stars,
+- Sets 1 and 2: 15 public repositories each, drawn at random from GitHub search (fixed seeds, by language, 150 to 4,000 stars,
   licensed, pushed since June 2026): 3 Python, 2 JavaScript, 2 TypeScript, 2 Java, 2 PHP, 1 Ruby and three of
   Go and C#.
 - The scanner was frozen first (the trees above), then the repositories were opened. No rule was changed because
   of them before the numbers were taken.
 - Every HIGH and CRITICAL finding was judged by reading the code around it, and further away where the verdict
-  depended on it. MEDIUM: in set 1 a seeded sample, 65 of 105, at most 4 per rule; in set 2 all 53.
+  depended on it. MEDIUM: in set 1 a seeded sample, 65 of 105, at most 4 per rule; in sets 2 and 3 all of them (53 and 172).
+- Set 3: 18 repositories drawn the same way (seed 20261231). They were mostly libraries, so ten more came from a second draw
+  of projects that call themselves self-hosted (seed 20270101), scanned with the same frozen scanner.
 - One reader (the AI assistant that also wrote the fixes), not two, and nothing was run. The verdicts have not
   been checked by a person. A few projects hold most findings (four have 91 of the 113 in set 1), so a
   rule's number can rest on one project.
@@ -36,6 +40,26 @@ and set 1 from 113 to 29 with all 9 kept. Those are not measurements of unseen c
 
 *Real*: act on it. *Minor*: the statement is right, but it is a test, a sample, an opt-in setting or fixed by a
 protocol, so HIGH is the wrong rating. *Wrong*: the claim does not hold.
+
+### Set 3
+
+| Rule (HIGH and CRITICAL) | Findings | Real | Minor | Wrong |
+|---|---|---|---|---|
+| SAST-PATH-001 path traversal | 42 | 0 | 6 | 36 |
+| SAST-SECRET-001 hard-coded secret | 37 | 1 | 4 | 32 |
+| SAST-ACL-001 missing authentication | 29 | 1 | 0 | 28 |
+| SAST-XSS-001 | 11 | 0 | 0 | 11 |
+| SAST-SSRF-001 server fetches a chosen address | 6 | 3 | 3 | 0 |
+| SAST-CMDI-001 command injection | 4 | 0 | 0 | 4 |
+| SAST-CRYPTO-004 certificate checks off | 3 | 0 | 3 | 0 |
+| SAST-INTEG-001 installer piped to a shell | 2 | 1 | 0 | 1 |
+| 8 other rules | 12 | 0 | 4 | 8 |
+| **All** | **146** | **6** | **20** | **120** |
+
+MEDIUM, all 172: 2 real, 39 minor, 131 wrong. 48 of the wrong ones are one generated build script, 23 are SQL in
+command-line scripts.
+
+Again the engine's own confidence did not help: 2 of 53 real at HIGH confidence, 4 of 93 at MEDIUM.
 
 ### Set 2, without the one project
 
@@ -75,11 +99,53 @@ The engine's own confidence did not separate good from bad: 9% real at HIGH conf
 
 ## May a rule fail a build?
 
-A rule needs at least 10 judged HIGH findings from 3 or more unseen projects, with 80% or more *real*. **None
-qualifies safely.** SAST-INTEG-001 meets it on paper (13 of 14 in 3 projects), but 10 of those are the same line in
-ten Dockerfiles of one project; it needs another set. The others are below the bar or have too few to say.
+A rule needs at least 10 judged HIGH findings, 80% or more *real*, and a real one in at least 3 unseen projects.
 
-## Why they were wrong, and what was done
+| Rule, all three sets | Findings | Real | Projects with a finding | with a real one |
+|---|---|---|---|---|
+| SAST-INTEG-001 installer piped to a shell | 16 | 14 (88%) | 5 | 4 |
+| SAST-SSRF-001 | 12 | 3 | 8 | 3 |
+| SAST-SECRET-004 default password | 11 | 3 | 5 | 2 |
+| SAST-SECRET-001 hard-coded secret | 71 | 3 | 15 | 3 |
+| SAST-PATH-001 path traversal | 434 | 2 | 10 | 1 |
+| SAST-ACL-001 missing authentication | 47 | 1 | 5 | 1 |
+| SAST-XSS-001 | 26 | 0 | 10 | 0 |
+
+**Enforced since 25 December 2026:** these counts are in `opensast/rule_record.toml`, and a rule that does not meet the bar
+is rated MEDIUM at most, with its `impact` beside it. On the 28 projects of set 3 that turns 146 HIGH and CRITICAL
+findings into 2 (one real, one wrong); the other 5 real ones are now MEDIUM with impact high or critical. The findings themselves are the
+same, so this makes a HIGH believable; it does not make the list any more right.
+
+**Only SAST-INTEG-001 meets it**, and thinly: 10 of its 14 are the same line in ten Dockerfiles of one project, and
+in set 3 one of two was a printed help text. The others are far below the bar.
+
+## Why they were wrong in set 3
+
+140 of the 146 were not worth acting on. The mechanisms marked * were reproduced with a file of a few lines.
+
+| Findings | Cause | Example |
+|---|---|---|
+| 29 | **A check in the project's own function or list is not understood** * | `if (!name_ok($name)) { …; break; }`: the same pattern written in place is understood. Also `array_key_exists`, `isset($allowed[$x])`, a `path.relative()` check that throws, a hand-written HTML escape in JavaScript |
+| 25 | **The guard of a route is not seen** * | 20: `async (req: Request<{…}>, res) => {`, where the type argument was read as the handler's body. 5: a wrapper, `Depends(require_api_token)`, `notFound()` |
+| 34 | **Text that only looks like a secret** * | 26 translated labels (`"newPassword": "Neues Passwort"`) in a file whose name the exception does not cover; folder paths and section names |
+| 18 | **A value the attacker does not choose** * | A temporary file's own name counts as request data once an upload was written to it |
+| 9 | **The sink does not do what the rule thinks** * | `var_export($x, true)` prints nothing; a reply declared as JSON is not HTML; `page.evaluate` is not XPath |
+| 4 | **A route that does not exist** | Laravel's `except` list |
+| 21 | **True, but not HIGH** | Opt-in settings, published keys, tests and samples (3, one of them made up), one folder up with a random name |
+
+**What lies behind it.** These are the same kinds of cause as in sets 1 and 2; only their shape changes. Three habits keep
+bringing them back:
+
+1. *The engine assumes the worst about what it cannot read.* A helper it does not understand counts as no check, and
+   the finding still says HIGH and "without sanitisation".
+2. *Fixes covered the example.* Labels and guards were both fixed after set 1, by file name and by a list of words.
+3. *HIGH comes with the rule, not with evidence.* A rule that was never right on unseen code (XSS, 0 of 26) has the
+   same rating as one that is right 88% of the time.
+
+If the four largest mechanisms were gone (own checks, type arguments, labels and names, temporary files: 98 findings)
+and nothing else changed, 48 findings would be left, 6 of them real (13%).
+
+## Why they were wrong in sets 1 and 2, and what was done
 
 | Findings | Cause | Now |
 |---|---|---|
@@ -124,7 +190,7 @@ project with one file of 10,000 lines. In set 2 it was a JavaScript project with
 
 ## Repeating it
 
-Both sets and the pilot are **spent**: once a rule is changed because of these findings, these projects no longer count as
+Sets 1 and 2 and the pilot are **spent**, and set 3 will be as soon as a rule is changed because of it: once a rule is changed because of these findings, these projects no longer count as
 unseen. Draw new ones with a new seed. The clones, reports and a verdict with a reason per finding are outside
-the repository, in `%USERPROFILE%\opensast-bench\holdout`, `...\holdout2` and `...\pilot`. They stay there because some
+the repository, in `%USERPROFILE%\opensast-bench\holdout`, `...\holdout2`, `...\holdout3`, `...\holdout3web` and `...\pilot`. They stay there because some
 real findings may be unknown to those projects' maintainers.

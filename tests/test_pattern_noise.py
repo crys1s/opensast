@@ -44,7 +44,7 @@ class PatternNoise(unittest.TestCase):
         cls.safe = scan(os.path.join(HERE, "safe"), ScanOptions()).findings
 
     def found(self, findings, name, rule):
-        return sorted((f.line, f.severity.name) for f in findings if f.rule.id == rule and f.file.endswith(name))
+        return sorted((f.line, f.potential.name) for f in findings if f.rule.id == rule and f.file.endswith(name))
 
     def test_vulnerable_twins_are_reported(self):
         got = {(f.file, f.line, f.rule.id) for f in self.vulnerable if f.severity >= Severity.MEDIUM}
@@ -52,7 +52,7 @@ class PatternNoise(unittest.TestCase):
         self.assertFalse(missing, "\n".join(map(str, missing)))
 
     def test_safe_twins_are_quiet(self):
-        noisy = [f"{f.file}:{f.line} {f.rule.id} {f.severity.name} {f.message}" for f in self.safe
+        noisy = [f"{f.file}:{f.line} {f.rule.id} {f.potential.name} {f.message}" for f in self.safe
                  if f.severity >= Severity.MEDIUM]
         self.assertFalse(noisy, "\n".join(noisy))
 
@@ -70,7 +70,7 @@ class PatternNoise(unittest.TestCase):
                             data = fh.read()
                         with open(path, "wb") as fh:
                             fh.write(data.replace(b"\r\n", b"\n").replace(b"\n", end))
-                found.append(sorted((f.file, f.line, f.rule.id, f.severity.name) for f in scan(copy, ScanOptions()).findings))
+                found.append(sorted((f.file, f.line, f.rule.id, f.potential.name) for f in scan(copy, ScanOptions()).findings))
         self.assertTrue(found[0])
         self.assertEqual(found[0], found[1])
 
@@ -89,7 +89,7 @@ class PatternNoise(unittest.TestCase):
         hits = {f.extra["package"] for f in self.vulnerable
                 if f.rule.id == "SAST-DEP-001" and f.file.endswith("package.json")}
         self.assertEqual(hits, {"express"})
-        self.assertEqual({f.severity.name for f in self.vulnerable if f.rule.id == "SAST-DEP-001" and
+        self.assertEqual({f.potential.name for f in self.vulnerable if f.rule.id == "SAST-DEP-001" and
                           f.file.endswith("package.json")}, {"HIGH"})
         self.assertFalse([f for f in self.safe if f.rule.id == "SAST-DEP-002"])   # nor "pin this": a lock file does
 
@@ -111,7 +111,7 @@ class PatternNoise(unittest.TestCase):
         lock = ('{"packages": {"node_modules/semver": {"version": "6.3.0"%s},\n "node_modules/ejs": {"version": "3.1.0", '
                 '"dev": true}}}')
         for dev, want in ((', "dev": true', "MEDIUM"), ("", "HIGH")):
-            got = {f.extra["package"]: f.severity.name for f in scan_files({"package-lock.json": lock % dev})
+            got = {f.extra["package"]: f.potential.name for f in scan_files({"package-lock.json": lock % dev})
                    if f.rule.id == "SAST-DEP-001"}
             self.assertEqual(got, {"semver": want, "ejs": "CRITICAL"})
 
@@ -121,14 +121,14 @@ class PatternNoise(unittest.TestCase):
         files = {"a.py": f'KEY = """{head}\n{body}\n{tail}"""\n', "b.py": f'KEY = "{head}\\n{body}\\n{tail}"\n',
                  "c.py": f'assert text.startswith("{head}")\n', "d.html": f'<textarea placeholder="{head}"></textarea>\n',
                  "tests/test_e.py": f'KEY = """{head}\n{body}\n{tail}"""\n'}
-        got = {(f.file, f.severity.name) for f in scan_files(files) if f.rule.id == "SAST-SECRET-003"}
+        got = {(f.file, f.potential.name) for f in scan_files(files) if f.rule.id == "SAST-SECRET-003"}
         self.assertEqual({name for name, _ in got}, {"a.py", "b.py", "tests/test_e.py"})
         self.assertEqual(len({severity for _, severity in got}), 1, got)      # a key in a test is still a key
 
     def test_test_code_is_low(self):
         """The same weakness is LOW in a test and unchanged in a file that only sounds like one."""
         code = "import subprocess\nfrom flask import request\ndef f():\n    subprocess.run(request.args['c'], shell=True)\n"
-        got = {f.file: f.severity.name for f in scan_files({"tests/helper.py": code, "app/test_app.py": code,
+        got = {f.file: f.potential.name for f in scan_files({"tests/helper.py": code, "app/test_app.py": code,
                                                              "app/latest.py": code, "contests/run.py": code})
                if f.rule.id == "SAST-CMDI-001"}
         self.assertEqual({k: v == "LOW" for k, v in got.items()},
@@ -146,14 +146,14 @@ class PatternNoise(unittest.TestCase):
 
     def test_example_code_is_medium(self):
         code = "import subprocess\nfrom flask import request\ndef f():\n    subprocess.run(request.args['c'], shell=True)\n"
-        got = {f.file: f.severity.name for f in scan_files({"examples/run.py": code, "app/run.py": code})
+        got = {f.file: f.potential.name for f in scan_files({"examples/run.py": code, "app/run.py": code})
                if f.rule.id == "SAST-CMDI-001"}
         self.assertEqual(got, {"examples/run.py": "MEDIUM", "app/run.py": "CRITICAL"})
 
     def test_optional_tls_is_medium(self):
         go = ('package a\nimport "crypto/tls"\nfunc f(c Config) *tls.Config {\n%s\treturn &tls.Config{'
               'InsecureSkipVerify: true}\n%s}\n')
-        got = {f.file: f.severity.name for f in scan_files({
+        got = {f.file: f.potential.name for f in scan_files({
             "a.go": go % ("\tif c.SkipTLSVerify {\n", "\t}\n\treturn nil\n"), "b.go": go % ("", "")})
                if f.rule.id == "SAST-CRYPTO-004"}
         self.assertEqual(got, {"a.go": "MEDIUM", "b.go": "HIGH"})

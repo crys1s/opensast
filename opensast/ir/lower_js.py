@@ -1028,7 +1028,10 @@ class JSLowerer(JavaLowerer):
                     r = self.closure(node, list(args))
                 finally:
                     self._inlining.pop()
-                self.emit(Build(tmp, "or", (r,)), jnode(e))
+                value = Build(tmp, "or", (r,))
+                value.inlined = Call(tmp, nm, args, method=nm)
+                value.inlined.node = jnode(e)
+                self.emit(value, jnode(e))
                 self.run_closures(closures, tmp, None, nm)
                 return Var(tmp)
             self.emit(Call(tmp, self.local(nm), args, method=nm), jnode(e))

@@ -42,15 +42,20 @@ The 141 rules are mapped to CWE and the OWASP Top 10 (2021 and 2025).
 | I want to | Command |
 |---|---|
 | Skip folders | `opensast scan . -e "tests/**" -e "vendor/**"` |
-| See only the serious findings | `opensast scan . --min-severity high` |
+| See the worst first | nothing: reports are sorted by severity, then by impact |
 | Accept today's findings and see only new ones | `opensast scan . --write-baseline base.json`, later `opensast scan . --baseline base.json` |
 | Silence one line | add the comment `sast-ignore RULE-ID` to that line |
 | Feed a code-scanning view | `opensast scan . -f sarif -o opensast.sarif` |
 | List the web routes and their guards | `opensast routes .` |
 | See every option | `opensast scan --help` |
 
+**Severity and impact:** a rule may report HIGH or CRITICAL only once it has been right often enough on code it had never
+seen. So far that is one rule of 141, so most serious findings read `MEDIUM`, with `impact critical` or `impact high`
+beside them. Read those first.
+
 **In a pipeline:** the exit code is 0 when nothing HIGH or CRITICAL is found, 1 when something is, and 2 when the
-scan could not run. Start with `--fail-on never`, so that it reports without blocking anyone.
+scan could not run. With the default (`--fail-on high`) a build therefore fails only on a proven rule or a credential
+confirmed live with `--verify`. **SQL injection or a leaked key alone does not fail it**; `--fail-on medium` does, with many false alarms.
 
 **With AI (optional):** `--triage` has a Claude model check each finding against the code and say whether it is real.
 It sends code to Amazon Bedrock or the Anthropic API and costs money; `--ai-dry-run` shows what would be sent and an
@@ -78,9 +83,9 @@ have not run them against each other.
 - Code, secrets, dependencies, configuration and routes in one command and one report.
 
 **Cons of OpenSAST**
-- **Many findings still need a human.** In our last test on 15 projects it had never seen, 13 of 412 HIGH and CRITICAL
-  findings were worth acting on. One project caused 377 of them; in the other 14 it was 13 of 35. Those causes are
-  fixed, but not yet measured on new code ([docs/PRECISION.md](docs/PRECISION.md)).
+- **Many findings still need a human.** In our last test on 28 projects it had never seen, 6 of 146 HIGH and CRITICAL
+  findings were worth acting on, and 17 projects had none at all. Why, and what comes next:
+  [docs/PRECISION.md](docs/PRECISION.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 - Fewer languages and frameworks. Rust, Scala, Swift, VB.NET, JSP, Razor, Vue and Svelte are not analysed.
 - No central dashboard, user management, compliance reports, support contract or editor plugin.
 - A young project with one main developer.

@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
+from tests.test_snapshots import line_of
 from opensast.cli import main
 from opensast.engine import ScanOptions, compare_engines, parse_engines, scan
 
@@ -39,8 +40,7 @@ class Parity(unittest.TestCase):
     def test_v2_reproduces_the_golden_snapshots(self):
         for name, (path, local) in TARGETS.items():
             result = scan(path, ScanOptions(local_sources=local, show_suppressed=True, engines={"python": "v2"}))
-            lines = sorted(f"{f.file}:{f.line} {f.rule.id} {f.rule.cwe_id} {f.severity.name}/{f.confidence.name}"
-                           f"{' suppressed' if f.suppressed else ''}" for f in result.findings)
+            lines = sorted(map(line_of, result.findings))
             lines += sorted(f"error {e['file']}: {e['error']}" for e in result.errors)
             with open(os.path.join(SNAP_DIR, f"{name}.txt"), encoding="utf-8") as fh:
                 self.assertEqual("\n".join(lines) + "\n", fh.read(), f"v2 differs from the snapshot of samples/{name}")

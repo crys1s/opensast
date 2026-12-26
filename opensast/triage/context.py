@@ -112,7 +112,7 @@ def seed_bundle(f: Finding, ws, routes: Optional[RouteIndex], group_size: int = 
         "schema_version": SCHEMA_VERSION,
         "finding_id": finding_id(f),
         "group_size": group_size,
-        "rule": {"id": f.rule.id, "name": f.rule.name, "cwe": f.rule.cwe_id, "severity": f.severity.name.lower(),
+        "rule": {"id": f.rule.id, "name": f.rule.name, "cwe": f.rule.cwe_id, "severity": f.potential.name.lower(),
                  "sink_kind": sink_kind(f.rule), "checklist": prompts.checklist_for(f.rule)},
         "location": {"file": f.file, "line": f.line},
         "trace": trace,
