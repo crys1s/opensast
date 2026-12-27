@@ -7,15 +7,15 @@ Read this first, then `CLAUDEcode.md` (project overview and ground rules) and `d
 ## What this branch is
 
 `autonomous` is a secondary line of development of OpenSAST (Python SAST scanner,
-`crys1s/opensast`, **private repository**), checked out as its own git worktree at
+`crys1s/opensast`, a **public** repository on 27 December 2026), checked out as its own git worktree at
 `C:\Users\JJohn\Desktop\Codes\opensast\opensast-autonomous` with its own `.venv`. It is `main`
 plus: the AGPL relicence and third-party rule imports, the healthy-code precision benchmark, and
 the CodeQL model packs. `main` itself has the Go and C/C++ tree-sitter engines and the NIST
 full-suite bench work. The package version is `0.13.0` (15 November 2026); the first branch milestone was the tag
 `autonomous-v0.1`.
 
-Do not merge `autonomous` into `main` or make the repository public without first removing
-`rules-internal/semgrep/` and its history (see Licensing). Ask the owner before committing or pushing.
+The Semgrep-derived files were removed, with their history, on 27 December 2026, and `main` was moved to
+this branch. Ask the owner before committing or pushing.
 
 ## What is on it (beyond `main`)
 
@@ -30,7 +30,6 @@ source, its licence and use).
 | GitHub CodeQL models-as-data | MIT | `opensast/packs/codeql/{java,csharp,javascript}/` | `scripts/import_codeql_models.py` | 700 Java, 100 C#, 29 JS sinks (sources in separate `*-sources.toml`) |
 | TruffleHog | AGPL-3.0 | `opensast/secrets/trufflehog_detectors.py` | `scripts/import_trufflehog.py` | 60 secret patterns from 56 self-identifying detectors |
 | find-sec-bugs | LGPL-3.0 | `opensast/packs/java/fsb-*.toml` (18 packs) | `scripts/import_find_sec_bugs.py` | 128 Java sinks, 19 sanitisers |
-| Semgrep rules | Semgrep Rules License v1.0 | `rules-internal/semgrep/{python,javascript,php}/` | `scripts/import_semgrep_taint.py` | 74 sinks from taint rules; **internal use only** |
 
 **CodeQL packs load by default** (sinks only). `--no-codeql-models` leaves them out;
 `--codeql-sources` also loads their sources (off by default: a source affects every sink, and the
@@ -68,11 +67,7 @@ it as timed out. The baseline in `bench/baseline.json` is from the engines **wit
 
 ## Licensing rules you must keep
 
-- **Semgrep-derived files** live only in `rules-internal/semgrep/`, outside the `opensast` package:
-  not package data, excluded in `.dockerignore`, enforced by `tests/test_third_party.py`. Use them only
-  with `opensast scan --models rules-internal/semgrep/<language>`. Their licence allows use "only for
-  your own internal business purposes" and forbids distribution. **Before the repository is made
-  public or shared, delete `rules-internal/semgrep/` and purge it from git history.**
+- **No Semgrep-derived rules** in the repository: their licence forbids distribution (`THIRD_PARTY.md`).
 - Keep every generated file's licence header and source commit.
 - Do not import anything under "internal use" or "non-competing" terms into the `opensast` package.
 
@@ -108,7 +103,6 @@ On Git Bash for Windows, prefix the `sparse-checkout set` commands with `MSYS_NO
 python scripts/import_codeql_models.py codeql-models opensast/packs/codeql
 python scripts/import_trufflehog.py trufflehog
 python scripts/import_find_sec_bugs.py find-sec-bugs
-python scripts/import_semgrep_taint.py semgrep-rules        # needs PyYAML (a dev tool only)
 ```
 
 ## Since v0.1 (to 14 November 2026)

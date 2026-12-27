@@ -55,7 +55,7 @@ Numbers: `docs/PRECISION.md` (set 4) and `docs/RECALL.md`. Status per step: `doc
 - **Tried and dropped:** stopping the type rounds of `js_taint.method_types` early, and pre-checking the CSRF patterns (no gain in CPU time);
   letting the solver forget temporaries at the end of a block (8 to 18% faster on the slowest projects, but the first version lost two real
   findings that only the unit tests noticed, because checks look back at how a value was made).
-- **Open:** a person re-judging 30 findings; triage through a paid API (a first sample ran in helper agents, `docs/AI_TRIAGE_NOTES.md`); several processes per scan; signing; `rules-internal/semgrep/`;
+- **Open:** a person re-judging 30 findings; triage through a paid API (a first sample ran in helper agents, `docs/AI_TRIAGE_NOTES.md`); several processes per scan; signing;
   `sast.yml` fails only on `high`, so it is nearly always green.
 
 ## 25 December 2026: roadmap step 1, HIGH is earned

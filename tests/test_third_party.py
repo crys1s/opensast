@@ -21,18 +21,10 @@ class ThirdParty(unittest.TestCase):
         for source in ("find-sec-bugs", "TruffleHog", "Semgrep", "CodeQL"):
             self.assertIn(source, notes)
 
-    def test_semgrep_rules_are_never_packaged(self):
-        pyproject = read("pyproject.toml")
-        self.assertNotIn("rules-internal", pyproject)
-        self.assertIn("rules-internal", read(".dockerignore"))
-        self.assertFalse(glob.glob(os.path.join(ROOT, "opensast", "**", "semgrep*"), recursive=True),
-                         "Semgrep-derived files inside the opensast package would be distributed")
-        for path in glob.glob(os.path.join(ROOT, "rules-internal", "semgrep", "**", "*.toml"), recursive=True):
-            with open(path, encoding="utf-8") as fh:
-                head = fh.read(600)
-            self.assertIn("INTERNAL USE ONLY", head, path)
-            self.assertIn("MODIFIED", head, path)
-            self.assertIn("Semgrep Rules License", head, path)
+    def test_no_semgrep_rules(self):
+        """Their licence forbids distribution."""
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "rules-internal")))
+        self.assertFalse(glob.glob(os.path.join(ROOT, "opensast", "**", "semgrep*"), recursive=True))
 
     def test_attribution_headers(self):
         th = read("opensast", "secrets", "trufflehog_detectors.py")

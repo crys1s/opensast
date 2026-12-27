@@ -1459,5 +1459,4 @@ OpenSAST is licensed under the GNU Affero General Public License v3.0 or later (
 Earlier releases were MIT-licensed and stay so. Some model packs and detectors are derived from
 other projects under their own licences (GitHub CodeQL's models, MIT; find-sec-bugs, LGPL-3.0;
 TruffleHog, AGPL-3.0); `THIRD_PARTY.md` lists each source, its licence and where it is used.
-Rules adapted from Semgrep's rules are kept apart in `rules-internal/semgrep/` under the Semgrep
-Rules License, for internal use only, and are never packaged or distributed.
+No rules from Semgrep are included.
