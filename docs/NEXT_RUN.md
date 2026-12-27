@@ -4,6 +4,18 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## 27 December 2026: the scanner as an MCP server
+
+- **`opensast mcp`** (`opensast/mcp/`, no new dependency): `protocol.py` speaks both generations of the protocol, `server.py` has ten tools on top
+  of the triage code (`context.seed_bundle`, `Tools`, `verdict.check`), `verdicts.py` keeps `.opensast/agent-verdicts.jsonl`. Usage: `docs/MCP.md`.
+- **Limits of clients shaped it:** some give up on a call after 60 seconds (hence `scan_status`), some refuse unions or free-form objects in schemas.
+- **`cli._scan_options`** builds the options for `scan`, `secrets` and `mcp`, so an agent sees the findings the command line shows.
+- **Checked** with the official TypeScript client library on a project of 476 files (61 s, in the background) and with the unit tests in both
+  generations. **Not checked:** each client by itself, and how good the verdicts are.
+- **Proposed order for what follows:** (1) measure triage on a fresh set through this server; (2) let triage learn from recorded decisions;
+  (3) an AI search for missed flaws, stopped unless it finds 5 of 20 published ones; (4) unknown checks read once by AI: they explain only 30 of 192
+  wrong findings, so they come later than the entry below says; (5) fixes proved by a new scan; (6) speed.
+
 ## 27 December 2026: audit of the detection engine
 
 Numbers: `docs/PRECISION.md` ("Audit of 27 December") and `docs/RECALL.md` ("Second round"). **In short: much better on the projects

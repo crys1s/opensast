@@ -32,6 +32,8 @@ What changed for people who use OpenSAST. Development notes are in [docs/NEXT_RU
   lists; patterns; replacing every character outside a set; route guards in wrappers, helpers and unnamed middleware.
 - Vue, Svelte and JSP files are read, including what their markup writes unescaped.
 - `SAST-ACL-002` also reports a Rails permission filter that covers the form but not the action that saves it.
+- `opensast mcp` lets a coding agent (Claude Code, Codex, Cursor, Gemini CLI and others) scan, follow data flows and record verdicts, without
+  an API key. `opensast scan --agent-verdicts` shows the verdicts in reports. See [docs/MCP.md](docs/MCP.md).
 - `SAST-CMDI-002` reports a shell command built from a parameter of the function around it (JavaScript, TypeScript, Java, C#, PHP), also when
   the scanner cannot see where the function is called from. The same for SQL is in `--profile coverage`.
 - `eval()` with a variable in PHP, and `recv_pyobj()` in Python, which unpickles what the other side sent.

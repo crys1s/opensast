@@ -48,6 +48,7 @@ The 141 rules are mapped to CWE and the OWASP Top 10 (2021 and 2025).
 | Feed a code-scanning view | `opensast scan . -f sarif -o opensast.sarif` |
 | List the web routes and their guards | `opensast routes .` |
 | See which action lacks a permission check its neighbours have | `opensast actions .` |
+| Let a coding agent scan and judge the findings | `opensast mcp`, see [docs/MCP.md](docs/MCP.md) |
 | See every option | `opensast scan --help` |
 
 **Severity and impact:** a rule may report HIGH or CRITICAL only once it has been right often enough on code it had never

@@ -235,6 +235,8 @@ def _parser() -> argparse.ArgumentParser:
                     help="stop calling models at this metered cost (default 10)")
     tr.add_argument("--triage-cache", metavar="FILE",
                     help="verdict cache (default .opensast/triage-cache.sqlite in the scanned folder; '' turns it off)")
+    tr.add_argument("--agent-verdicts", action="store_true", help="show what a connected coding agent decided (opensast mcp), where the "
+                                                                  "code is still the same; no model is called")
     tr.add_argument("--triage-only", metavar="REPORT.json", help="triage an existing JSON report without rescanning")
     tr.add_argument("--save-facts", action="store_true",
                     help="with -f json -o REPORT.json, also write the engine's facts (call graph, summaries, "
@@ -316,6 +318,11 @@ def _parser() -> argparse.ArgumentParser:
     rt.add_argument("-e", "--exclude", action="append", default=[], metavar="GLOB", help="exclude files matching GLOB")
     rt.add_argument("--openapi", metavar="SPEC", help="compare with an OpenAPI 3 / Swagger 2 file (JSON or YAML): list "
                                                       "routes the spec does not document and operations no route serves")
+    mc = sub.add_parser("mcp", help="let a coding agent use the scanner: a Model Context Protocol server",
+                        description="A Model Context Protocol server on standard input and output, started by the agent's program "
+                                    "(Claude Code, Codex, Cursor, Gemini CLI, VS Code and others; see docs/MCP.md). The agent can scan "
+                                    "the folder, follow data flows and record verdicts. Calls no model and no network.")
+    mc.add_argument("path", nargs="?", default=".", help="the project; the agent sees nothing outside it (default: the current folder)")
     ac = sub.add_parser("actions", help="list what outsiders can start, the permission checks around it, and what differs",
                         description="Everything someone outside can start (web routes, methods a framework calls, public methods "
                                     "of classes that check permissions), with the checks found around each, grouped with its "
@@ -1020,6 +1027,8 @@ def main(argv=None) -> int:
         return _print_packs(args)
     if args.command == "triage":
         return _triage_command(args)
+    if args.command == "mcp":
+        return _mcp(args)
     if args.command == "actions":
         return _print_actions(args)
     if args.command == "routes":
@@ -1056,34 +1065,8 @@ def main(argv=None) -> int:
     activity.event("scan.start", command=args.command, target=target, argv=list(argv or sys.argv[1:]))
     failed = False
     try:
-        opts = ScanOptions(
-            excludes=args.exclude,
-            include_default_excludes=not args.no_default_excludes,
-            min_severity=Severity[args.min_severity],
-            min_confidence=Confidence[args.min_confidence],
-            baseline=args.baseline,
-            show_suppressed=args.show_suppressed,
-            secret_results=_results(args),
-            detectors=_detectors(args),
-            verify_secrets=args.verify,
-            owasp=_owasp_codes(args.owasp),
-            cwes=_cwe_ids(args.cwe),
-            checklist=_checklist_ids(getattr(args, "checklist", None)),
-        )
+        opts = _scan_options(args)
         if args.command == "scan":
-            opts.enabled_rules = set(args.rule) or None
-            opts.disabled_rules = set(args.disable)
-            opts.scan_secrets = not args.no_secrets
-            opts.local_sources = args.local_sources
-            opts.osv = args.osv
-            opts.engines = parse_engines(args.engine)
-            opts.models = args.models
-            opts.builtin_models = not args.no_builtin_models
-            opts.codeql_models = not getattr(args, "no_codeql_models", False)
-            opts.codeql_sources = getattr(args, "codeql_sources", False)
-            opts.include_minified = getattr(args, "include_minified", False)
-            opts.routes = not getattr(args, "no_routes", False)
-            opts.profile = getattr(args, "profile", "default")
             if opts.profile == "coverage" and not args.triage and not args.triage_only:
                 print("warning: --profile coverage without --triage: the coverage-tier findings "
                       "(tier=coverage, low confidence) are unfiltered", file=sys.stderr)
@@ -1106,6 +1089,10 @@ def main(argv=None) -> int:
             if ai_opts is not None and not args.write_baseline:
                 reporter.phase("AI helper (--ai-explain, --ai-summary)")
                 _run_ai(result, ai_opts)
+            if args.agent_verdicts and not args.write_baseline:
+                from .mcp import verdicts
+                result.triage = verdicts.apply(result)
+                print(result.triage.line(), file=sys.stderr)
             if triage_opts is not None and not args.write_baseline:
                 reporter.phase("AI triage: selecting what to send")
                 _run_triage(result, triage_opts, opts, args.review_hunt_files if args.review_hunt else 0)
@@ -1170,6 +1157,58 @@ def main(argv=None) -> int:
                for f in result.findings):
             return EXIT_FINDINGS
     return EXIT_OK
+
+
+def _mcp(args) -> int:
+    """Serve one folder. Its own .opensast.toml applies, as it does for ``opensast scan`` started there."""
+    from .mcp import server
+    root = os.path.realpath(args.path)
+
+    def options() -> ScanOptions:
+        parser = _parser()
+        settings = os.path.join(root, ".opensast.toml")
+        a = parser.parse_args(["scan", root] + (["--config", settings] if os.path.isfile(settings) else []))
+        if a.config:
+            _apply_config(parser, a, [])
+        if a.baseline:
+            a.baseline = os.path.join(root, a.baseline)
+        a.models = [os.path.join(root, m) for m in a.models]
+        return _scan_options(a)
+
+    return server.build(root, options).run()
+
+
+def _scan_options(args) -> ScanOptions:
+    """The scan the arguments (and the settings file, already applied to them) ask for; also used by ``opensast mcp``."""
+    opts = ScanOptions(
+        excludes=args.exclude,
+        include_default_excludes=not args.no_default_excludes,
+        min_severity=Severity[args.min_severity],
+        min_confidence=Confidence[args.min_confidence],
+        baseline=args.baseline,
+        show_suppressed=args.show_suppressed,
+        secret_results=_results(args),
+        detectors=_detectors(args),
+        verify_secrets=args.verify,
+        owasp=_owasp_codes(args.owasp),
+        cwes=_cwe_ids(args.cwe),
+        checklist=_checklist_ids(getattr(args, "checklist", None)),
+    )
+    if args.command == "scan":
+        opts.enabled_rules = set(args.rule) or None
+        opts.disabled_rules = set(args.disable)
+        opts.scan_secrets = not args.no_secrets
+        opts.local_sources = args.local_sources
+        opts.osv = args.osv
+        opts.engines = parse_engines(args.engine)
+        opts.models = args.models
+        opts.builtin_models = not args.no_builtin_models
+        opts.codeql_models = not getattr(args, "no_codeql_models", False)
+        opts.codeql_sources = getattr(args, "codeql_sources", False)
+        opts.include_minified = getattr(args, "include_minified", False)
+        opts.routes = not getattr(args, "no_routes", False)
+        opts.profile = getattr(args, "profile", "default")
+    return opts
 
 
 def _triage_setup(args, argv):

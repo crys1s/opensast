@@ -758,6 +758,12 @@ then the AI-only leads. JSON has `triage` on each finding plus `triage` and `tri
 top. SARIF puts the annotation in `properties.opensast.triage` and never in `suppressions`,
 which upload actions may dismiss automatically.
 
+## Use from a coding agent (MCP)
+
+`opensast mcp [FOLDER]` is a Model Context Protocol server for Claude Code, Codex, Cursor, Gemini CLI, VS Code and other clients. The agent
+scans, reads findings with their data flow and records verdicts; OpenSAST calls no model itself. `opensast scan --agent-verdicts` shows those
+verdicts in any report. Setup, tools and limits: [docs/MCP.md](docs/MCP.md).
+
 ## Comparing with Semgrep
 
 `opensast compare` reads an OpenSAST report (JSON or HTML) and Semgrep's output (`--json` or `--sarif`) and
