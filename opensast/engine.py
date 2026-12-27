@@ -12,14 +12,14 @@ from typing import Dict, Iterable, List, Optional, Set
 
 from . import progress
 from . import components, inline_scripts
-from .analyzers import auth_patterns
+from .analyzers import auth_patterns, built_calls
 from . import secrets
 from .secrets.detectors import NON_PRODUCTION_PATH, Detector
 from .grouping import entries
 from .analyzers import config_analyzer, deps
 from .analyzers.generic_analyzer import GenericAnalyzer
 from .analyzers.languages import BY_EXTENSION
-from .analyzers.python_analyzer import PYTHON_ENGINES, PythonProject
+from .analyzers.python_analyzer import ONE_SEGMENT, PYTHON_ENGINES, PythonProject
 from .ir.lower_java import TreeSitterMissing
 from . import record
 from . import rules
@@ -582,6 +582,7 @@ def _scan(root: str, opts: ScanOptions) -> ScanResult:
                     ts.add_file(rel, text)
                     keep = getattr(ts, "KEEP_PATTERNS", False)  # Ruby: even for rules the engine tracks
                     found = [f for f in found if keep or f.rule.id not in ts.replaces]
+                    found += built_calls.find(rel, text, BY_EXTENSION.get(ext) or BY_EXTENSION["." + lang])
                 raw.extend(found)
             if not opts.secrets_only and os.path.splitext(full)[1].lower() in inline_scripts.EXTS:
                 js = inline_scripts.extract(text)            # DOM flows in the page's own <script> blocks
@@ -732,6 +733,9 @@ _CI_FILE = re.compile(r"(?:^|/)(?:\.github/workflows|\.circleci|\.gitlab)/|(?:^|
                       r"bitbucket-pipelines|\.drone|appveyor)\.ya?ml$", re.I)
 
 
+_COMMENT_LINE = re.compile(r"\s*(?://|\*|/\*|<!--)")
+
+
 def _demote_sample_secret(f: Finding) -> None:
     """A password or key matched by its name in tests, samples, documentation or a commented-out line
     is listed, but at LOW: it is seldom a live credential and should not fail a build. A provider's
@@ -743,9 +747,11 @@ def _demote_sample_secret(f: Finding) -> None:
         return
     if f.rule.id not in ("SAST-SECRET-001", "SAST-SECRET-004") or f.extra.get("verification") == "verified":
         return
-    why = "in a commented-out line" if f.extra.get("commented") else \
+    why = "in a commented-out line" if f.extra.get("commented") or _COMMENT_LINE.match(f.snippet) else \
         "in test, sample or documentation code" if NON_PRODUCTION_PATH.search(path) else \
-        "the value asks to be replaced" if f.rule.id == "SAST-SECRET-001" and f.extra.get("fill_in") else \
+        "the value asks to be replaced" if f.rule.id == "SAST-SECRET-001" and \
+        (f.extra.get("fill_in") or "masked" not in f.extra and any(secrets.FILL_IN.search(m.group(2)) for m in _QUOTED.finditer(f.snippet))) else \
+        "a development database on this machine" if f.extra.get("own_machine") else \
         "a throw-away database in CI" if _CI_FILE.search(path) and \
         (f.rule.id == "SAST-SECRET-004" or re.search(r"@(?:localhost|127\.0\.0\.1)\b", f.snippet)) else ""
     if why:
@@ -756,12 +762,51 @@ def _demote_sample_secret(f: Finding) -> None:
 # Code that never runs in production: test folders and files as each language names them, and development settings.
 _TEST_CODE = re.compile(
     r"(?:^|/)(?:tests?|__tests__|specs?|testdata|fixtures|__mocks__|e2e|cypress|[\w.\-]*(?:Tests?|\.tests?))/|"
-    r"(?:^|/)(?:test_[^/]*\.py|conftest\.py|[^/]+_(?:test|spec)\.(?:go|py|rb|exs?)|[^/]+\.(?:test|spec|e2e)\.\w+|"
+    r"(?:^|/)(?:test_[^/]*\.py|tests\.py|conftest\.py|[^/]+_(?:test|spec)\.(?:go|py|rb|exs?)|[^/]+\.(?:test|spec|e2e)\.\w+|"
     r"[^/]*[a-z0-9]Tests?\.(?:java|kt|cs|php))$|"
     r"(?:^|/)config/environments/(?:test|development)\.\w+$|(?:^|/)appsettings\.Development\.json$")
 
 
 _EXAMPLE_CODE = re.compile(r"(?:^|/)(?:_?examples?|samples?|demos?)/", re.I)
+
+
+# ``x = parse(x)`` enters a function and comes back. A value that comes back out of functions it never entered was mixed there with
+# what other callers put in (a cache, a shared object), and has usually lost its connection to the client. Of 40 judged findings with
+# such a return none was real, of 189 without one 16 were (26 December 2026). One or two are also how helpers that read the
+# request look, so only three or more hide a finding.
+UNMATCHED_RETURNS = 3
+_ENTERED = re.compile(r"passed as '.*' to (.+)\(\)$")
+_CAME_BACK = re.compile(r"returned from (.+)\(\)$")
+
+
+def _doubt_wandering_flows(f: Finding) -> None:
+    if f.rule.category == "secrets":
+        return
+    entered: Dict[str, int] = {}
+    returns = unmatched = 0
+    for s in f.trace:
+        m = _ENTERED.match(s.message)
+        if m:
+            entered[m.group(1)] = entered.get(m.group(1), 0) + 1
+            continue
+        m = _CAME_BACK.match(s.message)
+        if m:
+            returns += 1
+            if entered.get(m.group(1)):
+                entered[m.group(1)] -= 1
+            else:
+                unmatched += 1
+    if returns >= 2:
+        f.confidence = Confidence.LOW
+    if unmatched >= UNMATCHED_RETURNS:
+        f.extra["tier"] = "coverage"
+
+
+def _rate_one_segment(f: Finding) -> None:
+    """A part of the URL that cannot hold a slash can at worst be ``..``: one folder up, not any file."""
+    if f.rule.id == "SAST-PATH-001" and f.trace and f.trace[0].message.endswith(ONE_SEGMENT) and f.severity > Severity.MEDIUM:
+        f.severity = Severity.MEDIUM
+        f.message = f"{f.message} Rated MEDIUM: the value is one part of the URL and cannot contain a slash, so at worst it is '..'."
 
 
 def _demote_test_code(f: Finding) -> None:
@@ -830,6 +875,8 @@ def _triage(raw: List[Finding], sources: Dict[str, List[str]], opts: ScanOptions
         _refine_rule(f)
         _demote_sample_secret(f)
         _demote_test_code(f)
+        _doubt_wandering_flows(f)
+        _rate_one_segment(f)
         _rate_by_context(f, sources, helpers)
         record.settle(f)
     # 1. de-duplicate: keep the most confident finding per (rule, file, line)
@@ -849,7 +896,7 @@ def _triage(raw: List[Finding], sources: Dict[str, List[str]], opts: ScanOptions
     # 3. filters
     out = []
     for f in findings:
-        if f.rule.tier == "coverage" and not opts.coverage_rules:
+        if (f.rule.tier == "coverage" or f.extra.get("tier") == "coverage") and not opts.coverage_rules:
             continue
         if opts.enabled_rules and f.rule.id not in opts.enabled_rules and f.rule.name not in opts.enabled_rules:
             continue

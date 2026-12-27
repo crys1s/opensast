@@ -4,6 +4,24 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## 27 December 2026: audit of the detection engine
+
+Numbers: `docs/PRECISION.md` ("Audit of 27 December") and `docs/RECALL.md` ("Second round"). **In short: much better on the projects
+the causes came from, nearly unchanged on new ones.**
+
+- **Fixed, each with a safe and a vulnerable twin** (`tests/probes/round5`): `Depends(...)` behind a name, own FastAPI and Django middleware
+  (with its path prefix), own default permission class, `asyncHandler` login checks, SQLAlchemy statements passed through helpers, replies that
+  are not HTML, URL parts that cannot hold a slash, values that only look like secrets.
+- **Flows that wander:** 3 or more returns from functions the flow never entered put it in the coverage tier; 2 lower its confidence
+  (`engine._doubt_wandering_flows`).
+- **New:** `analyzers/built_calls.py` (`SAST-CMDI-002` from a parameter of the enclosing function; the SQL form is coverage tier). It repairs a
+  gap: the `fallback` rules in `languages.py` are not reported for languages the tree-sitter engines took over. Also PHP `eval()` with a
+  variable, `recv_pyobj()`, and FastAPI body models called `request`.
+- **Tried and dropped:** a rule for webhooks accepted without a signature: one hit in 37,794 files, the one it was written from.
+- **Next, in this order:** (1) understand the project's own path and address checks when they return an object or a pair of value and error;
+  (2) parameters of public library functions as entry points; (3) AI triage and review for incomplete defences and logic, which rules cannot see;
+  (4) wrong line numbers for routes of a project's own DRF view set.
+
 ## 26 December 2026: roadmap steps 2 to 12
 
 Numbers: `docs/PRECISION.md` (set 4) and `docs/RECALL.md`. Status per step: `docs/ROADMAP.md`.

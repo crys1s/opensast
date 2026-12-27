@@ -474,6 +474,63 @@ class ChecksInsideTheProject(unittest.TestCase):
         """
         self.assertEqual(self._acl({"a.js": app}), [(5, "SAST-ACL-001")])
 
+    def test_a_wrapped_step_is_judged_by_what_it_does(self):
+        code = ("const express = require('express'); const app = express();\n"
+                "app.post('/login', wrap(async (req, res, next) => { await login(req.body); next(); }), respond);\n"
+                "app.post('/pay', wrap(async (req, res, next) => { if (!req.user) return res.status(401).end(); next(); }), respond);\n")
+        self.assertEqual([False, True], [bool(r.guards) for r in routes.build({"a.js": code}).routes])
+
+    def test_fastapi_tutorial_guard_name(self):
+        code = ("from fastapi import FastAPI, Depends\napp = FastAPI()\n"
+                "@app.post('/x', dependencies=[Depends(get_current_active_user)])\ndef x(): save()\n")
+        self.assertTrue(routes.build({"m.py": code}).routes[0].guards)
+
+    def test_guards_behind_a_name(self):
+        """dependencies=_auth, CurrentUser = Annotated[...] in another module, a middleware that answers 401."""
+        main = ("from fastapi import FastAPI, Depends\nfrom api import books, open_\nfrom api.auth import require_auth\n"
+                "app = FastAPI()\n_auth = [Depends(require_auth)]\n_plain = [Depends(count_visit)]\n"
+                "app.include_router(books.router, prefix='/books', dependencies=_auth)\n"
+                "app.include_router(open_.router, prefix='/open', dependencies=_plain)\n")
+        router = "from fastapi import APIRouter\nfrom api.auth import Caller\nrouter = APIRouter()\n@router.post('/add')\ndef add(): save()\n"
+        more = "@router.delete('/mine')\ndef mine(who: Caller): remove()\n"
+        auth = ("from typing import Annotated\nfrom fastapi import Depends\ndef require_auth(): pass\n"
+                "Caller = Annotated[str, Depends(require_auth)]\n")
+        inv = routes.build({"main.py": main, "api/books.py": router, "api/open_.py": router + more, "api/auth.py": auth})
+        guarded = {r.path: bool(r.guards) for r in inv.routes}
+        self.assertEqual({"/books/add": True, "/open/add": False, "/open/mine": True}, guarded)
+
+    def test_own_django_middleware(self):
+        urls = ("from django.urls import path\nfrom . import views\nurlpatterns = [path('api/save', views.save), path('web/save', views.save)]\n")
+        views = "def save(request):\n    Item.objects.create(n=request.POST['n'])\n"
+        settings = "MIDDLEWARE = (\n    'shop.mw.KeyMiddleware',\n)\n"
+        mw = ("class KeyMiddleware(MiddlewareMixin):\n    def process_request(self, request):\n"
+              "        if not request.path.startswith('/api/'):\n            return\n"
+              "        if not has_key(request.META):\n            return reply({'error': '%s'}, %s)\n")
+        def guarded(code, listed=settings, why="unauthorized"):
+            inv = routes.build({"shop/urls.py": urls, "shop/views.py": views, "shop/settings.py": listed, "shop/mw.py": mw % (why, code)})
+            return {r.path: bool(r.guards) for r in inv.routes}
+        self.assertEqual({"/api/save": True, "/web/save": False}, guarded(401))
+        self.assertEqual({"/api/save": False, "/web/save": False}, guarded(503, why="down for maintenance"))
+        self.assertEqual({"/api/save": False, "/web/save": False}, guarded(401, "MIDDLEWARE = ()\n"))
+
+    def test_fastapi_http_middleware(self):
+        code = ("from fastapi import FastAPI\napp = FastAPI()\n@app.middleware('http')\nasync def check(request, call_next):\n"
+                "    if request.headers.get('Authorization') != TOKEN:\n        return JSONResponse(status_code=%s, content={})\n"
+                "    return await call_next(request)\n@app.post('/x')\ndef x(): save()\n")
+        self.assertTrue(routes.build({"m.py": code % "status.HTTP_401_UNAUTHORIZED"}).routes[0].guards)
+        self.assertFalse(routes.build({"m.py": code % "503"}).routes[0].guards)
+
+    def test_read_only_viewset_and_own_default_permission(self):
+        urls = "from rest_framework import routers\nfrom .views import V\nr = routers.DefaultRouter()\nr.register('v', V)\nurlpatterns = r.urls\n"
+        views = "from rest_framework import viewsets\nclass V(viewsets.%s):\n    queryset = 1\n"
+        settings = "REST_FRAMEWORK = {'DEFAULT_PERMISSION_CLASSES': ('%s',)}\n"
+        def verbs(kind): return {r.method for r in routes.build({"a/urls.py": urls, "a/views.py": views % kind}).routes}
+        self.assertEqual({"GET"}, verbs("ReadOnlyModelViewSet"))
+        self.assertIn("DELETE", verbs("ModelViewSet"))
+        for cls, ok in (("shop.permissions.ShopPermission", True), ("rest_framework.permissions.AllowAny", False)):
+            inv = routes.build({"a/urls.py": urls, "a/views.py": views % "ModelViewSet", "settings.py": settings % cls})
+            self.assertEqual(ok, all(r.guards for r in inv.routes), cls)
+
     def test_fastapi_dependency(self):
         api = """
             from fastapi import FastAPI, Depends, HTTPException

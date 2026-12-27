@@ -69,7 +69,7 @@ label = "res.location()"
 
 [[sink]]
 types = ["express.Response"]
-methods = ["sendFile", "download", "sendfile", "attachment"]
+methods = ["sendFile", "download", "sendfile"]
 args = [0]
 category = "path"
 label = "res.{method}()"

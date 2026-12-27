@@ -54,7 +54,7 @@ _NOT_CREDENTIAL_WORDS = frozenset(
     "factory generator store storage cookie icon button link status state rule rules requirements scope issuer algorithm "
     "min max lifetime interface event action controller view page route screen dialog modal description help tooltip "
     "schema model entity dto request response alphabet charset chars characters wordlist env success succeeded failed failure "
-    "changed source method root dir directory folder".split())
+    "changed source method root dir directory folder scheme".split())
 _FIRST_WORDS = frozenset("kind type field input label".split())       # KindPassword = "password": a member of an enumeration
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 
@@ -79,11 +79,27 @@ def is_path(value: str) -> bool:
     return bool(_PATH.match(value.strip()))
 
 
+# .append("token=").append(x): the quotes closed one text and opened the next; "PASSWORD={$new}": filled in when it runs
+_SWALLOWED_CODE = re.compile(r"^\)?\s*\.\s*\w+\(|\{\$\w|\$\{\w")
+_NAMESPACED_TEXT = re.compile(r"[a-z]\w*:[a-z]+(?:[A-Z][a-z]+)+")       # 'shop:enterPassword': the key of a translated text
+
+
+def says_its_own_key(key: str, value: str) -> bool:
+    """``"openai_api_key": "openai"``: the value only names whose key it is. A password equal to a word of its name
+    (ADMIN_PASSWORD = "admin") is a real one, and so is anything with a digit."""
+    v = value.lower()
+    return bool(re.fullmatch(r"[a-z]{4,}", v)) and not re.search(r"pass|pwd", key, re.I) and v in re.split(r"[\W_]+", key.lower())
+
+
 def not_a_literal(key: str, value: str) -> bool:
     """The value is a reference, code, a label for people or a rule, not a credential."""
     v = value.strip()
-    if is_path(v) or v in _BROWSER_HINTS:
+    if is_path(v) or v in _BROWSER_HINTS or says_its_own_key(key, v):
         return True
+    if _SWALLOWED_CODE.search(v) or _NAMESPACED_TEXT.fullmatch(v) or v.lower().startswith("anonymous@"):
+        return True
+    if v.startswith("phc_"):
+        return True                                          # a PostHog project key is made to be in the page
     if COMPUTED_VALUE.match(v) or FIELD_RULE.match(v) or v.lower() in ("true", "false", "null", "none"):
         return True
     if re.search(r"\s", v) and _KW.search(v):
@@ -100,6 +116,23 @@ def not_a_literal(key: str, value: str) -> bool:
         return True                                          # 'auth.aria.show_password': the key of a translated text
     # the name a token is stored under: TOKEN_KEY = 'app-authenticationToken'
     return bool(re.search(r"token[_\-.]?key$", key, re.I) and re.search(r"token", v, re.I) and not re.search(r"\d", v))
+
+
+_NAME_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+
+
+def reads_as_name(value: str) -> bool:
+    """``serviceAccount``, ``X-AUTH-TOKEN``, ``homer_v4_token``, ``privacy:metadata:oauth2:token``: two or more words and nothing
+    else, so it names a header, a field or a kind of credential. A random token falls apart into pieces of one or two letters."""
+    if not re.fullmatch(r"_*[A-Za-z][A-Za-z0-9]*(?:[-_.:/][A-Za-z0-9]+)*", value):
+        return False
+    parts = [p for p in re.split(r"[-_.:/]", value) if p and not re.fullmatch(r"v?\d|[A-Z\d]{1,3}", p)]
+    if any(re.search(r"\d(?!$)", p) for p in parts):
+        return False
+    words = [w for p in parts for w in _NAME_WORD.findall(p)]
+    long_ = [w for w in words if len(w) > 2]
+    return len(words) >= 2 and len(words) - len(long_) <= 1 and sum(map(len, long_)) >= 4 * len(long_) and \
+        all(re.search(r"[aeiouy]", w, re.I) or len(w) <= 4 for w in long_)
 
 
 _PAIR = re.compile(r"""^[ \t]*["']?[\w.\-]+["']?[ \t]*(?:=>|[:=])[ \t]*(["'])((?:(?!\1)[^\\\n]|\\.)*)\1[ \t]*[,;]?[ \t\r]*$""", re.M)
@@ -220,6 +253,7 @@ class SecretHit:
     key_name: str = ""               # for generic findings: the variable/key name
     verification: str = "not_checked"   # verified | invalid | unknown | not_checked
     verification_detail: str = ""
+    own_machine: bool = False        # postgresql://app:app@localhost/app
     commented: bool = False          # a keyword match in a line that is commented out
 
     @property
@@ -249,6 +283,8 @@ def _signature_hits(text: str, detectors: Iterable[Detector], decoder: str, base
             if det.name == "Credentials in URL" and (PLACEHOLDER.match(secret) or
                                                      re.search(r"(?i)//user(?:name)?:pass(?:word|wd)?@", m.group(0))):
                 continue
+            url_end = text[m.start():m.end() + 40]
+            own_machine = det.name == "Credentials in URL" and bool(re.search(r"://(\w+):\1@(?:localhost|127\.0\.0\.1)\b", url_end))
             conf = Confidence.HIGH
             if FALSE_POSITIVE_WORDS.search(secret):
                 conf = Confidence.LOW
@@ -262,6 +298,7 @@ def _signature_hits(text: str, detectors: Iterable[Detector], decoder: str, base
             group = "secret" if "secret" in det.pattern.groupindex else 1
             pos = base + (m.start(group) if only_offset is None else only_offset)
             out.append(SecretHit(det, secret, pos, conf, companions, decoder,
+                                 own_machine=own_machine,
                                  commented=det.rule_id == GENERIC and only_offset is None and commented_out(text, pos - base)))
     return out
 
@@ -302,7 +339,7 @@ def _generic_hits(text: str, bare_values: bool) -> List[SecretHit]:
                 continue
             conf = Confidence.MEDIUM
         else:
-            if len(v) < 12 or entropy(v) < 3.2 or " " in v or re.fullmatch(r"[a-z_\-.]+", v):
+            if len(v) < 12 or entropy(v) < 3.2 or " " in v or re.fullmatch(r"[a-z_\-.]+", v) or reads_as_name(v):
                 continue  # random tokens have digits or mixed case; "quoted-string" does not
             conf = Confidence.HIGH if entropy(v) > 4.0 else Confidence.MEDIUM
         if FALSE_POSITIVE_WORDS.search(v):

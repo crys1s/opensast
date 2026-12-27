@@ -471,6 +471,9 @@ class PHPFunctionAnalysis(JavaFunctionAnalysis):
                 return t.sanitize({"code"}, ("var_export() writes a PHP literal", self.m.path, ins.line)) if m == "var_export" else t
             if m in ("echo", "print", "exit", "die") and self.is_json_page() and self.from_json(ins.args[0]):
                 return None
+        if m in ("getpathname", "getrealpath", "path", "getpath") and ins.receiver is not None and not ins.args and receiver_t is not None and \
+                re.search(r"->(?:files?|allfiles)\b", receiver_t.origin, re.I):
+            return None                                      # an uploaded file's place on disk: PHP names it, not the client
         if (ins.method or "").lower() in UNTYPED_SQL and arg_t and arg_t[0] is not None and \
                 ins.receiver is not None and not self.p.receiver_type(self.method, ins.receiver, self.types):
             t = arg_t[0]

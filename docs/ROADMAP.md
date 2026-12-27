@@ -49,6 +49,10 @@ real, and the recall round 1 of 23 known flaws. The largest group of missed flaw
 needs a comparison of what similar actions of the project check. The largest group of wrong ones needs judgement about the
 situation, which is what AI triage is for; a first sample is promising.
 
+**Audit of 27 December 2026.** Fixing the causes halved the findings of high impact on the projects they came from (610 to 296) and hardly changed them on 55
+new ones (275 to 264); recall there is 2 of 55, before and after. That confirms the paragraph above: the next gain is unlikely to come from more fixes of single
+causes. It has to come from understanding a project's own checks in general, from treating library parameters as input, and from AI triage.
+
 Judge set 4 by **impact**, not severity: a capped rule can only earn HIGH from the findings it would have rated HIGH.
 `python -m bench.rule_record` turns the verdicts into the record.
 

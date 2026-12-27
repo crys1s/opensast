@@ -15,6 +15,11 @@ What changed for people who use OpenSAST. Development notes are in [docs/NEXT_RU
 - The analysis based on regular expressions is gone. Rust, VB.NET, Web Forms, Razor, Scala, Groovy and ERB are not followed
   from input to use any more; they are still checked for secrets.
 - Large files written by a generator and folders named `vendored` or `third_party` are skipped.
+- Fewer wrong findings: FastAPI dependencies behind a name (`CurrentUser = Annotated[..., Depends(...)]`), the project's own
+  Django middleware and default permission class, login checks wrapped in `asyncHandler`, read-only view sets, SQL built with a
+  query builder in helpers, replies that are not HTML, names and sample texts reported as secrets.
+- `SAST-PATH-001` is MEDIUM when the value is one part of the URL path that cannot contain a slash (`/files/<name>`).
+- Flows that return three or more times from functions they never entered are only in `--profile coverage`.
 - `--review` is another name for `--triage`. The old `--review-*` settings stop the scan and name their replacement.
 
 ### Added
@@ -27,6 +32,10 @@ What changed for people who use OpenSAST. Development notes are in [docs/NEXT_RU
   lists; patterns; replacing every character outside a set; route guards in wrappers, helpers and unnamed middleware.
 - Vue, Svelte and JSP files are read, including what their markup writes unescaped.
 - `SAST-ACL-002` also reports a Rails permission filter that covers the form but not the action that saves it.
+- `SAST-CMDI-002` reports a shell command built from a parameter of the function around it (JavaScript, TypeScript, Java, C#, PHP), also when
+  the scanner cannot see where the function is called from. The same for SQL is in `--profile coverage`.
+- `eval()` with a variable in PHP, and `recv_pyobj()` in Python, which unpickles what the other side sent.
+- FastAPI request bodies declared as a model are outside data also when the parameter is called `request`.
 - Tools of MCP servers (`server.tool`, `registerTool`, `@mcp.tool()`) are entry points for commands, code and SQL.
 
 ### Fixed

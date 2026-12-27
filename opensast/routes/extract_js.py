@@ -58,7 +58,11 @@ def _resolve(rel: str, spec: str, files: Dict[str, _File]) -> Optional[str]:
 
 def _callee_text(code: str, a: int, b: int) -> str:
     text = " ".join(code[a:b].split())
-    return text[:1500] if text.startswith("{") else text[:120]
+    return text[:1500] if text.startswith("{") or _WRAPPED_STEP.match(text) else text[:120]
+
+
+# asyncHandler(async (req, res, next) => ...) between the path and the handler
+_WRAPPED_STEP = re.compile(r"([\w$.]+)\s*\(\s*(?:async\s+)?(?:function\b|\([^()]*\)\s*(?::[^=()]*)?=>|[\w$]+\s*=>)")
 
 
 # { preHandler: [verifyJWT], schema: {...} }: a header called X-Admin in the schema is no guard
@@ -69,12 +73,16 @@ _HOOK = re.compile(r"\b(?:preHandler|onRequest|preValidation|preParsing|beforeHa
 def _guards_in(texts) -> List[str]:
     out = []
     for t in texts:
+        w = _WRAPPED_STEP.match(t)
         if t.startswith("[") and t.endswith("]"):
             out.extend(x.strip() for x in t[1:-1].split(",") if is_guard(x))
         elif t.startswith("{"):
             out.extend(m.group(0)[:80] for m in _HOOK.finditer(t)
                        if (is_guard(m.group(1)) or m.group(0).startswith("auth")) and
                        not re.search(r":\s*(?:false|null|undefined)\b", m.group(0)))
+        elif w and not is_guard(w.group(1)):                 # asyncHandler(async (req, res, next) => {...}): what the function does
+            if refuses_strangers(t):
+                out.append(w.group(1) + "()")
         elif is_guard(t) and not re.match(r"^(?:async\s+)?(?:function\b|\()", t):
             out.append(t.split("(")[0] if t.count("(") and len(t) > 60 else t)
     return out

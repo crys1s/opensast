@@ -91,6 +91,9 @@ class CoverageTier(unittest.TestCase):
         self.assertFalse({r for r, _l, _t in default} & {"SAST-SQLI-001", "SAST-SQLI-002"})
         cov = self.scan(files, "coverage")
         self.assertIn(("SAST-SQLI-001", 3, "coverage"), cov)       # Java: the parameter as a source
+        files["Dao.php"] = "<?php\nfunction drop($db, $id) { $db->query('DELETE FROM items WHERE id = ' . $id); }\n"
+        self.assertNotIn("SAST-SQLI-002", {r for r, _l, _t in self.scan(files, "default")})
+        self.assertIn("SAST-SQLI-002", {r for r, l, _t in self.scan({"Dao.php": files["Dao.php"]}, "coverage")})
         self.assertIn(("SAST-SQLI-002", 4, "coverage"), cov)       # Python: SQL built from a non-constant value
 
     def test_constant_sql_is_not_string_built(self):

@@ -69,12 +69,12 @@ class Inventory:
 # A middleware, decorator, filter or attribute name that authenticates or authorises the caller.
 GUARD_NAME = re.compile(
     r"auth(?!or(?:s|ed|ing)?\b)|login|logged|signed_?in|jwt|passport|protect|permission|perm_|\broles?\b|roles?_?required|"
-    r"req(?:uire)?_?sign_?in|has_?(?:any_?)?role|require\w*role|admin|staff|superuser|is_?(?:user|member|owner)\b|requir\w*user|current_?user|"
+    r"req(?:uire)?_?sign_?in|has_?(?:any_?)?role|require\w*role|admin|staff|superuser|is_?(?:user|member|owner)\b|requir\w*user|current_?(?:active_?|verified_?|super_?)?user|"
     r"ensure\w*(?:auth|log|user|sign)|verify_?(?:token|jwt|user|session|auth|id_?token)|check_?(?:token|jwt|auth|log|session|user|perm|role)|"
     r"(?:require|verify|check|validate)_?(?:\w+_)?(?:api|access|admin|auth|service|bearer)_?(?:token|key)|require_?token|token_?required|bearer|api_?key|guard|\bacl\b|authori[sz]|secured|\bcan:|sanctum|is_?authenticated|"
     r"validate_?token|must_?be|only_?admin|PreAuthorize|PostAuthorize|RolesAllowed|IsGranted|Authorize\b|"
     r"user_passes_test|staff_member_required|LoginRequired|PermissionRequired|UserPassesTest|IsAuthenticated|IsAdminUser|"
-    r"DjangoModelPermissions|HasRole|session_?required|require_?session|require_?login|logged_?in", re.I)
+    r"DjangoModelPermissions|HasRole|\bsecure_?(?:fnc?|func(?:tion)?|route|handler|endpoint|middleware)\b|session_?required|require_?session|require_?login|logged_?in", re.I)
 NOT_GUARD = re.compile(
     r"csrf|rate_?limit|ratelimit|limiter|throttle|\bcors\b|helmet|\bsession\s*\(|cookie|body_?parser|express\.(?:json|urlencoded|static)|"
     r"\blogger\b|morgan|compression|multer|upload|guest|optional|AllowAny|IsAuthenticatedOrReadOnly|AllowAnonymous|"
@@ -85,7 +85,7 @@ NOT_GUARD = re.compile(
 _LIMIT_NOTE = re.compile(r"(?<=[a-z0-9])_?(?:no|without|with|and|skip)_?rate_?limit\w*", re.I)
 # A function that turns callers away: the check itself, whatever the function is called.
 TURNS_AWAY = re.compile(r"\.status\(\s*40[13]\b|sendStatus\(\s*40[13]\b|status\s*:\s*40[13]\b|\bstatus(?:Code)?\s*=\s*40[13]\b|"
-                        r"throw\(\s*40[13]\b|HTTPException\(\s*(?:status_code\s*=\s*)?(?:status\.HTTP_)?40[13]|abort\(\s*40[13]|"
+                        r"throw\(\s*40[13]\b|\bstatus_code\s*=\s*(?:status\.HTTP_)?40[13]|HTTPException\(\s*(?:status_code\s*=\s*)?(?:status\.HTTP_)?40[13]|abort\(\s*40[13]|"
                         r"\bPermissionDenied\b|\bNotAuthenticated\b|new\s+(?:Unauthori[sz]ed|Forbidden)\w*\(|"
                         # the project's own reply: fail(c, "forbidden"), .status(auth.status || 401)
                         r"\.status\([^()\n]{0,60}\|\|\s*40[13]\s*\)|"

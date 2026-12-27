@@ -54,7 +54,7 @@ label = "{method}()"
 
 [[sanitizer]]
 # with ENT_QUOTES (the default since PHP 8.1) both quotes become entities
-functions = ["htmlspecialchars", "htmlentities", "esc_html", "esc_attr"]
+functions = ["htmlspecialchars", "htmlentities", "esc_html", "esc_attr", "esc_textarea"]
 safe_for = ["xss", "header"]
 escapes = ["'", "\""]
 

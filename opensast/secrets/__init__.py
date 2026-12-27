@@ -159,6 +159,8 @@ def to_finding(loc: Located) -> Finding:
         extra["commented"] = True
     if FILL_IN.search(h.secret):
         extra["fill_in"] = True
+    if h.own_machine:
+        extra["own_machine"] = True
     if h.verification_detail:
         extra["verification_detail"] = h.verification_detail
     if h.decoder != "plain":

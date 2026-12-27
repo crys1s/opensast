@@ -187,12 +187,16 @@ FALSE_POSITIVE_WORDS = re.compile(
     r"goes_?-?here|not-a-secret|random_?chars|"
     r"insert|replace|test(?:ing)?key|default|development|demo", re.I)
 # A value that asks to be replaced: rated LOW (engine._demote_sample_secret).
-FILL_IN = re.compile(r"example|placeholder|dummy|change_?-?(?:me|this|it)|your[_\-]|redacted|goes_?-?here|replace_?-?me", re.I)
+FILL_IN = re.compile(r"example|placeholder|dummy|change_?-?(?:me|this|it)|your[_\-]|redacted|goes_?-?here|replace_?-?me|"
+                     r"\b(?:my|mock|some|no)[_\- ]?(?:secret|password|key|token)|should have a secret|^\[\w+\]$|"
+                     # the samples of RFC 6749 and jwt.io, copied into documentation everywhere
+                     r"czZCaGRSa3F0Mzpn|eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9l", re.I)
 # Generic (keyword = value) hits in these places are usually sample values.
 NON_PRODUCTION_PATH = re.compile(
     r"(?:^|/)(?:docs?|_?examples?|samples?|demos?|tests?|__tests__|testing|testsuite|specs?|fixtures?|testdata|e2e|"
     r"cypress|playwright|stories|mocks?|__mocks__|benchmarks?|\.devcontainer|[\w.]*(?:\.|unit|integration|functional)tests?)/|"
-    r"(?:^|/)(?:test_[^/]*|conftest\.py|[^/]*_test\.\w+|[^/]*[.\-](?:test|spec|stories|e2e)s?\.\w+|cypress\.config\.\w+|"
+    r"(?:^|/)settings/(?:ci|local|local_?dev|dev|development)\.py$|"
+    r"(?:^|/)(?:test_[^/]*|tests\.py|conftest\.py|[^/]*_test\.\w+|[^/]*[.\-](?:test|spec|stories|e2e)s?\.\w+|cypress\.config\.\w+|"
     r"[^/]*\.(?:md|rst|txt|example|sample|template|dist)|[^/]*[.\-_](?:example|sample|template|demo)s?(?:\.\w+)?)$", re.I)
 
 

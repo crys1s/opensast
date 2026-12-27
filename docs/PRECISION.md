@@ -33,6 +33,22 @@ The causes found in sets 1 and 2 were fixed before the next set was drawn. After
 good (412 down to 22, 113 to 29, nothing real lost), and the next unseen set did not. **A set that was used for
 fixing says nothing about new code.**
 
+## Audit of 27 December
+
+The causes of wrong findings were collected on 93 project trees, fixed, and the frozen scanner was then run on projects never used before.
+Only the number of findings with a high impact is compared; **these findings were not judged one by one**, so this is not a new precision figure.
+
+| Findings of high impact | Before | After |
+|---|---|---|
+| 93 trees the causes came from | 610 | 296 (-51%) |
+| **45 new projects** | 225 | **215 (-4%)** |
+| **10 more new projects, after the last additions** | 50 | **49** |
+
+On the 79 judged projects no real finding was lost. One project holds 133 of the 215. 66 of those came from a Django middleware the scanner did
+not recognise; with that fixed the 45 have 150, but by then they had been used for fixing and no longer count.
+
+The lesson is the one of the sets below: a fix helps the few projects that have that cause, and the next project has another one.
+
 ## How it was measured
 
 - Sets 1 and 2: 15 public repositories each, drawn at random from GitHub search (fixed seeds, by language, 150 to 4,000 stars,

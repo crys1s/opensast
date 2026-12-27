@@ -331,6 +331,23 @@ class NamedCredentials(unittest.TestCase):
         for v in ("/aB3dE5fG7hJ9kL1mN3/pQ5rS7tU9vW1x==", "/hunter2", "a1b2/c3d4/e5f6"):
             self.assertFalse(is_path(v), v)
 
+    def test_names_are_not_tokens_and_tokens_are_not_names(self):
+        from opensast.secrets.scanner import reads_as_name
+        for v in ("serviceAccount", "X-AUTH-TOKEN", "homer_v4_token", "privacy:metadata:backpackoauth2:token", "invalidUserToken",
+                  "X-A2A-Notification-Token", "tokenExpirationTime", "doorkeeper/token_info"):
+            self.assertTrue(reads_as_name(v), v)
+        for v in ("8GaQIu3lOSdqYoDHi9cR8IZ4pvuMH8ya", "kJdGhTeWqZxVbNmLp", "phc_hgJkUVJFYtmaJqrvf6CYN67TIQ8yhXAkWzUn9AMU4yX",
+                  "aGVsbG8gd29ybGQgdGhpcw", "sk-live-9f8e7d6c5b4a", "JlE5Jldo5Jibnk5O5hTx6XVqsJu4WJ26", "qwRtYpSdFgHjKl"):
+            self.assertFalse(reads_as_name(v), v)
+
+    def test_whose_key_it_is_is_not_the_key(self):
+        from opensast.secrets.scanner import not_a_literal
+        for k, v in (("openai_api_key", "openai"), ("credential", ").append(entry)"), ("MAIL_PASSWORD", "x{$request->pw}"),
+                     ("password", "shop:enterPassword")):
+            self.assertTrue(not_a_literal(k, v), v)
+        for k, v in (("ADMIN_PASSWORD", "admin"), ("openai_api_key", "9f8e7d6c5b4a3f2e1d"), ("db_password", "Tr0ub4dor-9")):
+            self.assertFalse(not_a_literal(k, v), v)
+
     def test_a_token_that_says_token_is_still_one(self):
         from opensast.secrets.scanner import not_a_literal
         self.assertFalse(not_a_literal("ADMIN_TOKEN", "admin_access_token_highly_sensitive"))    # PyGoat
@@ -346,6 +363,12 @@ class NamedCredentials(unittest.TestCase):
                               "src/old.js": "// password: 'Tr0ub4dor-9'\n",
                               "src/__tests__/hook.js": "const s = 'whsec" + "_V1StGXR8Z5jdHi6BmyTq9pLwE3fKcN2a';\n",
                               "src/hook.js": "const s = 'whsec" + "_V1StGXR8Z5jdHi6BmyTq9pLwE3fKcN2b';\n",
+                              "src/doc.js": "/**\n * clientSecret: 'Tr0ub4dor-9',\n */\n",
+                              "src/oauth.js": "const o = { clientSecret: 'Tr0ub4dor-9' };\n",
+                              "src/mock.js": "const o = { clientSecret: 'my-secret' };\n",
+                              "shop/tests.py": "password = 'Tr0ub4dor-9'\n",
+                              "src/dev.py": "U = 'postgresql://shop:shop@localhost:5432/shop'\n",
+                              "src/live.py": "U = 'postgresql://shop:Tr0ub4dor9@db.internal:5432/shop'\n",
                               "ops/run.mjs": "const root = process.env.APP_SECRET_ROOT || '/srv/app/secrets';\n",
                               "ops/key.mjs": "const key = process.env.APP_SECRET || 'keyboard-cat';\n",
                               "tests/key.js": "const k = 'AKIA" + "Q3EGRSMXV7LHZK2N';\n"}.items():
@@ -357,6 +380,8 @@ class NamedCredentials(unittest.TestCase):
                    if f.rule.id.startswith("SAST-SECRET")}
         self.assertEqual({k: got.get(k) for k in ("src/db.js", "src/db.spec.js", "examples/db.js", "src/old.js")},
                          {"src/db.js": "HIGH", "src/db.spec.js": "LOW", "examples/db.js": "LOW", "src/old.js": "LOW"})
+        self.assertEqual([got.get(k) for k in ("src/doc.js", "src/mock.js", "shop/tests.py", "src/dev.py")], ["LOW"] * 4)
+        self.assertTrue({got.get("src/oauth.js"), got.get("src/live.py")} <= {"HIGH", "CRITICAL"}, got)
         self.assertEqual(jwt, {"ops/key.mjs"})
         self.assertEqual((got["src/__tests__/hook.js"], got["src/hook.js"]), ("LOW", "CRITICAL"))
         self.assertIn(got.get("tests/key.js"), ("HIGH", "CRITICAL"))      # a provider's key counts everywhere

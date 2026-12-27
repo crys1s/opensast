@@ -290,6 +290,7 @@ PHP = LangSpec(
         P(rx(r"CURLOPT_SSL_VERIFY(?:PEER|HOST)\s*,\s*(?:false|0)\b", I), "SAST-CRYPTO-004", "cURL TLS verification disabled."),
         P(rx(r"(?<![\w:>$])(?<!function )unserialize\s*\((?![^)]*allowed_classes)"), "SAST-DESER-002", "unserialize() without allowed_classes.", C.MEDIUM),
         P(rx(r"`[^`\n]*\$\w+[^`\n]*`"), "SAST-CMDI-002", "Backtick shell execution with a variable.", view="masked"),
+        P(rx(r"(?<![\w>$:\\])eval\s*\(\s*(?=[^;\n]*\$\w)"), "SAST-CODE-002", "eval() on a dynamic expression.", C.MEDIUM),
         P(rx(r"\bpreg_replace\s*\(\s*['\"](.).*?\1[a-zA-Z]*e[a-zA-Z]*['\"]"), "SAST-CODE-002", "preg_replace /e modifier evaluates code."),
         P(rx(r"display_errors['\"]\s*,\s*['\"]?(?:1|on|true)", I), "SAST-CONF-001", "display_errors enabled.", C.MEDIUM),
     ],

@@ -359,6 +359,18 @@ PARSED_ANNOTATIONS = {"bool", "UUID", "UUID1", "UUID3", "UUID4", "UUID5", "date"
 _WRAPPERS = {"Optional", "Annotated", "List", "list", "Set", "set", "Sequence", "Tuple", "tuple"}
 
 
+ONE_SEGMENT = " (one part of the URL, without a slash)"
+
+
+def is_one_segment(fn, param: str) -> bool:
+    """``/files/{name}`` (FastAPI) and ``/files/<name>`` (Flask) match the decoded URL up to the next slash; ``{name:path}``
+    and ``<path:name>`` take slashes too."""
+    paths = [a.value for d in fn.decorator_list if isinstance(d, ast.Call) for a in d.args[:1] + [k.value for k in d.keywords if k.arg in ("path", "rule")]
+             if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+    one = re.compile(r"\{%s\}|<(?:string(?:\([^)]*\))?:)?%s>" % (re.escape(param), re.escape(param)))
+    return bool(paths) and all(one.search(p) for p in paths)
+
+
 def route_value_kind(fn, param: str, m: "ModuleInfo") -> str:
     """What the framework makes of a route parameter before the handler sees it: "number",
     "parsed" (a UUID, a date, an enum constant: no free text) or "text".
@@ -815,6 +827,12 @@ class FunctionAnalysis:
         if s.receiver is not None and not (isinstance(c.func, ast.Attribute) and
                                            re.search(s.receiver, dotted(c.func.value) or "")):
             return False
+        if s.category == "xss":
+            kind = kwarg(c, "content_type") or kwarg(c, "mimetype") or kwarg(c, "media_type")
+            if isinstance(kind, ast.Constant) and isinstance(kind.value, str) and re.match(
+                    r"(?:application/(?:[\w.+-]*json|octet-stream|pdf|zip|javascript)|text/(?:plain|csv|javascript|css|event-stream))\b",
+                    kind.value.strip(), re.I):
+                return False                         # HttpResponse(json.dumps(x), content_type="application/json"): not a page
         if s.condition == "logger" and not (isinstance(c.func, ast.Attribute) and
                                             LOGGER_NAME.search(dotted(c.func.value) or "")):
             return False
@@ -975,9 +993,40 @@ class PythonProject:
             self._names = {i.node.name for i in self.functions if not i.is_method}
         return name in self._names
 
+    def is_body_model(self, fn, param: str) -> bool:
+        """``request: CreateUserRequest``, a class of the project with fields: the client's body, not the framework's request."""
+        arg = next((a for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs if a.arg == param), None)
+        name = (dotted(arg.annotation) or "").rsplit(".", 1)[-1] if arg is not None and arg.annotation is not None else ""
+        if not name:
+            return False
+        if getattr(self, "_models_for", None) != len(self.modules):
+            self._models_for, self._models = len(self.modules), {
+                c.name for m in self.modules for c in m.tree.body if isinstance(c, ast.ClassDef) and
+                any(isinstance(n, ast.AnnAssign) for n in c.body) and
+                not any((dotted(b) or "").rsplit(".", 1)[-1] in ("Request", "HttpRequest", "HTTPConnection") for b in c.bases)}
+        return name in self._models
+
+    def alias_dependency(self, fn, param: str) -> Optional[ast.Call]:
+        """``user: CurrentUser`` where some module says ``CurrentUser = Annotated[User, Depends(get_current_user)]``."""
+        if getattr(self, "_aliases_for", None) != len(self.modules):
+            self._aliases_for, self._dependency_aliases = len(self.modules), {}
+            for mod in self.modules:
+                for n in mod.tree.body:
+                    if isinstance(n, (ast.Assign, ast.AnnAssign)) and isinstance(n.value, ast.Subscript) and \
+                            (dotted(n.value.value) or "").rsplit(".", 1)[-1] == "Annotated":
+                        call = next((c for c in ast.walk(n.value) if isinstance(c, ast.Call) and
+                                     (dotted(c.func) or "").rsplit(".", 1)[-1] in ("Depends", "Security")), None)
+                        for t in n.targets if isinstance(n, ast.Assign) else [n.target]:
+                            if isinstance(t, ast.Name):
+                                same = t.id not in self._dependency_aliases
+                                self._dependency_aliases[t.id] = call if same else None        # one name, two meanings: unknown
+        arg = next((a for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs if a.arg == param), None)
+        name = (dotted(arg.annotation) or "").rsplit(".", 1)[-1] if arg is not None and arg.annotation is not None else ""
+        return self._dependency_aliases.get(name)
+
     def injected(self, fn, param: str, m: "ModuleInfo") -> bool:
         """``db = Depends(get_db)``: made by the application, not sent by the client."""
-        call = declared_with(fn, param, ("Depends", "Security"))
+        call = declared_with(fn, param, ("Depends", "Security")) or self.alias_dependency(fn, param)
         if call is None or not call.args:
             return False                                    # Depends() on a class: its fields come from the request
         name = (dotted(call.args[0]) or "").rsplit(".", 1)[-1]
@@ -1208,13 +1257,14 @@ class PythonProject:
                     env[attr] = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1, f"source: {label}"),))
             if info.is_route:
                 for p in info.params:
-                    if p in ("self", "cls", "request", "req"):
+                    if p in ("self", "cls") or p in ("request", "req") and not self.is_body_model(node, p):
                         continue
                     label = f"route parameter '{p}'"
                     kind = route_value_kind(node, p, m)
                     if kind == "parsed" or self.injected(node, p, m):
                         continue
-                    t = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1, f"source: {label}"),))
+                    t = Taint(label, (TraceStep(m.path, node.lineno, node.col_offset + 1, f"source: {label}" +
+                                                (ONE_SEGMENT if is_one_segment(node, p) else "")),))
                     declared = declared_pattern(node, p)
                     if declared:
                         t = t.sanitize(declared, ("the pattern declared for the parameter", m.path, node.lineno))
@@ -1493,6 +1543,8 @@ class PatternChecker(ast.NodeVisitor):
                 "marshal.loads", "marshal.load", "jsonpickle.decode", "shelve.open",
                 "yaml.unsafe_load", "pandas.read_pickle")):
             self.add("SAST-DESER-002", c, f"{q}() can execute arbitrary code on malicious input.")
+        if attr == "recv_pyobj":
+            self.add("SAST-DESER-002", c, "recv_pyobj() unpickles what the other side sent, which can execute code; use recv_json().")
         if q in ("yaml.load", "yaml.load_all"):
             loader = kwarg(c, "Loader") or (c.args[1] if len(c.args) > 1 else None)
             if loader is None or "Safe" not in (dotted(loader) or ""):

@@ -31,6 +31,16 @@ the scanner points at the right line but does not recognise the check that was a
 | Redirect | 2 | 1 | 0 | Found: an allowed address compared with `startsWith` |
 | Upload, server-side request | 2 | 0 | 0 | A field type and an address range missing from an existing check |
 
+## Second round, 27 December 2026
+
+Published flaws in 55 projects that were never used before, with the scanner before and after the engine audit. **Both found 2 of 55 (4%)**: a search
+term put into SQL text and a setting put into a shell command, both at MEDIUM. As above, only a finding that names the flaw itself counts.
+70 were drawn; the other 15 could not be downloaded.
+
+Why the others were missed: most are a defence with a gap (an HTML cleaner, an address filter) or a flaw inside a library, where no request is
+in sight. Three were of an ordinary kind and led to additions (a shell command built from a parameter, `eval()` in PHP, `recv_pyobj()`). They are found
+now, and do not count, because the rules were written after reading them.
+
 ## What this means
 
 - **Where it can help:** request data that reaches a query, a command, a path or a page in the same project, and checks known

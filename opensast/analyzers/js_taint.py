@@ -867,7 +867,12 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
                 if isinstance(ins, il.Call) and ins.method in ("setHeader", "set", "header", "type", "contentType",
                                                                "writeHead", "append") and ins.receiver is not None \
                         and self.root(ins.receiver) == response:
+                    values = list(ins.args)                  # and writeHead(200, {"Content-Type": "application/json"})
                     for a in ins.args:
+                        d = self.fn.defs.get(a.name) if isinstance(a, il.Var) else None
+                        if isinstance(d, il.Build) and d.kind == "dict":
+                            values += d.parts
+                    for a in values:
                         v = self.cval(a)
                         if isinstance(v, str) and ("/" in v or v in ("json", "text", "txt")):
                             if "html" in v.lower():

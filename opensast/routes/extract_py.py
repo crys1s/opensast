@@ -6,7 +6,7 @@ import posixpath
 import re
 from typing import Dict, List, Optional, Tuple
 
-from .model import Inventory, Route, is_guard, join_path, MUTATES, turns_away
+from .model import Inventory, Route, is_guard, join_path, MUTATES, refuses_strangers, turns_away, ABOUT_CALLER, NOT_ABOUT_CALLER
 
 _VERBS = ("get", "post", "put", "patch", "delete", "head", "options")
 _VIEWSET_ACTIONS = {"list": "GET", "retrieve": "GET", "create": "POST", "update": "PUT", "partial_update": "PATCH",
@@ -65,6 +65,32 @@ class _Mod:
                 for a in n.names:
                     self.imports[a.asname or a.name.split(".")[0]] = (a.name, "")
         self.fastapi = "fastapi" in text
+        self.mods: Dict[str, "_Mod"] = {}
+        self.values: Dict[str, ast.AST] = {}             # NAME = value at the top of the module
+        for n in tree.body:
+            if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
+                for t in n.targets if isinstance(n, ast.Assign) else [n.target]:
+                    if isinstance(t, ast.Name):
+                        self.values[t.id] = n.value
+
+    def depends(self, node, depth: int = 0) -> List[str]:
+        """Names inside ``Depends(...)``, also behind a name: ``_auth = [Depends(require_auth)]`` and
+        ``CurrentUser = Annotated[User, Depends(get_current_user)]``, in this module or one it imports from."""
+        out = _depends(node)
+        if node is None or depth > 3:
+            return out
+        for c in ast.walk(node):
+            if isinstance(c, ast.Name):
+                if c.id in self.values:
+                    out += self.depends(self.values[c.id], depth + 1)
+                elif c.id in self.imports and self.mods:
+                    m, attr = self.imports[c.id]
+                    f = _module_file(self.mods, self.rel, m) if attr else None
+                    if f and f != self.rel and attr in self.mods[f].values:
+                        out += self.mods[f].depends(self.mods[f].values[attr], depth + 1)
+                    elif f and f != self.rel and attr in self.mods[f].imports:       # re-exported by the package
+                        out += self.mods[f].depends(ast.Name(attr), depth + 1)
+        return list(dict.fromkeys(out))
 
     def guards_with(self, name: str) -> bool:
         """A dependency that checks the caller: its name says so, or its body answers 401 or 403."""
@@ -164,6 +190,8 @@ def _class_routes(mod: _Mod, cls: ast.ClassDef, path: str, line: int, fw: str, e
         acts = dict((m, _VIEWSET_ACTIONS[m]) for m in methods if m in _VIEWSET_ACTIONS)
         if any(_MODEL_VIEWSET.search(b) for b in bases):
             acts = dict(_VIEWSET_ACTIONS, **acts)
+        if any("ReadOnly" in b for b in bases):              # ReadOnlyModelViewSet: list and retrieve, unless written out
+            acts = {k: v for k, v in acts.items() if k in methods or k in ("list", "retrieve")}
         for name, verb in acts.items():
             p = join_path(path, ":pk") if name in ("retrieve", "update", "partial_update", "destroy") else path
             fn = methods.get(name)
@@ -203,12 +231,12 @@ def _flask_fastapi(mod: _Mod, inv: Inventory, routers: Dict[Tuple[str, str], dic
             ctor = _name(node.value.func).split(".")[-1]
             if ctor in ("APIRouter", "Blueprint", "FastAPI", "Flask"):
                 pre = _str(_kw(node.value, "prefix") or _kw(node.value, "url_prefix") or ast.Constant(None)) or ""
-                deps = [d for d in _depends(_kw(node.value, "dependencies")) if mod.guards_with(d)]
+                deps = [d for d in mod.depends(_kw(node.value, "dependencies")) if mod.guards_with(d)]
                 routers[(mod.rel, _name(node.targets[0]))] = {"prefix": pre, "guards": deps, "app": ctor in ("FastAPI", "Flask")}
         if isinstance(node, ast.Call) and _name(node.func).endswith(("include_router", "register_blueprint")) and node.args:
             target = _name(node.args[0])
             pre = _str(_kw(node, "prefix") or _kw(node, "url_prefix") or ast.Constant(None)) or ""
-            deps = [d for d in _depends(_kw(node, "dependencies")) if mod.guards_with(d)]
+            deps = [d for d in mod.depends(_kw(node, "dependencies")) if mod.guards_with(d)]
             inv.py_mounts.append((mod.rel, target, pre, deps))      # type: ignore[attr-defined]
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and \
                 node.func.attr in ("add_get", "add_post", "add_put", "add_patch", "add_delete", "add_route", "add_view"):
@@ -263,15 +291,15 @@ def _flask_fastapi(mod: _Mod, inv: Inventory, routers: Dict[Tuple[str, str], dic
                 ms = ["GET" if verb == "websocket" else verb.upper()]
             others = [x for x in node.decorator_list if x is not d]
             g, pub = _decorator_guards(others)
-            g += [x for x in _depends(_kw(d, "dependencies")) if mod.guards_with(x)]
+            g += [x for x in mod.depends(_kw(d, "dependencies")) if mod.guards_with(x)]
             args = node.args
             for a, default in zip(args.args[len(args.args) - len(args.defaults):], args.defaults):
-                g += [x for x in _depends(default) if mod.guards_with(x)]
+                g += [x for x in mod.depends(default) if mod.guards_with(x)]
             for a in args.args + args.kwonlyargs:
                 if a.annotation is not None:
-                    g += [x for x in _depends(a.annotation) if mod.guards_with(x)]
+                    g += [x for x in mod.depends(a.annotation) if mod.guards_with(x)]
             for default in args.kw_defaults:
-                g += [x for x in _depends(default) if mod.guards_with(x)]
+                g += [x for x in mod.depends(default) if mod.guards_with(x)]
             body, bl = mod.body(node)
             for m in ms:
                 inv.routes.append(Route(m, path or "/", mod.rel, d.lineno, fw, "python", node.name, list(g), pub, body,
@@ -279,6 +307,10 @@ def _flask_fastapi(mod: _Mod, inv: Inventory, routers: Dict[Tuple[str, str], dic
         # Flask before_request hooks that check the caller guard the whole app or blueprint
         for d in node.decorator_list:
             t = _name(d.func if isinstance(d, ast.Call) else d)
+            if t.endswith(".middleware") and isinstance(d, ast.Call) and d.args and _str(d.args[0]) == "http":
+                body, _ = mod.body(node)                     # Starlette and FastAPI: runs before every route
+                if refuses_strangers(body):
+                    inv.py_hooks.append((mod.rel, "*", f"@{t}('http') {node.name}"))   # type: ignore[attr-defined]
             if t.endswith(".before_request") or t.endswith(".before_app_request"):
                 body, _ = mod.body(node)
                 from .model import BODY_AUTH
@@ -367,13 +399,37 @@ def _resolve_view(mod: _Mod, mods: Dict[str, _Mod], node) -> Optional[Tuple[_Mod
     return cands[0] if len(cands) == 1 else None
 
 
+_REFUSES = re.compile(r"return\s+[\w.]+\((?:[^()]|\([^()]*\))*?\b40[13]\s*,?\s*\)|return\s+(?:redirect|HttpResponseRedirect)\([^\n]*login", re.I)
+_ONLY_UNDER = re.compile(r"if\s+not\s+request\.path(?:_info)?\.startswith\(\s*['\"]([^'\"]+)['\"]\s*\)\s*:\s*\n\s*return\b")
+
+
+def _django_middleware(mods: Dict[str, _Mod], routes: List[Route]):
+    """A middleware class of the project, listed in MIDDLEWARE, that answers 401 or 403 or sends the caller to the login page."""
+    listed = {n for m in mods.values() if "MIDDLEWARE" in m.text
+              for block in re.findall(r"\bMIDDLEWARE(?:_CLASSES)?\s*\+?=\s*[\[(]([^\])]*)", m.text)
+              for n in re.findall(r"['\"][\w.]+\.(\w+)['\"]", block)}
+    for m in mods.values():
+        for n in m.tree.body:
+            if not isinstance(n, ast.ClassDef) or n.name not in listed:
+                continue
+            body = "\n".join(m.lines[n.lineno - 1:n.end_lineno])
+            if not (refuses_strangers(body) or _REFUSES.search(body) and ABOUT_CALLER.search(body) and not NOT_ABOUT_CALLER.search(n.name)):
+                continue
+            only = _ONLY_UNDER.search(body)
+            for r in routes:
+                if r.framework in ("django", "drf") and (only is None or r.path.startswith(only.group(1))):
+                    r.guards.append(f"{n.name} ({m.rel})")
+
+
 def _django_globals(mods: Dict[str, _Mod], inv: Inventory):
     for m in mods.values():
         if "MIDDLEWARE" in m.text and re.search(r"LoginRequiredMiddleware|login_required_middleware|"
                                                 r"LoginRequired\w*Middleware", m.text):
             inv.global_guards["django"] = f"LoginRequiredMiddleware ({m.rel})"
         dm = re.search(r"DEFAULT_PERMISSION_CLASSES['\"]\s*:\s*[\[(]([^\])]*)", m.text)
-        if dm and re.search(r"IsAuthenticated\b|IsAdminUser|DjangoModelPermissions", dm.group(1)):
+        own = dm is not None and re.search(r"['\"][\w.]*[Pp]ermission\w*(?:\.\w+)*['\"]", dm.group(1)) and \
+            not re.search(r"AllowAny|rest_framework\.permissions\.IsAuthenticatedOrReadOnly", dm.group(1))   # the project's own class
+        if dm and (own or re.search(r"IsAuthenticated\b|IsAdminUser|DjangoModelPermissions", dm.group(1))):
             inv.global_guards["drf"] = f"DEFAULT_PERMISSION_CLASSES ({m.rel})"
 
 
@@ -384,13 +440,15 @@ def extract(sources: Dict[str, str], inv: Inventory):
             continue
         if not re.search(r"\.route\(|\.(?:get|post|put|patch|delete|api_route)\(|urlpatterns|add_resource|add_url_rule|\.add_\w+\(|"
                          r"APIRouter|Blueprint|View\b|ViewSet|APIView|def\s+(?:get|post)\s*\(|MIDDLEWARE|REST_FRAMEWORK|"
-                         r"before_request|include_router|register_blueprint|HTTPException|\(\s*(?:self\s*,\s*)?request\b", text):
+                         r"before_request|include_router|register_blueprint|HTTPException|\bDepends\(|DEFAULT_PERMISSION|\.middleware\(|\(\s*(?:self\s*,\s*)?request\b", text):
             continue
         try:
             tree = ast.parse(text)
         except (SyntaxError, ValueError, RecursionError):
             continue
         mods[rel] = _Mod(rel, text, tree)
+    for m in mods.values():
+        m.mods = mods
     if any(m.fastapi for m in mods.values()):
         away = {n for m in mods.values() for n, d in m.defs.items() if turns_away(n, "\n".join(m.lines[d.lineno - 1:d.end_lineno]))}
         for m in mods.values():
@@ -406,6 +464,7 @@ def extract(sources: Dict[str, str], inv: Inventory):
         if "urlpatterns" in m.text:
             _django_urls(m, mods, inv, includes)
     _django_globals(mods, inv)
+    _django_middleware(mods, inv.routes[start:])
     mine = inv.routes[start:]
     # router prefixes and dependencies
     for r in mine:
@@ -437,6 +496,8 @@ def extract(sources: Dict[str, str], inv: Inventory):
     for rel, var, why in inv.py_hooks:               # type: ignore[attr-defined]
         info = routers.get((rel, var), {})
         for r in mine:
+            if var == "*" and r.framework == "fastapi" and _same_top(rel, r.file) and why not in r.guards:
+                r.guards.append(why)
             if r.framework.startswith("flask") and (info.get("app") or (r.file == rel and r.var == var)):
                 if why not in r.guards:
                     r.guards.append(why)
@@ -455,6 +516,12 @@ def extract(sources: Dict[str, str], inv: Inventory):
                                                                 r"ratelimit", m.text)), "")
     if flask_lim and not inv.limiter:
         inv.limiter = flask_lim
+
+
+def _same_top(a: str, b: str) -> bool:
+    """In one Python package: the folder of the file with the application holds the other file's folder or its parent does."""
+    up = posixpath.dirname(posixpath.dirname(a))
+    return not up or b.startswith(up + "/")
 
 
 def _bases_of(mods, r: Route) -> List[str]:

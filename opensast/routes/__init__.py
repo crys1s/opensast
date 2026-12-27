@@ -37,7 +37,7 @@ CONFIG_NAMES = re.compile(r"security\.ya?ml$|packages/security\.ya?ml$", re.I)
 _ROUTE_HINT = re.compile(r"route|Route|\.Group\(|\.Mount\(|Mapping|@Path|Servlet|\.get\(|\.post\(|\.put\(|\.delete\(|\.patch\(|urlpatterns|"
                          r"Controller|\.Map(?:Get|Post|Put|Delete|Patch|Group|Methods)|HandleFunc|\.GET\(|\.POST\(|"
                          r"before_action|export\s+(?:async\s+)?function\s+(?:GET|POST|PUT|PATCH|DELETE)|export\s+default|"
-                         r"anyRequest|requestMatchers|antMatchers|pathMatchers|SecurityFilterChain|HttpSecurity|FallbackPolicy|MIDDLEWARE|DEFAULT_PERMISSION_CLASSES|APIRouter|Blueprint|ViewSet|"
+                         r"anyRequest|requestMatchers|antMatchers|pathMatchers|SecurityFilterChain|HttpSecurity|FallbackPolicy|MIDDLEWARE|DEFAULT_PERMISSION_CLASSES|APIRouter|Blueprint|ViewSet|\bDepends\(|"
                          r"APIView|add_resource|add_url_rule|\.use\(|matcher|rateLimit|RateLimit|throttle|limiter|Limiter|"
                          r"\(\s*(?:self\s*,\s*)?request\b|\breq\s*,\s*res\b|gin\.Context|echo\.Context|fiber\.Ctx|"
                          r"http\.ResponseWriter|RouteCollector|function\s+\w+\s*\(\s*(?:Request\s+)?\$request|Lockout|lockout|access_control")

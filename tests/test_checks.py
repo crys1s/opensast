@@ -32,6 +32,41 @@ class Round4(_Twins, unittest.TestCase):
         self.assertEqual(noisy, [])
 
 
+class Round5(_Twins, unittest.TestCase):
+    """A dependency behind a name (CurrentUser = Annotated[...]), a statement that goes through a helper, the place of an uploaded
+    file, res.attachment()."""
+    folder = "round5"
+
+    def test_one_part_of_the_url_is_rated_medium(self):
+        def impact(scan): return [f.potential.name for f in scan.findings if f.file == "segment.py" and f.rule.id == "SAST-PATH-001"]
+        self.assertEqual((["MEDIUM"], ["HIGH"]), (impact(self.safe), impact(self.vuln)))
+
+    def test_safe_twins_are_quiet(self):
+        rules = {f.rule.id for f in self.vuln.findings}
+        noisy = sorted(f"{f.file}:{f.line} {f.rule.id}" for f in self.safe.findings if f.rule.id in rules and f.file != "segment.py")
+        self.assertEqual(noisy, [])
+
+
+class WanderingFlows(unittest.TestCase):
+    """A flow that comes back out of several functions is doubtful; a chain of calls downwards is not."""
+
+    def settled(self, *messages):
+        from opensast import engine, rules
+        from opensast.models import Finding, TraceStep
+        rule = rules.get("SAST-PATH-001")
+        f = Finding(rule, "a.py", 1, 1, "x", "x", rule.severity, engine.Confidence.HIGH,
+                    trace=[TraceStep("a.py", 1, 1, m) for m in messages])
+        engine._doubt_wandering_flows(f)
+        return f.confidence.name, f.extra.get("tier")
+
+    def test_returns_count_and_calls_do_not(self):
+        there, back = "passed as 'x' to f()", "returned from f()"
+        self.assertEqual(("HIGH", None), self.settled(*[there] * 6, back))
+        self.assertEqual(("HIGH", None), self.settled(back, there))
+        self.assertEqual(("LOW", None), self.settled(*[there, back] * 3))
+        self.assertEqual(("LOW", "coverage"), self.settled(there, back, back, back, back))
+
+
 class ToolServers(_Twins, unittest.TestCase):
     """Arguments of an MCP tool call: commands, code and queries built from them count, reading the file they name does not."""
     folder = "mcp"

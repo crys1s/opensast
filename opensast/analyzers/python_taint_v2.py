@@ -1027,6 +1027,12 @@ class FunctionAnalysisV2(Checks, FunctionAnalysis):
             # select(...) that came through the project's own module (from ._shared import *), insert = pg_insert if pg else ...
             made = root in ("select", "insert", "update", "delete") and self.val(ins.args[0]) is None and \
                 not isinstance(self.cval(ins.args[0]), str) and not self.p.has_function(root)
+        if not made and self.project_uses_sqlalchemy():
+            d = self.fn.defs.get(ins.receiver.name) if isinstance(ins.receiver, il.Var) else None
+            made = ins.method in ("values", "where") and isinstance(d, il.Call) and d.method in ("insert", "update", "delete", "select")
+            # query = await _apply_filters(db, query=query, ...): a statement goes in, a statement comes back
+            made = made or ins.receiver is None and self.p.has_function(root) and \
+                any(isinstance(a, il.Var) and self.obj_class.get(a.name) == _BUILT for a in list(ins.args) + [v for _k, v in ins.kwargs])
         if made:
             self.obj_class[ins.dst] = _BUILT
         return made
