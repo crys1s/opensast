@@ -3,6 +3,8 @@
 Measured four times, from 24 to 26 December 2026. The benchmark scores in documentation.md come from apps the rules
 were developed against. This page is the other number: what a team sees when it scans its own code for the first time.
 
+A fifth set followed on 27 December; see "Set 5" below.
+
 **A finding rated HIGH can now be believed; the list as a whole is still mostly wrong. Use OpenSAST in report-only mode.**
 In set 4 a user would have seen 9 HIGH and CRITICAL findings, 8 of them real (89%), all from one rule. That is what rating by
 record does (see below). Underneath, the rules did not get better at judging impact: of the 355 findings with a high
@@ -212,6 +214,29 @@ bringing them back:
 If the four largest mechanisms were gone (own checks, type arguments, labels and names, temporary files: 98 findings)
 and nothing else changed, 48 findings would be left, 6 of them real (13%).
 
+## Set 5: 16 unseen projects, 27 December 2026
+
+866,000 lines. The scanner (`7e13efe`) reported 153 causes of high impact: **4 real, 22 minor, 127 wrong.** Then the main
+causes were fixed, each with a safe and a vulnerable example (`tests/probes/round6`, `test_routes`, `test_secrets`):
+
+| Wrong | Cause | Now |
+|---|---|---|
+| 51 | Words in a translation file, some written as `\uXXXX` | Skipped by the file's name; a real token in it is still reported |
+| 10 | A file name read from a stored record, which the request only picked by its id | The record is not request data; `getFilePath(id)` still is |
+| 10 | Go replies that are plain text by their type or by how they start | Not a page |
+| 11 | A Python helper that returns `redirect(...)` or a finished reply, taken for HTML | Judged where the reply is built |
+| 6 | Laravel groups: `function (): void {`, or a route file that `bootstrap/app.php` loads | The group's login check counts |
+| 4 | Next.js handlers that answer 401, themselves or through a function of the same file | A check, if the handler acts on the answer |
+| 5 | C#: `new StreamReader(request.Body)` as a path, the expiry time of a JWT as a guessable token | Not reported |
+
+On the same 16 projects **97 of the 127 are gone, and all 4 real and 22 minor ones are still reported.** One project took 173 s
+because of a readable webpack bundle; it now takes 25 s. These projects taught the fixes, so this is no forecast for new code: on the 80
+projects of sets 1 to 4, scanned before and after, only 6 more judged wrong findings went away. All 78 real ones there are still reported.
+
+What is left (30): SQL whose changing parts are checked against a list or bound (7), addresses the attacker does not choose (5), replies
+that are not pages or are escaped (5), stored paths in another form (3), database lookups (3), actions that are public on purpose (3), names of
+settings that look like passwords (3), and one other path.
+
 ## Why they were wrong in sets 1 and 2, and what was done
 
 | Findings | Cause | Now |
@@ -257,7 +282,7 @@ project with one file of 10,000 lines. In set 2 it was a JavaScript project with
 
 ## Repeating it
 
-Sets 1 to 4 and the pilot are **spent**: once a rule is changed because of these findings, these projects no longer count as
+Sets 1 to 5 and the pilot are **spent**: once a rule is changed because of these findings, these projects no longer count as
 unseen. Draw new ones with a new seed. The clones, reports and a verdict with a reason per finding are outside
-the repository, in `%USERPROFILE%\opensast-bench\holdout`, `...\holdout2`, `...\holdout3`, `...\holdout3web`, `...\holdout4` and `...\pilot`. They stay there because some
+the repository, in `%USERPROFILE%\opensast-bench\holdout`, `...\holdout2`, `...\holdout3`, `...\holdout3web`, `...\holdout4`, `...\holdout5` and `...\pilot`. They stay there because some
 real findings may be unknown to those projects' maintainers.

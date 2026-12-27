@@ -29,7 +29,8 @@ _LOCALE_PATH = re.compile(r"(?:^|/)(?:locales?|i18n|l10n|lang|langs|languages|tr
 _LOCALE_FILE = re.compile(
     r"(?:^|/)(?:locales?|i18n|l10n|lang|langs|languages|translations?)/(?:[^/]+/)*[^/]+\.(?:ini|json|ya?ml|properties|toml|php|[jt]sx?|xml)$|"
     r"(?:^|/)(?:i18n|l10n|lang|locales?|translations?)(?:[_.\-][\w\-]+)?\.(?:php|[jt]sx?)$|"
-    r"(?:^|/)(?:locales?|messages|strings|translations?)(?:[_.-][a-z]{2,3}(?:[_-][a-z0-9]{2,4})?)?\.(?:ini|json|ya?ml|properties|toml)$|"
+    r"(?:^|/)(?:locales?|messages|strings|translations?|i18n|l10n|lang|languages?|labels)(?:[_.-][a-z]{2,3}(?:[_-][a-z0-9]{2,4})?)?"
+    r"\.(?:ini|json|ya?ml|properties|toml)$|"
     r"\.(?:po|pot|arb|strings|xliff|xlf)$", re.I)
 
 
@@ -38,7 +39,8 @@ def _ui_text(path: str, h: SecretHit) -> bool:
     letters and digits without spaces is still reported, and so is every provider's token."""
     if h.detector.name != "Generic secret" or not _LOCALE_FILE.search(path.replace("\\", "/")):
         return False
-    v = h.secret
+    # a .properties file writes other alphabets as \\u escapes: a word in Russian is not a mix of letters and digits
+    v = re.sub(r"\\u[0-9a-fA-F]{4}", "\u00fc", h.secret)
     return not (len(v) >= 16 and " " not in v and re.search(r"\d", v) and re.search(r"[A-Za-z]", v))
 
 

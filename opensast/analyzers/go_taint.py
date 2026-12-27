@@ -18,6 +18,8 @@ The packs are in ``opensast/packs/go`` (``language = "go"``).
 """
 from __future__ import annotations
 
+import re
+
 from typing import Dict, List, Optional
 
 from ..ir import il
@@ -232,6 +234,51 @@ class GoFunctionAnalysis(JavaFunctionAnalysis):
     def container_call(self, ins: il.Call, arg_t):
         return False, None                                # Go's containers are built-ins (lowered as such)
 
+    def model_sinks(self, ancestors, member: str, arg_t, node, rt, ops=None):
+        if member in ("Write", "WriteString") and rt in RESPONSE_WRITERS and self.not_html(None):
+            return
+        super().model_sinks(ancestors, member, arg_t, node, rt, ops)
+
+    def not_html(self, ins: Optional[il.Call]) -> bool:
+        """The reply is not a page: the function sets another content type before, or sets none and starts its reply with
+        plain words. (Go then looks at the first bytes, and only a reply that starts with a tag is sent as HTML.)"""
+        facts = self.__dict__.get("_reply")
+        if facts is None:
+            kinds, texts = [], []
+            for i in self.fn.instructions():
+                if not isinstance(i, il.Call):
+                    continue
+                args = [self.cval(a) for a in i.args]
+                if i.method in ("Set", "Add") and len(args) == 2 and isinstance(args[0], str) and args[0].lower() == "content-type":
+                    kinds.append(args[1] if isinstance(args[1], str) else "?")
+                elif i.method in ("Write", "WriteString", "Execute", "ExecuteTemplate") or i.method in ("Fprintf", "Fprint", "Fprintln"):
+                    texts.append(i)
+            facts = self._reply = (kinds, texts)
+        kinds, texts = facts
+        if any(isinstance(s, str) and re.search(r"<[a-zA-Z!]", s) for i in texts for s in map(self.cval, i.args)):
+            return False                                     # it does write a page, on this path or another
+        if kinds:
+            return all("html" not in k and "svg" not in k and "xml" not in k and k != "?" for k in kinds)
+        if ins is None or not self.handler():
+            return False
+        starts = [self.cval(i.args[1]) if i.method.startswith("Fprint") and len(i.args) > 1 else None for i in texts]
+        return bool(starts) and all(isinstance(s, str) and re.match(r"[A-Za-z0-9]", s) and "<" not in s for s in starts)
+
+    def handler(self) -> bool:
+        """Called by the server or by code that only passes the request on, not by code that may have begun a page before."""
+        known = self.p.__dict__.setdefault("_handlers", {})
+        if id(self.method) not in known:
+            known[id(self.method)] = id(self.method) not in self.p.called or not self.called_by_a_writer()
+        return known[id(self.method)]
+
+    def called_by_a_writer(self) -> bool:
+        writers = {"Write", "WriteString", "Execute", "ExecuteTemplate", "Fprintf", "Fprint", "Fprintln"}
+        for m in self.p.methods():
+            calls = [i for i in m.fn.instructions() if isinstance(i, il.Call)] if m.fn is not None else []
+            if any(c is self.method for i in calls for c in self.p._calls.get(id(i), ())) and any(i.method in writers for i in calls):
+                return True
+        return False
+
     def library_call(self, ins: il.Call, receiver_t, arg_t):
         if ins.receiver is not None and ins.args:
             pkg = self.p.static_class(self.method, ins.receiver, self.types)
@@ -239,7 +286,7 @@ class GoFunctionAnalysis(JavaFunctionAnalysis):
             if first is not None and self.p.receiver_type(self.method, ins.args[0], self.types) in RESPONSE_WRITERS:
                 for t in arg_t[first:]:
                     if t is not None and "xss" not in t.sanitized and "numeric" not in t.sanitized and \
-                            self.accepts("xss", t):
+                            self.accepts("xss", t) and not self.not_html(ins):
                         self.sink_reached(t, "xss", f"{pkg}.{ins.method}() to the HTTP response", ins.node)
                         break
         t = super().library_call(ins, receiver_t, arg_t)

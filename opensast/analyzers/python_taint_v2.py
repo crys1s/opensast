@@ -60,6 +60,8 @@ MAX_CONST_LEN = 10_000        # longest string or sequence the constant folder w
 _NO = object()                # "not a known constant"
 
 
+# the start of an address that already says which host it leads to: this one, or a named one
+_HOST_FIXED = re.compile(r"/[\w.~%-]|(?:https?:)?//[^/?#\\]+[/?#]", re.I)
 # Sinks whose result is still the input text (a format string, a logged value, a regex
 # pattern), or a number. A call matching any other sink returns its own output.
 PASS_THROUGH_SINKS = {"fmt", "log", "header", "regex", "dos", "alloc", "xss", "redirect"}
@@ -722,7 +724,7 @@ class FunctionAnalysisV2(Checks, FunctionAnalysis):
             self.bind(ins.dst, result)
             self.set_const(ins.dst, self.fold_call(ins, q))
             if self.p.model.HTML_ROUTE_MODULES:
-                if q in self.p.model.RESPONSE_CALLS or \
+                if q in self.p.model.RESPONSE_CALLS or self.answers_itself(ins) or \
                         any(s.category in ("xss", "redirect") and self.sink_applies(s, c) for s in self.p.sinks_for(q, c)):
                     self.consts[ins.dst] = RESPONSE  # a response object, not a string for the view to return
                 elif result is not None and not handled and ins.args and any(
@@ -783,9 +785,13 @@ class FunctionAnalysisV2(Checks, FunctionAnalysis):
         elif isinstance(ins, il.BinOp):
             self.bind(ins.dst, merge(self.val(ins.left), self.val(ins.right)))
             a, b = self.cval(ins.left), self.cval(ins.right)
+            if ins.op == "+":
+                self.stays_on_host(ins, a)
             self.set_const(ins.dst, _safe_binop(ins.op, a, b) if a is not _NO and b is not _NO else _NO)
         elif isinstance(ins, il.Build):
             self.build(ins)
+            if ins.kind == "fstring" and ins.parts:
+                self.stays_on_host(ins, self.cval(ins.parts[0]))
         elif isinstance(ins, il.UnaryOp):
             self.bind(ins.dst, None if ins.op == "not" else self.val(ins.operand))
             v = self.cval(ins.operand)
@@ -808,6 +814,9 @@ class FunctionAnalysisV2(Checks, FunctionAnalysis):
             t = self.val(ins.src)
             self.return_taint = merge(self.return_taint, t)
             value = getattr(ins.node, "value", None)
+            if self.p.model.HTML_ROUTE_MODULES:
+                self.p.__dict__.setdefault("_returns", {}).setdefault(id(self.body), {})[id(ins)] = (
+                    isinstance(ins.src, il.Var) and self.consts.get(ins.src.name) is RESPONSE, ins.src == il.Const(None) or value is None)
             if self.is_route and t is not None and "xss" not in t.sanitized and \
                     isinstance(value, ast.expr) and is_string_building(value):
                 self.sink_reached(t, "xss", "HTTP response body (route return value)", ins.node)
@@ -1275,6 +1284,19 @@ class FunctionAnalysisV2(Checks, FunctionAnalysis):
                     return
                 if flag and taint is not None and s.category in taint.sanitized:
                     self.sink_stopped(taint, s.category, f"{s.describe()} ({what})", ins.node)
+
+    def stays_on_host(self, ins, start):
+        """``"/items/" + x``, ``f"https://shop.example/{x}"``: wherever this text leads, the host is fixed."""
+        t = self.env.get(ins.dst)
+        if t is not None and isinstance(start, str) and _HOST_FIXED.match(start):
+            self.env[ins.dst] = t.sanitize({"redirect"}, ("the address starts with a fixed host or path", self.m.path, ins.line))
+
+    def answers_itself(self, ins: il.Call) -> bool:
+        """A call of a project function that only returns response objects (``return redirect(target)``): its own reply,
+        judged where it is built, and not a string the view returns."""
+        r = self.p.cg.calls.get(id(ins)) if getattr(self.p, "cg", None) is not None else None
+        kinds = list(self.p.__dict__.get("_returns", {}).get(id(r.callee.node.body), {}).values()) if r is not None else []
+        return any(response for response, _ in kinds) and all(response or empty for response, empty in kinds)
 
     def response_body(self, op) -> Optional[il.Operand]:
         """What a view's return value sends as HTML: the value itself, or the first item of a

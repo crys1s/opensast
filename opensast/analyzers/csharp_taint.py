@@ -293,6 +293,14 @@ class CSharpFunctionAnalysis(JavaFunctionAnalysis):
     IDENTITY = {"ConfirmEmailAsync", "ConfirmPhoneNumberAsync", "ResetPasswordAsync", "ChangePasswordAsync", "CheckPasswordAsync",
                 "VerifyUserTokenAsync", "VerifyTwoFactorTokenAsync", "RedeemTwoFactorRecoveryCodeAsync"}
 
+    def is_stream(self, op) -> bool:
+        d = self.fn.defs.get(op.name) if isinstance(op, il.Var) else None
+        while isinstance(d, il.Assign) and isinstance(d.src, il.Var):
+            d = self.fn.defs.get(d.src.name)
+        return isinstance(d, il.LoadAttr) and d.attr in ("Body", "InputStream") and isinstance(d.obj, il.Var) and \
+            (self.p.receiver_type(self.method, d.obj, self.types) or "").rsplit(".", 1)[-1] in (
+                "HttpRequest", "HttpRequestBase", "HttpRequestWrapper", "HttpListenerRequest")
+
     def library_call(self, ins: il.Call, receiver_t, arg_t):
         if ins.method in self.IDENTITY and ins.receiver is not None:
             return None
@@ -308,6 +316,9 @@ class CSharpFunctionAnalysis(JavaFunctionAnalysis):
     def model_sinks(self, ancestors, member: str, arg_t, node, rt, ops=None):
         if ops:
             arg_t = [None if i < len(ops) and self.parameter_bag(ops[i]) else t for i, t in enumerate(arg_t)]
+        if member == "<init>" and rt in ("System.IO.StreamReader", "System.IO.StreamWriter") and ops and arg_t and \
+                arg_t[0] is not None and self.is_stream(ops[0]):
+            arg_t = [None] + list(arg_t[1:])                 # new StreamReader(Request.Body): the bytes, not a file name
         return super().model_sinks(ancestors, member, arg_t, node, rt, ops)
 
     def parameter_bag(self, op) -> bool:

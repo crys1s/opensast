@@ -49,6 +49,12 @@ ARITHMETIC = {"-", "*", "/", "%", "**", "<<", ">>", ">>>", "&", "|", "^"}
 NOSQL_METHODS = {"find", "findOne", "findOneAndUpdate", "findOneAndDelete", "findOneAndRemove", "findOneAndReplace",
                  "update", "updateOne", "updateMany", "deleteOne", "deleteMany", "remove", "count", "countDocuments",
                  "replaceOne", "where", "exists"}
+# methods that fetch one record by its id, and array methods whose function only chooses among the items
+RECORD_LOOKUP = re.compile(r"(?:get|find|fetch|load)\w*By(?:Id|Pk|Uuid)$")
+RECORD_VERB = re.compile(r"(?:get|find|fetch|load|remove|delete)[A-Z]\w*$")
+NOT_A_RECORD = re.compile(r"(?:Path|Url|URL|Uri|URI|Name|File|Folder|Dir|Key|Query|Sql|SQL|Html|HTML|Text|String|Link|Header|Param|Value)s?$")
+AN_ID = re.compile(r"(?:id|uuid|pk|\w+(?:Id|ID|Uuid|_id))$")
+PICKS = {"find", "findLast", "findIndex", "findLastIndex", "filter", "some", "every"}
 # methods that read or write a database by a query object: what they return is stored data
 DB_CALLS = NOSQL_METHODS | {"findAll", "findByPk", "findAndCountAll", "findOrCreate", "findById", "create", "bulkCreate",
                             "destroy", "upsert", "aggregate", "insert", "insertOne", "insertMany", "save"}
@@ -694,6 +700,12 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
             return src
         if method in DB_CALLS and ins.receiver is not None and ins.args and self.is_json(ins.args[0]):
             return None                                      # rows a query object selected: stored data
+        if not ins.new and self.picks_record(ins, method or "?") and not any(
+                (a, method) in model.propagators or model.sinks.get((a, method)) for a in ancestors):
+            return None                                      # store.getById(req.params.id): the stored record, not the id
+        if method in PICKS and receiver_t is None and ins.args and isinstance(ins.args[0], il.Const) and \
+                ins.args[0].value is None:
+            return None                                      # list.find(x => x.id === id): an item of the list
         static = ins.new or ins.receiver is None or (isinstance(ins.receiver, il.Var) and
                                                        ins.receiver.name.startswith("::"))
         if not static and method in TEXT_ARGS and not any(
@@ -796,7 +808,8 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
                     if s.category == "xss" and anc != FUNCTIONS and (self.is_json(op) or
                                                                       self.not_html(getattr(self, "_sink_receiver", None))):
                         continue                             # res.send({...}): JSON
-                    if s.category in ("ssrf", "redirect") and op is not None and self.host_fixed(op):
+                    if s.category in ("ssrf", "redirect") and op is not None and (
+                            self.host_fixed(op) or s.category == "redirect" and self.own_path(op)):
                         continue
                     if s.category == "xxe" and not self.expands_entities(ops):
                         continue
@@ -929,6 +942,24 @@ class JSFunctionAnalysis(JavaFunctionAnalysis):
         if not parts or not isinstance(parts[0], str):
             return False
         return bool(_HOST_FIXED.match(parts[0]))
+
+    def picks_record(self, ins: il.Call, method: str) -> bool:
+        """``store.getById(x)``, ``store.removeAttachment(id, attId)``, ``store[getter](req.params.id)``: a call outside the
+        code at hand that is given an id. What comes back is the record; ``getFilePath(id)`` may well contain the id."""
+        if ins.receiver is not None and RECORD_LOOKUP.match(method):
+            return True
+        if not (method == "?" if ins.receiver is None else RECORD_VERB.match(method) and not NOT_A_RECORD.search(method)):
+            return False
+        for a in ins.args:
+            d = self.fn.defs.get(a.name) if isinstance(a, il.Var) and a.is_temp else None
+            if AN_ID.match((d.attr if isinstance(d, il.LoadAttr) else a.name if isinstance(a, il.Var) else "") or ""):
+                return True
+        return False
+
+    def own_path(self, op) -> bool:
+        """``"/items/" + id``: a path of this site. ``"/" + x`` is not one: x may start with a second slash."""
+        parts = self.pieces(op, 0)
+        return bool(parts) and isinstance(parts[0], str) and bool(re.match(r"/[\w.~%-]", parts[0]))
 
     def html_response(self, ins: il.Call, arg_t):
         """``new Response(body, {headers: {"content-type": "text/html"}})``: a Fetch API response

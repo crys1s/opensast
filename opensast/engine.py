@@ -339,11 +339,15 @@ MINIFIED_NAMES = re.compile(r"(?:[.\-](?:min|bundle|chunk)|\.(?=[0-9a-f]*[a-f])(
 MINIFIED_LINE = 5000
 
 
+# what a bundler writes at the top of its output, readable or not: the libraries inside are not this project's code
+BUNDLED = re.compile(r"\bwebpackBootstrap\b|\b__webpack_modules__\b|\bwebpackUniversalModuleDefinition\b")
+
+
 def minified(path: str, text: str) -> bool:
     """A minified or bundled script: named like one (app.min.js, main.3f9a1c2b.js), or a few very
     long lines. Its findings point at a build output nobody edits, and its nesting is what
     pushes the analysis past Python's recursion limit."""
-    if MINIFIED_NAMES.search(path):
+    if MINIFIED_NAMES.search(path) or BUNDLED.search(text[:2000]):
         return True
     lines = text.count("\n") + 1
     if len(text) < MINIFIED_LINE:

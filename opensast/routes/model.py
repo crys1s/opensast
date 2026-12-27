@@ -153,7 +153,7 @@ BODY_AUTH = re.compile(
     r"\$request->user\(|Gate::|\$this->authorize\(|denyAccessUnlessGranted|isGranted\(|->getUser\(\)|"
     r"SecurityContextHolder|@AuthenticationPrincipal|\bPrincipal\b|getUserPrincipal\(|isUserInRole\(|getRemoteUser\(|"
     r"getSession\(\)\.getAttribute\(\s*\"(?:user|login|auth|account)|\$_SESSION\[\s*['\"](?:user|logged|uid|auth|admin|login)|"
-    r"abort\(\s*40[13]|\.status\(\s*40[13]\)|\.status\([^()\n]{0,60}\|\|\s*40[13]\s*\)|sendStatus\(\s*40[13]|HttpStatus\.(?:UNAUTHORIZED|FORBIDDEN)|"
+    r"abort\(\s*40[13]|\.status\(\s*40[13]\)|\.status\([^()\n]{0,60}\|\|\s*40[13]\s*\)|sendStatus\(\s*40[13]|\{\s*status\s*:\s*40[13]\s*[,}]|HttpStatus\.(?:UNAUTHORIZED|FORBIDDEN)|"
     r"\b(?:Unauthorized|Forbid|Challenge)\(|HttpServletResponse\.SC_(?:UNAUTHORIZED|FORBIDDEN)|"
     r"\bcurrent_user\b|\blogged_in\?|\bauthenticate\w*!?|verify_?(?:jwt|token)|jwt\.verify\(|decode_?token|getToken\(|"
     r"c\.Get\(\s*\"user|r\.Context\(\)\.Value\(|session\.Values\[\s*\"(?:user|auth|logged)|authenticatedUsers|"

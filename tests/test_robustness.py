@@ -47,6 +47,12 @@ class MinifiedHeuristicTest(unittest.TestCase):
         self.assertFalse(minified("migrations/20240101.js", ""))
         self.assertFalse(minified("src/routes.js", ""))
 
+    def test_bundler_output(self):
+        bundle = "/******/ (() => { // webpackBootstrap\n/******/ \tvar __webpack_modules__ = ({\n" + "var a = 1;\n" * 50
+        self.assertTrue(minified("public/js/app.js", bundle))
+        self.assertFalse(minified("src/app.js", "import x from './x';\n" * 200 + "// see webpackBootstrap\n"))
+        self.assertFalse(minified("src/app.js", "// the webpack configuration\nconst path = require('path');\n"))
+
     def test_shape(self):
         self.assertTrue(minified("a.js", "a" * 6000))
         self.assertFalse(minified("a.js", ("x = 1;" * 10 + "\n") * 500))

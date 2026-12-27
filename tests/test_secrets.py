@@ -324,6 +324,23 @@ class NamedCredentials(unittest.TestCase):
         settings = [f'"option{i}": "value{i}"' for i in range(10)]
         self.assertEqual(found(settings + ['"dbPassword": "Guardar"']), ["Guardar"])
 
+    def test_words_of_a_translation_file(self):
+        words = "".join("\\u%04x" % ord(c) for c in "\u043f\u0430\u0440\u043e\u043b\u044c")
+        token = "Zk8Qw2Lr" + "9Xb4Tn6Vy1Pd"
+        names = ["src/main/resources/lang_ru.properties", "res/language_zh_cn.properties", "web/i18n_de.json",
+                 "web/labels.properties", "conf/app.properties"]
+        with tempfile.TemporaryDirectory() as d:
+            for rel in names:
+                for name, value in (("", words), ("t/", token)):
+                    p = os.path.join(d, name + rel)
+                    os.makedirs(os.path.dirname(p), exist_ok=True)
+                    line = f'{{"login.password": "{value}"}}\n' if rel.endswith("json") else f"login.password = {value}\n"
+                    with open(p, "w", encoding="utf-8") as fh:
+                        fh.write(line)
+            got = {f.file.replace(os.sep, "/") for f in scan(d, ScanOptions()).findings if f.rule.id.startswith("SAST-SECRET")}
+        self.assertEqual([n for n in names[:4] if n in got], [])
+        self.assertEqual([n for n in names if "t/" + n not in got], [])          # a real token is one in any file
+
     def test_paths_are_not_keys(self):
         from opensast.secrets.scanner import is_path
         for v in ("/srv/app/legacy-secrets", "./data/secrets:/run/app-secrets:ro", "~/.config/app/token.txt"):

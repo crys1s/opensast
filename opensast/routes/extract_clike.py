@@ -2,6 +2,7 @@
 Symfony, Slim), Ruby (Rails controllers) and Go (gin, echo, fiber, chi, gorilla/mux, net/http)."""
 from __future__ import annotations
 
+import posixpath
 import re
 from typing import Dict, List, Optional, Tuple
 
@@ -408,15 +409,40 @@ def _php_ctor_guards(cls_info, method: str) -> List[str]:
     return out
 
 
-def _laravel(rel: str, text: str, inv: Inventory, classes):
+def _laravel_files(sources: Dict[str, str]) -> Dict[str, List[Tuple[str, List[str]]]]:
+    """Route files that another file loads inside a group: ``Route::middleware('auth')->group(base_path('routes/admin.php'))``
+    in bootstrap/app.php or a service provider. {file: [(prefix, middleware) of each place that loads it]}"""
+    out: Dict[str, List[Tuple[str, List[str]]]] = {}
+    for rel, text in sources.items():
+        if not rel.lower().endswith(".php") or "group" not in text or ".php" not in text:
+            continue
+        code, masked, _ = _prep(text, PHP_LEX)
+        for gm in re.finditer(r"->\s*group\s*\(", masked):
+            arg = code[gm.end():match_close(masked, gm.end() - 1)]
+            fm = re.match(r"\s*(base_path\s*\(|__DIR__\s*\.)\s*['\"]/?([\w./-]+\.php)['\"]", arg)
+            if not fm:
+                continue
+            base = "" if fm.group(1).startswith("base_path") else rel.replace("\\", "/").rpartition("/")[0]
+            if fm.group(1).startswith("base_path"):          # the application's folder, which may not be the scanned one
+                base = re.split(r"(?:^|/)(?:bootstrap|app|routes)/", rel.replace("\\", "/"))[0]
+            target = posixpath.normpath(posixpath.join(base, fm.group(2)))
+            head = code[_stmt_start(masked, gm.start()):gm.start()]
+            out.setdefault(target, []).append((_php_prefix(head), _php_mw(head)))
+    return out
+
+
+def _laravel(rel: str, text: str, inv: Inventory, classes, loaded=()):
     code, masked, lines = _prep(text, PHP_LEX)
     groups = []   # (start, end, prefix, middleware)
+    if loaded:                                               # loaded in several places: only what all of them check counts
+        shared = [m for m in loaded[0][1] if all(m in mw for _, mw in loaded[1:])]
+        groups.append((0, len(code) + 1, loaded[0][0] if len(loaded) == 1 else "", shared))
     for gm in re.finditer(r"->\s*group\s*\(|Route::group\s*\(", masked):
         po = gm.end() - 1
         pe = match_close(masked, po)
         st = _stmt_start(masked, gm.start())
         head = code[st:po] + code[po:pe][:400]
-        fn = re.compile(r"function\s*\([^)]*\)\s*(?:use\s*\([^)]*\)\s*)?\{|fn\s*\(").search(masked, po, pe)
+        fn = re.compile(r"function\s*\([^)]*\)\s*(?:use\s*\([^)]*\)\s*)?(?::\s*\??[\w\\|]+\s*)?\{|fn\s*\(").search(masked, po, pe)
         if not fn:
             continue
         groups.append((fn.end(), pe, _php_prefix(head.split("function")[0]), _php_mw(head.split("function")[0])))
@@ -904,7 +930,7 @@ def _go(sources: Dict[str, str], inv: Inventory):
 
 
 def extract(sources: Dict[str, str], config: Dict[str, str], inv: Inventory):
-    classes = None
+    classes = loaded = None
     for rel, text in sources.items():
         low = rel.lower()
         if low.endswith(".java") or low.endswith(".kt"):
@@ -914,7 +940,8 @@ def extract(sources: Dict[str, str], config: Dict[str, str], inv: Inventory):
         elif low.endswith(".php"):
             if re.search(r"Route::|\$router->(?:get|post)", text):
                 classes = classes if classes is not None else _php_classes(sources)
-                _laravel(rel, text, inv, classes)
+                loaded = loaded if loaded is not None else _laravel_files(sources)
+                _laravel(rel, text, inv, classes, loaded.get(rel.replace("\\", "/"), ()))
             if re.search(r"#\[Route\s*\(|@Route\s*\(", text):
                 _symfony(rel, text, inv)
             if "RouteCollector" in text and re.search(r"->\s*group\s*\(", text):

@@ -4,6 +4,18 @@ Written 11 November 2026 against OpenSAST 0.9.0 (working copy, not yet committed
 is a brief for whoever does the next round of work, human or model. It says what is wrong
 today, what to build next, and how to tell when each item is done.
 
+## 27 December 2026: what 16 more unseen projects taught
+
+Numbers: `docs/PRECISION.md` ("Set 5"). The set is spent; the next honest measurement needs new projects.
+
+- **Fixed, each with a safe and a vulnerable twin** (`tests/probes/round6`): translation files (`secrets/__init__.py`), readable bundles
+  (`engine.BUNDLED`), Laravel return types and route files loaded in a group (`extract_clike._laravel_files`), Next.js helpers that answer 401
+  (`extract_js._refuses_here`), records picked by an id (`js_taint.picks_record`), Go replies (`go_taint.not_html`), Python helpers that return a
+  response (`answers_itself`), C# request bodies and JWTs.
+- **Every language:** text that starts with a fixed path or host is safe to redirect to (`stays_on_host`, in the shared solver).
+- **Next:** allow-list checks before SQL is put together, `request.args.get("n", type=int)`, Java replies with a JSON content type, names of settings
+  as secrets, speed of large JavaScript projects (the slowest takes over a minute).
+
 ## 27 December 2026: the scanner as an MCP server
 
 - **`opensast mcp`** (`opensast/mcp/`, no new dependency): `protocol.py` speaks both generations of the protocol, `server.py` has ten tools on top

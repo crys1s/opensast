@@ -47,6 +47,12 @@ class Round5(_Twins, unittest.TestCase):
         self.assertEqual(noisy, [])
 
 
+class Round6(_Twins, unittest.TestCase):
+    """A record or list item picked by an id, replies that are not pages, helpers that answer themselves, a request body as a
+    stream."""
+    folder = "round6"
+
+
 class WanderingFlows(unittest.TestCase):
     """A flow that comes back out of several functions is doubtful; a chain of calls downwards is not."""
 

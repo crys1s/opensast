@@ -45,6 +45,12 @@ What changed for people who use OpenSAST. Development notes are in [docs/NEXT_RU
 - Functions imported by name keep their type: `import { createPool } from "mysql2"` hid SQL injection.
 - `"workspace:*"` and similar versions in `package.json` were reported as not pinned.
 - An endless loop on Ruby classes whose parent's name leads back to themselves.
+- Bundled scripts (webpack output that is not minified) are skipped like minified ones; they are still searched for secrets.
+- Wrong findings: words in translation files (`lang_ar.properties`, `labels.json`, also with `\uXXXX` letters) as passwords; Laravel routes in
+  a group whose function has a return type, or in a route file that `bootstrap/app.php` loads with a login check; Next.js handlers that answer
+  401, themselves or through a function of the same file; file names read from a stored record that the request only picked; Go replies that are
+  not HTML; Python helpers that return a redirect or another finished reply; redirects that start with a fixed path or host; a request body read as
+  a stream in C#; the expiry time in a C# JWT.
 - Many wrong findings: translated labels and placeholders as secrets, paths of uploaded temporary files, SQLAlchemy
   queries as SQL text, injected FastAPI dependencies as request data.
 

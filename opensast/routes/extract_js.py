@@ -296,6 +296,23 @@ def _next_path(dirs: str) -> str:
     return "/" + "/".join(out)
 
 
+def _refuses_here(code: str, masked: str, name: str) -> bool:
+    """``name`` is a function of this file that answers 401 to strangers."""
+    m = re.search(r"\bfunction\s+" + re.escape(name) + r"\s*\(", masked)
+    if not m:
+        return False
+    body, _ = function_body(code, masked, m.start())
+    return bool(body and re.search(r"\bstatus\s*:\s*401\b", body) and re.search(r"\breturn\b", body))
+
+
+def _answer_used(body: str, name: str) -> bool:
+    """``const { failure } = await name(request); if (failure) return failure;``: the handler stops on what ``name`` says."""
+    m = re.search(r"(?:const|let|var)\s+(\{[^{}]*\}|[\w$]+)\s*=\s*await\s+" + re.escape(name) + r"\s*\(", body)
+    names = re.findall(r"[A-Za-z_$][\w$]*", m.group(1)) if m else []
+    return any(re.search(r"\bif\s*\([^\n]{0,60}(?<![\w$.])" + re.escape(n) + r"\b[^\n]*\)\s*(?:\{\s*)?(?:return|throw)\b",
+                         body[m.end():]) for n in names)
+
+
 def _scan_next(f: _File):
     code, masked = f.code, f.masked
     m = _NEXT_APP.search(f.rel)
@@ -310,8 +327,11 @@ def _scan_next(f: _File):
                 body, bstart, wrappers = wrapped_function(code, masked, e.end(), len(masked))
             if body is None:
                 body, bstart = body_after(code, masked, match_close(masked, e.end() - 1) if e.group(1) else e.end())
+            # const { failure, user } = await findContext(request): a function of this file that refuses strangers
+            checks = [n + "()" for n in dict.fromkeys(re.findall(r"\bawait\s+([\w$]+)\s*\(", body or ""))
+                      if _answer_used(body, n) and _refuses_here(code, masked, n)]
             f.routes.append(Route(method, path, f.rel, f.lines.line(e.start()), "nextjs", "javascript", method,
-                                  [w + "()" for w in wrappers if is_guard(w)], wrappers=wrappers,
+                                  [w + "()" for w in wrappers if is_guard(w)] + checks, wrappers=wrappers,
                                   body=body, body_file=f.rel if body else "",
                                   body_line=f.lines.line(bstart) if body else 0, offset=e.start()))
         return

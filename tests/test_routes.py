@@ -577,6 +577,55 @@ class ChecksInsideTheProject(unittest.TestCase):
                                ("GET", "/tags/{id}", False), ("POST", "/items", True)])
 
 
+    def test_laravel_groups_with_a_return_type(self):
+        web = """<?php
+            Route::middleware('auth')->group(function (): void {
+                Route::post('/a', [A::class, 'store']);
+            });
+            Route::prefix('b')->group(static function (): ?Foo {
+                Route::post('/c', [A::class, 'store']);
+            });
+        """
+        got = [(r.path, bool(r.guards)) for r in _inventory({"composer.json": "{}", "routes/web.php": web})[0].routes]
+        self.assertEqual(got, [("/a", True), ("/b/c", False)])
+
+    def test_laravel_route_files_loaded_in_a_group(self):
+        route = "<?php\nRoute::post('/x', [A::class, 'store']);\n"
+        boot = """<?php
+            Route::prefix('admin')->middleware(['web', 'auth'])->as('admin.')->group(base_path('routes/admin.php'));
+            Route::prefix('open')->middleware('web')->group(base_path('routes/open.php'));
+            Route::middleware('auth')->group(__DIR__ . '/../routes/twice.php');
+            Route::middleware('web')->group(__DIR__ . '/../routes/twice.php');
+        """
+        for top in ("", "backend/"):
+            files = {top + "routes/admin.php": route, top + "routes/open.php": route, top + "routes/twice.php": route,
+                     top + "bootstrap/app.php": boot, top + "composer.json": "{}"}
+            got = {(r.file, r.path, bool(r.guards)) for r in _inventory(files)[0].routes}
+            self.assertEqual(got, {(top + "routes/admin.php", "/admin/x", True), (top + "routes/open.php", "/open/x", False),
+                                   (top + "routes/twice.php", "/x", False)})     # one of the two places has no check
+
+    def test_nextjs_helper_of_the_file_that_refuses_strangers(self):
+        def guards(answer, call):
+            route = f"""
+                async function findContext(request) {{
+                  const user = await load(request);
+                  if (!user) return {{ failure: Response.json({{ error: "no" }}, {{ status: {answer} }}) }};
+                  return {{ user }};
+                }}
+                export async function POST(request: Request) {{
+                  {call}
+                  await db.items.create({{ data: await request.json() }});
+                  return Response.json({{ ok: true }});
+                }}
+            """
+            return [r.guards for r in _inventory({"package.json": "{}", "app/api/items/route.ts": route})[0].routes]
+        asked = "const { failure } = await findContext(request); if (failure) return failure;"
+        self.assertEqual(guards(401, asked), [["findContext()"]])
+        self.assertEqual(guards(404, asked), [[]])
+        self.assertEqual(guards(401, "const x = 1;"), [[]])
+        self.assertEqual(guards(401, "await findContext(request);"), [[]])       # nobody looks at the answer
+
+
 class Cli(unittest.TestCase):
     def test_routes_command_json(self):
         import contextlib
